@@ -36,6 +36,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
+/** One day of the Home week strip: habits done out of those scheduled. */
+data class DayProgress(val date: LocalDate, val done: Int, val total: Int, val isToday: Boolean)
+
 /** Time-of-day sections of the Today timeline, in order. */
 enum class DaySlot(val label: String) { MORNING("Morning"), AFTERNOON("Afternoon"), EVENING("Evening"), ANYTIME("Anytime") }
 
@@ -86,6 +89,17 @@ class HabitsViewModel @Inject constructor(
 
     val habitStats: StateFlow<List<HabitStats>> = combine(habits, recentChecks, todayFlow, weekStart) { list, checks, today, start ->
         list.map { HabitMath.stats(it, checks[it.id].orEmpty(), today, start) }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** The current week (from the week-start setting) with each day's habit completion. */
+    val week: StateFlow<List<DayProgress>> = combine(habits, recentChecks, todayFlow, weekStart) { list, checks, today, start ->
+        val first = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(start))
+        val active = list.filter { !it.archived }
+        (0L..6L).map { offset ->
+            val day = first.plusDays(offset)
+            val statuses = active.mapNotNull { HabitMath.status(it, day, checks[it.id].orEmpty()) }
+            DayProgress(day, statuses.count { it }, statuses.size, day == today)
+        }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** Everything for today in one list: habits, due tasks, supplements, skincare and fasting. */

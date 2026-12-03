@@ -153,6 +153,8 @@ class HomeViewModel @Inject constructor(
     val weekStart: StateFlow<String> = userPreferences.weekStartFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "SUNDAY")
     fun setDynamicColor(on: Boolean) = viewModelScope.launch { userPreferences.setDynamicColor(on) }
     fun setAmoled(on: Boolean) = viewModelScope.launch { userPreferences.setAmoled(on) }
+    val homeCardOrder: StateFlow<List<String>> = userPreferences.homeCardOrderFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    fun saveHomeCardOrder(order: List<String>) = viewModelScope.launch { userPreferences.saveHomeCardOrder(order) }
     val tasksKanban: StateFlow<Boolean> = userPreferences.tasksKanbanFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     fun setTasksKanban(on: Boolean) = viewModelScope.launch { userPreferences.setTasksKanban(on) }
     fun setAccentColor(argb: Int) = viewModelScope.launch { userPreferences.setAccentColor(argb) }

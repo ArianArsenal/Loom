@@ -1,5 +1,17 @@
 package com.example.loom.ui.habits
 
+import java.util.Locale
+import java.time.format.TextStyle
+import java.time.format.DateTimeFormatter
+import java.time.LocalDate
+import com.example.loom.util.Jalali
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
@@ -181,6 +193,57 @@ internal fun CheckRow(
                     contentDescription = null,
                     tint = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+/** This week at a glance: a ring per day filled by the share of habits done. Tap a day to open it in Calendar. */
+@Composable
+fun WeekStrip(viewModel: HabitsViewModel, jalali: Boolean, onOpenDay: (LocalDate) -> Unit) {
+    val week by viewModel.week.collectAsStateWithLifecycle()
+    if (week.isEmpty()) return
+    val ring = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val todayBg = MaterialTheme.colorScheme.primaryContainer
+
+    Row(modifier = Modifier.fillMaxWidth()) {
+        week.forEach { d ->
+            val progress = if (d.total > 0) d.done.toFloat() / d.total else 0f
+            val dayNumber = if (jalali) Jalali.fromGregorian(d.date).day else d.date.dayOfMonth
+            val description = d.date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) +
+                if (d.total > 0) ", ${d.done} of ${d.total} habits" else ""
+            Column(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .clickable(onClickLabel = "Open in Calendar") { onOpenDay(d.date) }
+                    .semantics { contentDescription = description }
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    d.date.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (d.isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clearAndSetSemantics { }
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier.size(38.dp).clearAndSetSemantics { }.drawBehind {
+                        val stroke = 3.dp.toPx()
+                        val inset = Offset(stroke / 2, stroke / 2)
+                        val arcSize = Size(size.width - stroke, size.height - stroke)
+                        if (d.isToday) drawCircle(todayBg, radius = size.minDimension / 2 - stroke)
+                        drawArc(track, 0f, 360f, false, topLeft = inset, size = arcSize, style = Stroke(stroke))
+                        if (progress > 0f) drawArc(ring, -90f, 360f * progress, false, topLeft = inset, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "$dayNumber", style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (d.isToday) FontWeight.Bold else null,
+                        color = if (d.isToday) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
     }

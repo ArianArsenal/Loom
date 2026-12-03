@@ -120,3 +120,11 @@ fun proteinColor(): Color = MaterialTheme.colorScheme.primary
 /** Short clock time in the device's style (e.g. 14:05 or 2:05 PM). */
 fun formatClock(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+
+/** "Friday, 4 December", or the Jalali date ("Friday, 13 آذر 1405") when that calendar is chosen. */
+fun homeDateLabel(date: java.time.LocalDate, jalali: Boolean): String {
+    val weekday = date.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())
+    if (!jalali) return "$weekday, " + date.format(DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault()))
+    val j = com.example.loom.util.Jalali.fromGregorian(date)
+    return "$weekday, ${j.day} ${com.example.loom.util.Jalali.monthNames[j.month - 1]} ${j.year}"
+}

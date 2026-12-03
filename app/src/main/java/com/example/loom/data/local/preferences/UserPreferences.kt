@@ -67,6 +67,7 @@ class UserPreferences @Inject constructor(private val context: Context) {
         val WEEK_START = stringPreferencesKey("week_start") // "SUNDAY", "MONDAY" or "SATURDAY"
         val MEAL_TEMPLATES = stringPreferencesKey("meal_templates")
         val TASKS_KANBAN = booleanPreferencesKey("tasks_kanban")
+        val HOME_CARD_ORDER = stringPreferencesKey("home_card_order")
     }
 
     val userNameFlow: Flow<String> = context.dataStore.data.map { it[USER_NAME] ?: "" }
@@ -310,6 +311,19 @@ class UserPreferences @Inject constructor(private val context: Context) {
     val weekStartFlow: Flow<String> = context.dataStore.data.map { it[WEEK_START] ?: "SUNDAY" }
 
     suspend fun setDynamicColor(on: Boolean) { context.dataStore.edit { it[DYNAMIC_COLOR] = on } }
+    val homeCardOrderFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        runCatching { kotlinx.serialization.json.Json.decodeFromString<List<String>>(prefs[HOME_CARD_ORDER] ?: "[]") }.getOrDefault(emptyList())
+    }
+
+    /** Saves the Home card order and forgets hidden flags of Space cards that are no longer pinned. */
+    suspend fun saveHomeCardOrder(order: List<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[HOME_CARD_ORDER] = kotlinx.serialization.json.Json.encodeToString(order)
+            val hidden = runCatching { kotlinx.serialization.json.Json.decodeFromString<Set<String>>(prefs[HIDDEN_HOME_CARDS] ?: "[]") }.getOrDefault(emptySet())
+            prefs[HIDDEN_HOME_CARDS] = kotlinx.serialization.json.Json.encodeToString(hidden.filter { !it.startsWith("pinned_") || it in order }.toSet())
+        }
+    }
+
     val tasksKanbanFlow: Flow<Boolean> = context.dataStore.data.map { it[TASKS_KANBAN] ?: false }
     suspend fun setTasksKanban(on: Boolean) { context.dataStore.edit { it[TASKS_KANBAN] = on } }
     suspend fun setAmoled(on: Boolean) { context.dataStore.edit { it[AMOLED] = on } }

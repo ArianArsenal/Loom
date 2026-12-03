@@ -1,5 +1,6 @@
 package com.example.loom.ui.home
 
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
@@ -102,9 +103,6 @@ fun ServingUnitDisplay(servingUnit: String, textStyle: androidx.compose.ui.text.
     }
 }
 
-/** Built-in Home cards. The ids are what the hidden-cards setting stores, so they must not change. */
-private val HOME_CARD_IDS = listOf("Today", "Habits", "Agenda", "Nutrition", "Hydration", "Skincare", "Tasks")
-
 /** A macro amount typed by the user: blank is 0, decimals are rounded, negatives/garbage are invalid (null). */
 private fun parseAmount(text: String): Float? =
     if (text.isBlank()) 0f else text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it >= 0f }
@@ -117,6 +115,7 @@ fun HomeScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToSpace: (String) -> Unit,
     onNavigateToHabits: () -> Unit = {},
+    onOpenDay: (java.time.LocalDate) -> Unit = {},
     habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 ) {
 
@@ -130,6 +129,12 @@ fun HomeScreen(
     val agendaText by viewModel.agendaText.collectAsStateWithLifecycle()
 
     val pinnedCards by viewModel.pinnedHomeCards.collectAsStateWithLifecycle()
+    val savedCardOrder by viewModel.homeCardOrder.collectAsStateWithLifecycle()
+    val cardOrder = remember(savedCardOrder, pinnedCards) { HomeCardOrder.resolve(savedCardOrder, pinnedCards.map { "pinned_${it.second.id}" }) }
+
+    val calendarSystem by viewModel.calendarSystem.collectAsStateWithLifecycle()
+    val todayId by com.example.loom.util.DateUtils.todayDateIdFlow.collectAsStateWithLifecycle(com.example.loom.util.DateUtils.getTodayDateId())
+    val todayLabel = remember(todayId, calendarSystem) { homeDateLabel(java.time.LocalDate.parse(todayId), calendarSystem == "Jalali") }
 
     val allTasks by viewModel.allTasks.collectAsStateWithLifecycle()
     val sections by viewModel.allTaskSections.collectAsStateWithLifecycle()
@@ -234,68 +239,43 @@ fun HomeScreen(
             LazyColumn(modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
                 item {
                     Text(
-                        "Customize Dashboard",
+                        "Customize Home",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Select which modules appear on your Home tab.",
+                        "Show, hide and reorder the cards on Home.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
-                items(HOME_CARD_IDS) { card ->
-                    val isVisible = !hiddenHomeCards.contains(card)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .toggleable(value = isVisible, role = Role.Switch, onValueChange = { viewModel.toggleHomeCardVisibility(card, it) })
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(card, style = MaterialTheme.typography.bodyLarge)
-                        Switch(checked = isVisible, onCheckedChange = null)
-                    }
-                }
-
-                if (pinnedCards.isNotEmpty()) {
-                    item {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
-                        Text(
-                            "Pinned Space Cards",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-
-                    items(pinnedCards, key = { "sheet_${it.second.id}" }) { (_, card) ->
-                        val cardKey = "pinned_${card.id}"
-                        val isVisible = !hiddenHomeCards.contains(cardKey)
-                        val cardTitle = card.content.ifBlank { "Untitled Card" }
-
+                itemsIndexed(cardOrder, key = { _, id -> "sheet_$id" }) { index, id ->
+                    val isVisible = id !in hiddenHomeCards
+                    val label = if (id.startsWith("pinned_")) {
+                        "Space card: " + (pinnedCards.find { "pinned_${it.second.id}" == id }?.second?.content?.ifBlank { null } ?: "Untitled")
+                    } else id
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .toggleable(value = isVisible, role = Role.Switch, onValueChange = { viewModel.toggleHomeCardVisibility(cardKey, it) })
+                            modifier = Modifier.weight(1f)
+                                .toggleable(value = isVisible, role = Role.Switch, onValueChange = { viewModel.toggleHomeCardVisibility(id, it) })
                                 .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Space Card: $cardTitle",
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
                             Switch(checked = isVisible, onCheckedChange = null)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = if (isVisible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { viewModel.saveHomeCardOrder(HomeCardOrder.move(cardOrder, id, -1)) }, enabled = index > 0) {
+                            Icon(Icons.Default.KeyboardArrowUp, "Move $label up")
+                        }
+                        IconButton(onClick = { viewModel.saveHomeCardOrder(HomeCardOrder.move(cardOrder, id, 1)) }, enabled = index < cardOrder.lastIndex) {
+                            Icon(Icons.Default.KeyboardArrowDown, "Move $label down")
                         }
                     }
                 }
@@ -690,7 +670,12 @@ fun HomeScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(greeting, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Column {
+                        Text(greeting, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(todayLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
                 actions = {
                     FilledTonalIconButton(onClick = { showDashboardConfig = true }) {
                         Icon(Icons.Default.Tune, "Customize Home", modifier = Modifier.size(20.dp))
@@ -714,7 +699,7 @@ fun HomeScreen(
             pinnedCards.filter { (_, card) -> !hiddenHomeCards.contains("pinned_${card.id}") }
         }
 
-        val isDashboardEmpty = visiblePinnedCards.isEmpty() && HOME_CARD_IDS.all { it in hiddenHomeCards }
+        val isDashboardEmpty = cardOrder.all { it in hiddenHomeCards }
 
         if (isDashboardEmpty) {
             Box(
@@ -753,107 +738,83 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
-                // Today first: the whole day at a glance, then the habit checklist
-                if (!hiddenHomeCards.contains("Today")) {
-                    item(key = "today") {
-                        com.example.loom.ui.habits.TodayTimelineCard(habitsViewModel, onToggleTask = toggleTaskWithUndo)
-                    }
-                }
-                if (!hiddenHomeCards.contains("Habits")) {
-                    item(key = "habits") {
-                        com.example.loom.ui.habits.HabitsCard(habitsViewModel, onOpenHabits = onNavigateToHabits)
-                    }
+                item(key = "week") {
+                    com.example.loom.ui.habits.WeekStrip(habitsViewModel, jalali = calendarSystem == "Jalali", onOpenDay = onOpenDay)
                 }
 
-                if (!hiddenHomeCards.contains("Agenda")) {
-                    item(key = "agenda") {
-                        AgendaCard(
-                            agendaText = agendaText,
-                            onUpdateText = { viewModel.updateAgendaText(it) })
-                    }
-                }
-
-                if (visiblePinnedCards.isNotEmpty()) {
-                    items(visiblePinnedCards, key = { it.second.id }) { (space, card) ->
-                        val allSpaces by viewModel.allSpaces.collectAsStateWithLifecycle()
-                        PinnedCardWidget(
-                            space = space,
-                            cardBlock = card,
-                            allSpaces = allSpaces,
-                            tabName = "Home",
-                            onSaveCard = { viewModel.saveWidgetCard(space.id, it) },
-                            onDeleteCard = { viewModel.deleteWidgetCard(space.id, card.id) },
-                            onNavigateToSpace = onNavigateToSpace
-                        )
-                    }
-                }
-
-                if (!hiddenHomeCards.contains("Nutrition")) {
-                    item(key = "nutrition") {
-                        // Collected here, not at the top, so a new meal only redraws this card
-                        val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
-                        val consumedList by viewModel.consumedFoods.collectAsStateWithLifecycle()
-                        val targetCaloriesInt by viewModel.targetCalories.collectAsStateWithLifecycle()
-                        val targetProteinInt by viewModel.targetProtein.collectAsStateWithLifecycle()
-                        val targetCarbsInt by viewModel.targetCarbs.collectAsStateWithLifecycle()
-                        val targetFatsInt by viewModel.targetFats.collectAsStateWithLifecycle()
-                        NutritionLogCard(
-                            todayRecord = todayRecord,
-                            targetCaloriesInt = targetCaloriesInt,
-                            targetProteinInt = targetProteinInt,
-                            targetCarbsInt = targetCarbsInt,
-                            targetFatsInt = targetFatsInt,
-                            consumedList = consumedList,
-                            viewModel = viewModel,
-                            onLogMealClick = { showNutritionDialog = true },
-                            onDeleteLog = { log -> viewModel.removeConsumedFoodLog(log); showUndo("Removed ${log.foodName}") { viewModel.restoreConsumedFoodLog(log) } }
-                        )
-                    }
-                }
-
-                if (!hiddenHomeCards.contains("Hydration")) {
-                    item(key = "hydration") {
-                        val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
-                        val dailyGoal by viewModel.waterDailyGoal.collectAsStateWithLifecycle()
-                        val defaultWaterIncrement by viewModel.defaultWaterIncrement.collectAsStateWithLifecycle()
-                        HydrationCard(
-                            todayRecord = todayRecord,
-                            dailyGoal = dailyGoal,
-                            defaultWaterIncrement = defaultWaterIncrement,
-                            viewModel = viewModel
-                        )
-                    }
-                }
-
-                if (!hiddenHomeCards.contains("Skincare")) {
-                    item(key = "skincare") {
-                        val pinnedRoutines by viewModel.pinnedSkincareRoutines.collectAsStateWithLifecycle()
-                        val completedRoutines by viewModel.completedSkincareRoutines.collectAsStateWithLifecycle()
-                        val completedSteps by viewModel.completedSkincareSteps.collectAsStateWithLifecycle()
-                        SkincareRoutinesCard(
-                            pinnedRoutines = pinnedRoutines,
-                            completedRoutines = completedRoutines,
-                            completedSteps = completedSteps,
-                            viewModel = viewModel
-                        )
-                    }
-                }
-
-                if (!hiddenHomeCards.contains("Tasks")) {
-                    item(key = "tasks") {
-                        TasksAndDeadlinesCard(
-                            sections = sections,
-                            allTasks = allTasks,
-                            tags = tags,
-                            isKanbanView = isKanbanView,
-                            viewModel = viewModel,
-                            onToggleKanban = { viewModel.setTasksKanban(!isKanbanView) },
-                            onToggleTask = toggleTaskWithUndo,
-                            onDeleteTask = { task -> viewModel.deleteTask(task); showUndo("Deleted \"${task.title}\"") { viewModel.restoreTask(task) } },
-                            onAddTask = { taskToEditId = null; showTaskDialog = true },
-                            onEditTask = { taskToEditId = it.id; showTaskDialog = true },
-                            onDeleteSection = { sectionToDelete = it }
-                        )
+                // Cards in the user's order (Customize Home), skipping hidden ones
+                cardOrder.filter { it !in hiddenHomeCards }.forEach { id ->
+                    when (id) {
+                        "Today" -> item(key = "today") {
+                            com.example.loom.ui.habits.TodayTimelineCard(habitsViewModel, onToggleTask = toggleTaskWithUndo)
+                        }
+                        "Habits" -> item(key = "habits") {
+                            com.example.loom.ui.habits.HabitsCard(habitsViewModel, onOpenHabits = onNavigateToHabits)
+                        }
+                        "Agenda" -> item(key = "agenda") {
+                            AgendaCard(agendaText = agendaText, onUpdateText = { viewModel.updateAgendaText(it) })
+                        }
+                        "Nutrition" -> item(key = "nutrition") {
+                            // Collected here, not at the top, so a new meal only redraws this card
+                            val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+                            val consumedList by viewModel.consumedFoods.collectAsStateWithLifecycle()
+                            val targetCaloriesInt by viewModel.targetCalories.collectAsStateWithLifecycle()
+                            val targetProteinInt by viewModel.targetProtein.collectAsStateWithLifecycle()
+                            val targetCarbsInt by viewModel.targetCarbs.collectAsStateWithLifecycle()
+                            val targetFatsInt by viewModel.targetFats.collectAsStateWithLifecycle()
+                            NutritionLogCard(
+                                todayRecord = todayRecord,
+                                targetCaloriesInt = targetCaloriesInt,
+                                targetProteinInt = targetProteinInt,
+                                targetCarbsInt = targetCarbsInt,
+                                targetFatsInt = targetFatsInt,
+                                consumedList = consumedList,
+                                viewModel = viewModel,
+                                onLogMealClick = { showNutritionDialog = true },
+                                onDeleteLog = { log -> viewModel.removeConsumedFoodLog(log); showUndo("Removed ${log.foodName}") { viewModel.restoreConsumedFoodLog(log) } }
+                            )
+                        }
+                        "Hydration" -> item(key = "hydration") {
+                            val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+                            val dailyGoal by viewModel.waterDailyGoal.collectAsStateWithLifecycle()
+                            val defaultWaterIncrement by viewModel.defaultWaterIncrement.collectAsStateWithLifecycle()
+                            HydrationCard(todayRecord = todayRecord, dailyGoal = dailyGoal, defaultWaterIncrement = defaultWaterIncrement, viewModel = viewModel)
+                        }
+                        "Skincare" -> item(key = "skincare") {
+                            val pinnedRoutines by viewModel.pinnedSkincareRoutines.collectAsStateWithLifecycle()
+                            val completedRoutines by viewModel.completedSkincareRoutines.collectAsStateWithLifecycle()
+                            val completedSteps by viewModel.completedSkincareSteps.collectAsStateWithLifecycle()
+                            SkincareRoutinesCard(pinnedRoutines = pinnedRoutines, completedRoutines = completedRoutines, completedSteps = completedSteps, viewModel = viewModel)
+                        }
+                        "Tasks" -> item(key = "tasks") {
+                            TasksAndDeadlinesCard(
+                                sections = sections,
+                                allTasks = allTasks,
+                                tags = tags,
+                                isKanbanView = isKanbanView,
+                                viewModel = viewModel,
+                                onToggleKanban = { viewModel.setTasksKanban(!isKanbanView) },
+                                onToggleTask = toggleTaskWithUndo,
+                                onDeleteTask = { task -> viewModel.deleteTask(task); showUndo("Deleted \"${task.title}\"") { viewModel.restoreTask(task) } },
+                                onAddTask = { taskToEditId = null; showTaskDialog = true },
+                                onEditTask = { taskToEditId = it.id; showTaskDialog = true },
+                                onDeleteSection = { sectionToDelete = it }
+                            )
+                        }
+                        else -> visiblePinnedCards.find { "pinned_${it.second.id}" == id }?.let { (space, card) ->
+                            item(key = card.id) {
+                                val allSpaces by viewModel.allSpaces.collectAsStateWithLifecycle()
+                                PinnedCardWidget(
+                                    space = space,
+                                    cardBlock = card,
+                                    allSpaces = allSpaces,
+                                    tabName = "Home",
+                                    onSaveCard = { viewModel.saveWidgetCard(space.id, it) },
+                                    onDeleteCard = { viewModel.deleteWidgetCard(space.id, card.id) },
+                                    onNavigateToSpace = onNavigateToSpace
+                                )
+                            }
+                        }
                     }
                 }
             }

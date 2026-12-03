@@ -187,7 +187,7 @@ fun AnalyticsBox(title: String, value: String, icon: ImageVector, modifier: Modi
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun CalendarScreen(viewModel: CalendarViewModel) {
+fun CalendarScreen(viewModel: CalendarViewModel, openDate: LocalDate? = null, onOpenDateHandled: () -> Unit = {}) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val visibleMonth by viewModel.visibleMonth.collectAsStateWithLifecycle()
@@ -240,6 +240,15 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
 
     LaunchedEffect(Unit) {
         viewModel.selectDate(selectedDate.format(dayMonthYearFormatter))
+    }
+
+    // A day tapped elsewhere (the week strip on Home) opens here
+    LaunchedEffect(openDate) {
+        if (openDate != null) {
+            selectedDate = openDate
+            viewModel.selectDate(openDate.format(dayMonthYearFormatter))
+            onOpenDateHandled()
+        }
     }
 
     if (showWeightLogDialog) {
