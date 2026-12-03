@@ -29,16 +29,19 @@ import com.example.loom.data.local.entity.SandboxBlockEntity
         SkincareProduct::class, SkincareRoutine::class,
         FoodItem::class,
         com.example.loom.data.local.entity.FoodItemFts::class,
+        com.example.loom.data.local.entity.Habit::class,
+        com.example.loom.data.local.entity.HabitCheck::class,
         NotionSpaceEntity::class,
         SandboxBlockEntity::class
     ],
-    version = 34,
+    version = 35,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract val trackerDao: TrackerDao
     abstract val sandboxDao: SandboxDao
+    abstract val habitDao: com.example.loom.data.local.dao.HabitDao
 
     companion object {
         // Existing Migrations
@@ -285,6 +288,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // v35: daily habits and their per-day checks
+        private val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `habits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `emoji` TEXT NOT NULL, `area` TEXT NOT NULL, `timeOfDay` TEXT NOT NULL, `daysOfWeek` TEXT NOT NULL, `orderIndex` INTEGER NOT NULL, `archived` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_habits_archived` ON `habits` (`archived`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `habit_checks` (`habitId` INTEGER NOT NULL, `dateId` TEXT NOT NULL, PRIMARY KEY(`habitId`, `dateId`), FOREIGN KEY(`habitId`) REFERENCES `habits`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_habit_checks_dateId` ON `habit_checks` (`dateId`)")
+            }
+        }
+
         private val FOOD_FTS_TRIGGERS = listOf(
             "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_food_items_fts_BEFORE_UPDATE BEFORE UPDATE ON `food_items` BEGIN DELETE FROM `food_items_fts` WHERE `docid`=OLD.`rowid`; END",
             "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_food_items_fts_BEFORE_DELETE BEFORE DELETE ON `food_items` BEGIN DELETE FROM `food_items_fts` WHERE `docid`=OLD.`rowid`; END",
@@ -339,7 +352,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
             MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31,
-            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34
+            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35
         )
     }
 }

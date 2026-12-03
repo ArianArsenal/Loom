@@ -93,7 +93,9 @@ data class LoomBackup(
     // v2+: every DataStore setting and the template store, restored verbatim
     val preferences: List<com.example.loom.data.backup.PrefBackup>? = null,
     val templatePrefs: List<com.example.loom.data.backup.PrefBackup>? = null,
-    val reminderPrefs: List<com.example.loom.data.backup.PrefBackup>? = null
+    val reminderPrefs: List<com.example.loom.data.backup.PrefBackup>? = null,
+    val habits: List<com.example.loom.data.local.entity.Habit> = emptyList(),
+    val habitChecks: List<com.example.loom.data.local.entity.HabitCheck> = emptyList()
 )
 
 @HiltViewModel
@@ -103,6 +105,7 @@ class HomeViewModel @Inject constructor(
     private val trackerDao: TrackerDao,
     private val sandboxDao: SandboxDao,
     private val backupManager: com.example.loom.data.backup.BackupManager,
+    private val habitDao: com.example.loom.data.local.dao.HabitDao,
     private val foodShortcuts: com.example.loom.data.food.FoodShortcuts
 ) : ViewModel() {
 
@@ -336,6 +339,8 @@ class HomeViewModel @Inject constructor(
                 trackerDao.wipeSkincareRoutines()
                 trackerDao.wipeUserCreatedFoodItems()
                 sandboxDao.wipeAllSpaces()
+                habitDao.wipeChecks()
+                habitDao.wipeHabits()
 
                 // "Wipe database and preferences" must also clear bio data, supplements, name and PIN
                 userPreferences.clearAll()

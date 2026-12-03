@@ -45,7 +45,7 @@ class BackupZipRoundTripTest {
         userPreferences = UserPreferences(context)
         // Restores rewrite app settings: remember them and put them back afterwards
         savedPrefs = runBlocking { userPreferences.snapshot() }
-        backupManager = BackupManager(context, db, db.trackerDao, db.sandboxDao, userPreferences)
+        backupManager = BackupManager(context, db, db.trackerDao, db.sandboxDao, userPreferences, db.habitDao)
         mediaFile = File(context.filesDir, "media_roundtrip_test.png").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
     }
 
@@ -66,6 +66,8 @@ class BackupZipRoundTripTest {
         ))
         db.sandboxDao.saveSpaceWithBlocks(NotionSpaceEntity.fromDomainModel(space), flattenTree(space.blocks, space.id))
         db.trackerDao.insertDailyRecord(DailyRecord(dateId = "2026-11-01", waterIntakeMl = 750))
+        db.habitDao.insertHabits(listOf(com.example.loom.data.local.entity.Habit(id = 7, name = "Read 20 min", emoji = "📖")))
+        db.habitDao.insertCheck(com.example.loom.data.local.entity.HabitCheck(7, "2026-11-01"))
 
         val zipBytes = ByteArrayOutputStream().also { backupManager.writeZip(it) }.toByteArray()
         assertTrue("ZIP magic", zipBytes[0] == 'P'.code.toByte() && zipBytes[1] == 'K'.code.toByte())
@@ -74,6 +76,7 @@ class BackupZipRoundTripTest {
         mediaFile.delete()
         db.sandboxDao.wipeAllSpaces()
         db.trackerDao.wipeDailyRecords()
+        db.habitDao.wipeHabits()
 
         val skipped = backupManager.restoreFrom(ByteArrayInputStream(zipBytes))
         assertEquals(0, skipped)
@@ -86,6 +89,8 @@ class BackupZipRoundTripTest {
         val imageUrl = restored.blocks.first { it.id == "b1" }.url
         assertEquals("file://${context.filesDir.absolutePath}/${mediaFile.name}", imageUrl)
         assertEquals(750, db.trackerDao.getDailyRecordSync("2026-11-01")?.waterIntakeMl)
+        assertEquals("Read 20 min", db.habitDao.getAllHabitsOnce().single().name)
+        assertEquals(listOf(com.example.loom.data.local.entity.HabitCheck(7, "2026-11-01")), db.habitDao.getAllChecksOnce())
     }
 
     @Test

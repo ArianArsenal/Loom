@@ -49,7 +49,9 @@ object BackupJsonNormalizer {
             ListSpec("noteTags", defaultsOf(NoteTag(name = "", colorHex = "#888888")), listOf("name")),
             ListSpec("skincareProducts", defaultsOf(SkincareProduct(name = "")), listOf("name")),
             ListSpec("skincareRoutines", defaultsOf(SkincareRoutine(name = "")), listOf("name")),
-            ListSpec("foodItems", defaultsOf(FoodItem(name = "", servingUnit = "", calories = 0f, protein = 0f, carbs = 0f, fats = 0f)), listOf("name"))
+            ListSpec("foodItems", defaultsOf(FoodItem(name = "", servingUnit = "", calories = 0f, protein = 0f, carbs = 0f, fats = 0f)), listOf("name")),
+            ListSpec("habits", defaultsOf(com.example.loom.data.local.entity.Habit(name = "")), listOf("id", "name")),
+            ListSpec("habitChecks", JsonObject(), listOf("habitId", "dateId"))
         )
     }
 
