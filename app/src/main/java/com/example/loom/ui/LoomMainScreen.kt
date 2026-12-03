@@ -1,5 +1,7 @@
 package com.example.loom.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
@@ -63,6 +65,14 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
     var isBottomBarVisible by remember { mutableStateOf(true) }
     // A space link tapped outside the Spaces tab (e.g. a pinned card on Home) to open once Spaces shows
     var pendingSpaceId by remember { mutableStateOf<String?>(null) }
+
+    // The quick-task shortcut opens its dialog on Home, so bring Home forward from any other screen
+    val shortcutAction by viewModel.shortcutAction.collectAsStateWithLifecycle()
+    LaunchedEffect(shortcutAction) {
+        if (shortcutAction == "com.example.loom.ACTION_QUICK_TASK" && navController.currentDestination?.route != BottomNavItem.Home.route) {
+            navController.popBackStack(BottomNavItem.Home.route, inclusive = false)
+        }
+    }
 
     Scaffold(
         bottomBar = {

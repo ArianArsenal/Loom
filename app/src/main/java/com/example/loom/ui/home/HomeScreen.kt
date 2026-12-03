@@ -99,6 +99,13 @@ fun ServingUnitDisplay(servingUnit: String, textStyle: androidx.compose.ui.text.
     }
 }
 
+/** Built-in Home cards. The ids are what the hidden-cards setting stores, so they must not change. */
+private val HOME_CARD_IDS = listOf("Today", "Habits", "Agenda", "Nutrition", "Hydration", "Skincare", "Tasks")
+
+/** A macro amount typed by the user: blank is 0, decimals are rounded, negatives/garbage are invalid (null). */
+private fun parseAmount(text: String): Float? =
+    if (text.isBlank()) 0f else text.trim().replace(',', '.').toFloatOrNull()?.takeIf { it >= 0f }
+
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,18 +118,10 @@ fun HomeScreen(
     val habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 
     val userName by viewModel.userName.collectAsStateWithLifecycle()
-    var showWelcomeDialog by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(userName) {
-        if (userName.isNotBlank()) {
-            showWelcomeDialog = false
-        } else {
-            delay(150.milliseconds)
-            if (userName.isBlank()) {
-                showWelcomeDialog = true
-            }
-        }
-    }
+    // null while loading, so the dialog only appears once we know no name was saved
+    val loadedUserName by viewModel.loadedUserName.collectAsStateWithLifecycle()
+    var welcomeDismissed by rememberSaveable { mutableStateOf(false) }
+    val showWelcomeDialog = loadedUserName?.isBlank() == true && !welcomeDismissed
 
     val hiddenHomeCards by viewModel.hiddenHomeCards.collectAsStateWithLifecycle()
     val agendaText by viewModel.agendaText.collectAsStateWithLifecycle()
@@ -153,7 +152,9 @@ fun HomeScreen(
     var showDashboardConfig by rememberSaveable { mutableStateOf(false) }
 
     var showTaskDialog by rememberSaveable { mutableStateOf(false) }
-    var taskToEdit by remember { mutableStateOf<Task?>(null) }
+    // Only the id is saved: after rotation the task is looked up again, so an edit never becomes a new task
+    var taskToEditId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val taskToEdit = taskToEditId?.let { id -> allTasks.find { it.id == id } }
     var isKanbanView by rememberSaveable { mutableStateOf(false) }
     var sectionToDelete by remember { mutableStateOf<TaskSection?>(null) }
 
@@ -161,12 +162,30 @@ fun HomeScreen(
 
     LaunchedEffect(shortcutAction) {
         if (shortcutAction == "com.example.loom.ACTION_QUICK_TASK") {
+            taskToEditId = null
             showTaskDialog = true
             viewModel.clearShortcutAction()
         }
     }
 
-    val currentHour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    // Re-read every minute so the greeting follows the clock while Home stays open
+    val currentHour by produceState(java.time.LocalTime.now().hour) {
+        while (true) { delay(60_000); value = java.time.LocalTime.now().hour }
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
+    val showUndo: (String, () -> Unit) -> Unit = { message, undo ->
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            if (snackbarHostState.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+    // Recurring tasks spawn their next copy when done, so only plain tasks get an undo
+    val toggleTaskWithUndo: (Task) -> Unit = { task ->
+        viewModel.toggleTaskCompletion(task)
+        if (!task.isCompleted && !task.isRecurring) showUndo("Completed \"${task.title}\"") { viewModel.updateTask(task) }
+    }
     val greeting = remember(currentHour, userName) {
         val nameDisplay = if (userName.isNotBlank()) ", $userName" else ""
         when (currentHour) {
@@ -181,7 +200,7 @@ fun HomeScreen(
         var nameInput by rememberSaveable { mutableStateOf("") }
 
         AlertDialog(
-            onDismissRequest = { },
+            onDismissRequest = { welcomeDismissed = true },
             title = { Text("Welcome to Loom 👋", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
@@ -204,15 +223,15 @@ fun HomeScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val finalName = if (nameInput.isNotBlank()) nameInput.trim() else "User"
-                        viewModel.saveUserName(finalName)
-                        showWelcomeDialog = false
+                        viewModel.saveUserName(nameInput.trim())
+                        welcomeDismissed = true
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = nameInput.isNotBlank()
                 ) {
                     Text("Get Started")
                 }
-            }
+            },
+            dismissButton = { TextButton(onClick = { welcomeDismissed = true }) { Text("Later") } }
         )
     }
 
@@ -238,8 +257,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
-                val availableCards = listOf("Today", "Habits", "Agenda", "Nutrition", "Hydration", "Skincare", "Tasks")
-                items(availableCards) { card ->
+                items(HOME_CARD_IDS) { card ->
                     val isVisible = !hiddenHomeCards.contains(card)
                     Row(
                         modifier = Modifier
@@ -348,7 +366,7 @@ fun HomeScreen(
                             value = inputCalories,
                             onValueChange = { inputCalories = it },
                             label = { Text("Calories") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -356,7 +374,7 @@ fun HomeScreen(
                             value = inputProtein,
                             onValueChange = { inputProtein = it },
                             label = { Text("Protein (g)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -365,28 +383,26 @@ fun HomeScreen(
                                 value = inputCarbs,
                                 onValueChange = { inputCarbs = it },
                                 label = { Text("Carbs (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
                                 value = inputFats,
                                 onValueChange = { inputFats = it },
                                 label = { Text("Fats (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                         }
 
+                        val amounts = listOf(inputCalories, inputProtein, inputCarbs, inputFats).map(::parseAmount)
+                        val manualValid = amounts.all { it != null } && amounts.any { (it ?: 0f) > 0f }
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(onClick = {
-                            viewModel.logManualMeal(
-                                inputCalories.toIntOrNull() ?: 0,
-                                inputProtein.toIntOrNull() ?: 0,
-                                inputCarbs.toIntOrNull() ?: 0,
-                                inputFats.toIntOrNull() ?: 0
-                            )
+                            val (c, p, cb, f) = amounts.map { kotlin.math.round(it ?: 0f).toInt() }
+                            viewModel.logManualMeal(c, p, cb, f)
                             showNutritionDialog = false
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Add Macros") }
+                        }, enabled = manualValid, modifier = Modifier.fillMaxWidth()) { Text("Add Macros") }
                     } else {
                         val searchedFoods by viewModel.searchedFoodItems.collectAsStateWithLifecycle()
 
@@ -430,6 +446,10 @@ fun HomeScreen(
                                                 )
                                             },
                                             onClick = {
+                                                // Forget the previous food's serving so it can't be logged by mistake
+                                                selectedVariant = null
+                                                servingsStr = "1"
+                                                viewModel.clearFoodVariants()
                                                 localSearchText = food.name
                                                 selectedFoodName = food.name
                                                 viewModel.fetchFoodVariants(food.name)
@@ -472,7 +492,8 @@ fun HomeScreen(
                         if (selectedVariant != null) {
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            val currentMultiplier = servingsStr.toFloatOrNull() ?: 1f
+                            val multiplier = servingsStr.trim().replace(',', '.').toFloatOrNull()?.takeIf { it > 0f }
+                            val currentMultiplier = multiplier ?: 0f
                             val dynamicCals = selectedVariant!!.calories * currentMultiplier
                             val dynamicPro = selectedVariant!!.protein * currentMultiplier
                             val dynamicCarbs = selectedVariant!!.carbs * currentMultiplier
@@ -481,8 +502,10 @@ fun HomeScreen(
                             OutlinedTextField(
                                 value = servingsStr,
                                 onValueChange = { servingsStr = it },
+                                isError = multiplier == null,
+                                supportingText = if (multiplier == null) { { Text("Enter an amount above 0") } } else null,
                                 label = { Text("Multiplier (e.g., 2 or 0.5)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth()
                             )
 
@@ -539,11 +562,9 @@ fun HomeScreen(
 
                             Spacer(modifier = Modifier.height(16.dp))
                             Button(onClick = {
-                                viewModel.logFoodItem(
-                                    selectedVariant!!,
-                                    servingsStr.toFloatOrNull() ?: 1f
-                                ); showNutritionDialog = false
-                            }, modifier = Modifier.fillMaxWidth()) { Text("Log Food") }
+                                viewModel.logFoodItem(selectedVariant!!, multiplier ?: return@Button)
+                                showNutritionDialog = false
+                            }, enabled = multiplier != null, modifier = Modifier.fillMaxWidth()) { Text("Log Food") }
                         } else {
                             Spacer(modifier = Modifier.height(16.dp))
                             TextButton(
@@ -595,14 +616,14 @@ fun HomeScreen(
                                 value = inputCals,
                                 onValueChange = { inputCals = it },
                                 label = { Text("Kcal") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
                                 value = inputPro,
                                 onValueChange = { inputPro = it },
                                 label = { Text("Pro (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -612,14 +633,14 @@ fun HomeScreen(
                                 value = inputCarbs,
                                 onValueChange = { inputCarbs = it },
                                 label = { Text("Carb (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
                                 value = inputFats,
                                 onValueChange = { inputFats = it },
                                 label = { Text("Fat (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -627,21 +648,21 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
+                val pantryAmounts = listOf(inputCals, inputPro, inputCarbs, inputFats).map(::parseAmount)
+                val pantryValid = inputName.isNotBlank() && inputServing.isNotBlank() && inputCals.isNotBlank() && pantryAmounts.all { it != null }
                 Button(onClick = {
-                    if (inputName.isNotBlank() && inputCals.isNotBlank()) {
-                        viewModel.addFoodItemToPantry(
-                            FoodItem(
-                                name = inputName,
-                                servingUnit = inputServing,
-                                calories = inputCals.toFloatOrNull() ?: 0f,
-                                protein = inputPro.toFloatOrNull() ?: 0f,
-                                carbs = inputCarbs.toFloatOrNull() ?: 0f,
-                                fats = inputFats.toFloatOrNull() ?: 0f
-                            )
+                    viewModel.addFoodItemToPantry(
+                        FoodItem(
+                            name = inputName.trim(),
+                            servingUnit = inputServing.trim(),
+                            calories = pantryAmounts[0] ?: 0f,
+                            protein = pantryAmounts[1] ?: 0f,
+                            carbs = pantryAmounts[2] ?: 0f,
+                            fats = pantryAmounts[3] ?: 0f
                         )
-                        showNewFoodDialog = false
-                    }
-                }) { Text("Save Food") }
+                    )
+                    showNewFoodDialog = false
+                }, enabled = pantryValid) { Text("Save Food") }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -667,17 +688,18 @@ fun HomeScreen(
         )
     }
 
-    if (showTaskDialog) {
+    // While an edited task is still loading (e.g. after process death) wait instead of opening a blank "New Task"
+    if (showTaskDialog && (taskToEditId == null || taskToEdit != null)) {
         CreateTaskDialog(
             sections = sections, tags = tags, initialTask = taskToEdit,
-            onDismiss = { showTaskDialog = false; taskToEdit = null },
+            onDismiss = { showTaskDialog = false; taskToEditId = null },
             onSave = { newTask ->
                 if (taskToEdit != null) viewModel.saveEditedTask(taskToEdit!!, newTask) else viewModel.addTask(
                     newTask
-                ); showTaskDialog = false; taskToEdit = null
+                ); showTaskDialog = false; taskToEditId = null
             },
             onDelete = { taskToDelete ->
-                viewModel.deleteTask(taskToDelete); showTaskDialog = false; taskToEdit = null
+                viewModel.deleteTask(taskToDelete); showTaskDialog = false; taskToEditId = null
             },
             onAddSection = { name -> viewModel.addTaskSection(name) },
             onDeleteSection = { section -> viewModel.deleteTaskSection(section) },
@@ -688,6 +710,7 @@ fun HomeScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(greeting, fontWeight = FontWeight.Bold) },
@@ -735,14 +758,7 @@ fun HomeScreen(
             pinnedCards.filter { (_, card) -> !hiddenHomeCards.contains("pinned_${card.id}") }
         }
 
-        val isDashboardEmpty = visiblePinnedCards.isEmpty() &&
-                hiddenHomeCards.contains("Today") &&
-                hiddenHomeCards.contains("Habits") &&
-                hiddenHomeCards.contains("Agenda") &&
-                hiddenHomeCards.contains("Nutrition") &&
-                hiddenHomeCards.contains("Hydration") &&
-                hiddenHomeCards.contains("Skincare") &&
-                hiddenHomeCards.contains("Tasks")
+        val isDashboardEmpty = visiblePinnedCards.isEmpty() && HOME_CARD_IDS.all { it in hiddenHomeCards }
 
         if (isDashboardEmpty) {
             Box(
@@ -784,7 +800,7 @@ fun HomeScreen(
                 // Today first: the whole day at a glance, then the habit checklist
                 if (!hiddenHomeCards.contains("Today")) {
                     item(key = "today") {
-                        com.example.loom.ui.habits.TodayTimelineCard(habitsViewModel, onToggleTask = { viewModel.toggleTaskCompletion(it) })
+                        com.example.loom.ui.habits.TodayTimelineCard(habitsViewModel, onToggleTask = toggleTaskWithUndo)
                     }
                 }
                 if (!hiddenHomeCards.contains("Habits")) {
@@ -824,7 +840,8 @@ fun HomeScreen(
                             targetFatsInt = targetFatsInt,
                             consumedList = consumedList,
                             viewModel = viewModel,
-                            onLogMealClick = { showNutritionDialog = true }
+                            onLogMealClick = { showNutritionDialog = true },
+                            onDeleteLog = { log -> viewModel.removeConsumedFoodLog(log); showUndo("Removed ${log.foodName}") { viewModel.restoreConsumedFoodLog(log) } }
                         )
                     }
                 }
@@ -860,8 +877,10 @@ fun HomeScreen(
                             isKanbanView = isKanbanView,
                             viewModel = viewModel,
                             onToggleKanban = { isKanbanView = !isKanbanView },
-                            onAddTask = { taskToEdit = null; showTaskDialog = true },
-                            onEditTask = { taskToEdit = it; showTaskDialog = true },
+                            onToggleTask = toggleTaskWithUndo,
+                            onDeleteTask = { task -> viewModel.deleteTask(task); showUndo("Deleted \"${task.title}\"") { viewModel.restoreTask(task) } },
+                            onAddTask = { taskToEditId = null; showTaskDialog = true },
+                            onEditTask = { taskToEditId = it.id; showTaskDialog = true },
                             onDeleteSection = { sectionToDelete = it }
                         )
                     }
@@ -964,7 +983,11 @@ fun CreateTaskDialog(
     var title by rememberSaveable { mutableStateOf(initialTask?.title ?: "") }
     var description by rememberSaveable { mutableStateOf(initialTask?.description ?: "") }
     var priority by remember { mutableIntStateOf(initialTask?.priority ?: 1) }
-    var selectedSectionId by remember { mutableIntStateOf(initialTask?.sectionId ?: sections.firstOrNull()?.id ?: 1) }
+    var selectedSectionId by remember { mutableIntStateOf(initialTask?.sectionId ?: sections.firstOrNull()?.id ?: -1) }
+    // Sections may still be loading when the dialog opens (e.g. from the quick-task shortcut)
+    LaunchedEffect(sections) {
+        if (initialTask == null && sections.isNotEmpty() && sections.none { it.id == selectedSectionId }) selectedSectionId = sections.first().id
+    }
     var status by rememberSaveable { mutableStateOf(initialTask?.status ?: "TO DO") }
 
     val initialTags = try { Json.decodeFromString<List<String>>(initialTask?.tagsJson ?: "[]") } catch (_: Exception) { emptyList() }
@@ -981,7 +1004,18 @@ fun CreateTaskDialog(
     var recurringType by remember { mutableStateOf(initialRecInterval) }
     var recurringCount by remember { mutableStateOf(initialRecCount) }
 
-    var selectedDays by remember { mutableStateOf(setOf<Int>()) }
+    // Weekdays for weekly tasks (1 = Monday … 7 = Sunday), stored after the interval: "1 WEEKS 1,3,5"
+    var selectedDays by remember { mutableStateOf(com.example.loom.util.Recurrence.weekdays(initialTask?.recurringInterval ?: "")) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    if (confirmDelete && initialTask != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false }, title = { Text("Delete task?") },
+            text = { Text("\"${initialTask.title}\" will be deleted.") },
+            confirmButton = { Button(onClick = { confirmDelete = false; onDelete(initialTask) }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
+    }
 
     var deadlineStr by rememberSaveable { mutableStateOf(initialTask?.targetDate ?: "") }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
@@ -1071,10 +1105,9 @@ fun CreateTaskDialog(
     }
 
     if (showDatePicker) {
+        // The picker works in UTC midnights; "today" is the app's logical day, not the UTC date
         val currentUtcDateMillis = remember {
-            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
+            com.example.loom.util.DateUtils.getLogicalToday().atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
         }
         val datePickerState = rememberDatePickerState(
             // Open on the current deadline instead of today
@@ -1098,7 +1131,10 @@ fun CreateTaskDialog(
                 }) { Text("OK") }
             },
             dismissButton = {
-                TextButton(onClick = { deadlineStr = ""; showDatePicker = false }) { Text("Clear Date") }
+                Row {
+                    TextButton(onClick = { deadlineStr = ""; showDatePicker = false }) { Text("Clear date") }
+                    TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+                }
             }
         ) {
             DatePicker(state = datePickerState)
@@ -1229,7 +1265,7 @@ fun CreateTaskDialog(
                             OutlinedTextField(
                                 value = recurringCount,
                                 onValueChange = { recurringCount = it },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.width(60.dp).height(48.dp),
                                 textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center)
                             )
@@ -1252,6 +1288,7 @@ fun CreateTaskDialog(
                             }
                         }
                         if (recurringType == "WEEKS") {
+                            Text("On (none = same weekday)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                             val daysOfWeek = listOf("M", "T", "W", "T", "F", "S", "S")
                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                 daysOfWeek.forEachIndexed { index, day ->
@@ -1307,14 +1344,15 @@ fun CreateTaskDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 if (initialTask != null) {
-                    TextButton(onClick = { onDelete(initialTask) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 } else {
                     Spacer(modifier = Modifier.width(1.dp))
                 }
                 Button(onClick = {
                     if (title.isNotBlank()) {
                         val safeCount = recurringCount.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                        val finalIntervalString = if (isRecurring) "$safeCount $recurringType" else "NONE"
+                        val weekdays = if (recurringType == "WEEKS" && selectedDays.isNotEmpty()) " " + selectedDays.sorted().joinToString(",") else ""
+                        val finalIntervalString = if (isRecurring) "$safeCount $recurringType$weekdays" else "NONE"
                         // Re-saving an already-done task must keep its original completion time
                         val completionTime = if (status == "DONE") {
                             initialTask?.completionDateMillis?.takeIf { initialTask.isCompleted && it > 0 } ?: System.currentTimeMillis()

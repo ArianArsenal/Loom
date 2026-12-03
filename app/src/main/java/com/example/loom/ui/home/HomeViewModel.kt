@@ -113,6 +113,10 @@ class HomeViewModel @Inject constructor(
     val userName: StateFlow<String> = userPreferences.userNameFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
+    /** null until the saved name has loaded, so the welcome dialog never flashes for returning users. */
+    val loadedUserName: StateFlow<String?> = userPreferences.userNameFlow.map<String, String?> { it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     fun saveUserName(name: String) = viewModelScope.launch {
         userPreferences.saveUserName(name)
     }
@@ -405,14 +409,22 @@ class HomeViewModel @Inject constructor(
         repository.addConsumedFood(log)
     }
 
+    // Ticking a step also logs the routine for today, so Health and the Today card agree
     fun toggleSkincareStep(routineName: String, productName: String) = viewModelScope.launch(Dispatchers.IO) {
-        repository.editRecord { it.copy(completedSkincareStepsJson = toggleJsonId(it.completedSkincareStepsJson, "${routineName}_${productName}")) }
+        repository.editRecord {
+            it.copy(
+                completedSkincareStepsJson = toggleJsonId(it.completedSkincareStepsJson, "${routineName}_${productName}"),
+                completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, listOf(routineName))
+            )
+        }
     }
 
     fun toggleAllSkincareSteps(routineName: String, products: List<String>, isCompleted: Boolean) = viewModelScope.launch(Dispatchers.IO) {
         val stepIds = products.map { p -> "${routineName}_$p" }
+        val name = listOf(routineName)
         repository.editRecord {
-            it.copy(completedSkincareStepsJson = if (isCompleted) addJsonIds(it.completedSkincareStepsJson, stepIds) else removeJsonIds(it.completedSkincareStepsJson, stepIds))
+            if (isCompleted) it.copy(completedSkincareStepsJson = addJsonIds(it.completedSkincareStepsJson, stepIds), completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, name))
+            else it.copy(completedSkincareStepsJson = removeJsonIds(it.completedSkincareStepsJson, stepIds), completedSkincareRoutinesJson = removeJsonIds(it.completedSkincareRoutinesJson, name))
         }
     }
 
@@ -468,18 +480,8 @@ class HomeViewModel @Inject constructor(
     }
 
     private suspend fun spawnNextRecurringTask(task: Task) {
-        val parts = task.recurringInterval.split(" ")
-        val amount = parts.getOrNull(0)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-        val type = parts.getOrNull(1) ?: "DAYS"
-
-        val currentDate = try { LocalDate.parse(task.targetDate) } catch (_: Exception) { LocalDate.now() }
-        val nextDate = when (type) {
-            "DAYS", "DAILY" -> currentDate.plusDays(amount.toLong()) // "DAILY" was an old buggy default
-            "WEEKS" -> currentDate.plusWeeks(amount.toLong())
-            "MONTHS" -> currentDate.plusMonths(amount.toLong())
-            else -> currentDate.plusDays(amount.toLong())
-        }
-        val nextDateStr = nextDate.toString()
+        val currentDate = try { LocalDate.parse(task.targetDate) } catch (_: Exception) { com.example.loom.util.DateUtils.getLogicalToday() }
+        val nextDateStr = com.example.loom.util.Recurrence.next(currentDate, task.recurringInterval).toString()
 
         val subtasks = try { Json.decodeFromString<List<SubTask>>(task.subtasksJson) } catch (_: Exception) { emptyList() }
         val resetSubtasks = subtasks.map { it.copy(isCompleted = false) }
@@ -496,6 +498,8 @@ class HomeViewModel @Inject constructor(
     }
 
     fun deleteTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.deleteTask(task) }
+    /** Undo for [deleteTask]: puts the task back with its original id. */
+    fun restoreTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.insertTask(task) }
     fun addTaskSection(name: String, order: Int = 0) = viewModelScope.launch(Dispatchers.IO) { repository.insertTaskSection(TaskSection(name = name, orderIndex = order)) }
     fun deleteTaskSection(section: TaskSection) = viewModelScope.launch(Dispatchers.IO) { repository.deleteTaskSection(section) }
 
@@ -534,6 +538,11 @@ class HomeViewModel @Inject constructor(
 
     fun removeConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch(Dispatchers.IO) {
         repository.removeConsumedFood(log.id)
+    }
+
+    /** Undo for [removeConsumedFoodLog]. */
+    fun restoreConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch(Dispatchers.IO) {
+        repository.addConsumedFood(log)
     }
 
     private val _shortcutAction = MutableStateFlow<String?>(null)

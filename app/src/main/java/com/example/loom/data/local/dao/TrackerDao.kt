@@ -88,6 +88,10 @@ interface TrackerDao {
     @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND targetDate != '' AND targetDate <= :todayId ORDER BY targetDate ASC, priority DESC")
     fun observeDueTasks(todayId: String): Flow<List<Task>>
 
+    /** Open tasks due today or earlier, plus those completed since [dayStart] (shown ticked until the day ends). */
+    @Query("SELECT * FROM tasks WHERE targetDate != '' AND targetDate <= :todayId AND (isCompleted = 0 OR completionDateMillis >= :dayStart) ORDER BY targetDate ASC, priority DESC")
+    fun observeTodayTasks(todayId: String, dayStart: Long): Flow<List<Task>>
+
     /** Tasks due in a date range, or completed inside a time range (both sides use an index). */
     @Query("""
         SELECT * FROM tasks

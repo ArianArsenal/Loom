@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -41,7 +43,7 @@ sealed interface TimelineAction {
     data class ToggleHabit(val habitId: Int) : TimelineAction
     data class ToggleTask(val task: Task) : TimelineAction
     data class ToggleSupplement(val id: String) : TimelineAction
-    data class ToggleSkincare(val routineName: String) : TimelineAction
+    data class ToggleSkincare(val routineName: String, val products: List<String>) : TimelineAction
     data object None : TimelineAction
 }
 
@@ -64,6 +66,8 @@ class HabitsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val todayFlow = DateUtils.todayDateIdFlow.map { LocalDate.parse(it) }
+
+    private val minuteTicker = flow { while (true) { emit(Unit); delay(60_000) } }
 
     // Checks for the last year are enough for streaks (capped at 365 days) and the 12-week heat-map
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -88,10 +92,12 @@ class HabitsViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val timeline: StateFlow<List<TimelineItem>> = combine(
         todayHabits,
-        DateUtils.todayDateIdFlow.flatMapLatest { trackerDao.observeDueTasks(it) },
+        DateUtils.todayDateIdFlow.flatMapLatest { trackerDao.observeTodayTasks(it, DateUtils.logicalDayStartMillis()) },
         repository.getTodayRecord(),
-        combine(userPreferences.supplementsRosterFlow, trackerDao.getAllSkincareRoutines()) { roster, routines -> roster to routines },
-        combine(userPreferences.isFastingFlow, userPreferences.fastingStartTimeFlow, userPreferences.fastingGoalHoursFlow) { on, start, goal -> Triple(on, start, goal) }
+        // Same routines as the Skincare card: the ones pinned to Home
+        combine(userPreferences.supplementsRosterFlow, repository.getPinnedSkincareRoutines()) { roster, routines -> roster to routines },
+        // The minute ticker lets the fast show as done once its goal passes
+        combine(userPreferences.isFastingFlow, userPreferences.fastingStartTimeFlow, userPreferences.fastingGoalHoursFlow, minuteTicker) { on, start, goal, _ -> Triple(on, start, goal) }
     ) { habitsToday, dueTasks, record, (rosterJson, routines), fasting ->
         val today = DateUtils.getLogicalToday()
         val items = mutableListOf<TimelineItem>()
@@ -113,10 +119,15 @@ class HabitsViewModel @Inject constructor(
         }
 
         val completedRoutines = decodeList<String>(record?.completedSkincareRoutinesJson)
+        val completedSteps = decodeList<String>(record?.completedSkincareStepsJson).toSet()
         routines.forEach { r ->
+            val products = skincareProductNames(r.productsJson)
+            // Done means every step is ticked, exactly as in the Skincare card
+            val done = if (products.isEmpty()) r.name in completedRoutines else products.all { "${r.name}_$it" in completedSteps }
             items += TimelineItem(
                 key = "skin-${r.id}", slot = skincareSlot(r), emoji = "🧴", title = r.name,
-                done = r.name in completedRoutines, action = TimelineAction.ToggleSkincare(r.name)
+                subtitle = if (products.isEmpty()) "" else "${products.count { "${r.name}_$it" in completedSteps }}/${products.size} steps",
+                done = done, action = TimelineAction.ToggleSkincare(r.name, products)
             )
         }
 
@@ -124,7 +135,7 @@ class HabitsViewModel @Inject constructor(
             items += TimelineItem(
                 key = "task-${t.id}", slot = DaySlot.ANYTIME, emoji = "📌", title = t.title,
                 subtitle = if (t.targetDate < today.toString()) "Overdue · ${t.targetDate}" else "Due today",
-                done = false, action = TimelineAction.ToggleTask(t)
+                done = t.isCompleted, action = TimelineAction.ToggleTask(t)
             )
         }
 
@@ -153,10 +164,14 @@ class HabitsViewModel @Inject constructor(
                 repository.editRecord { it.copy(completedSupplementsJson = toggleJsonId(it.completedSupplementsJson, action.id)) }
             }
             is TimelineAction.ToggleSkincare -> viewModelScope.launch {
+                // Ticks (or clears) the routine and all of its steps together, like Health's log/remove
+                val name = listOf(action.routineName)
+                val steps = action.products.map { "${action.routineName}_$it" }
                 repository.editRecord {
-                    val done = action.routineName in decodeList<String>(it.completedSkincareRoutinesJson)
-                    it.copy(completedSkincareRoutinesJson = if (done) removeJsonIds(it.completedSkincareRoutinesJson, listOf(action.routineName))
-                    else addJsonIds(it.completedSkincareRoutinesJson, listOf(action.routineName)))
+                    val doneSteps = decodeList<String>(it.completedSkincareStepsJson)
+                    val done = if (steps.isEmpty()) action.routineName in decodeList<String>(it.completedSkincareRoutinesJson) else steps.all { s -> s in doneSteps }
+                    if (done) it.copy(completedSkincareRoutinesJson = removeJsonIds(it.completedSkincareRoutinesJson, name), completedSkincareStepsJson = removeJsonIds(it.completedSkincareStepsJson, steps))
+                    else it.copy(completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, name), completedSkincareStepsJson = addJsonIds(it.completedSkincareStepsJson, steps))
                 }
             }
             TimelineAction.None -> Unit
@@ -188,6 +203,11 @@ class HabitsViewModel @Inject constructor(
         Habit.TIME_EVENING, "Before Bed" -> DaySlot.EVENING
         else -> DaySlot.ANYTIME
     }
+
+    private fun skincareProductNames(json: String): List<String> =
+        runCatching { kotlinx.serialization.json.Json.decodeFromString<List<com.example.loom.data.local.entity.SkincareProduct>>(json).map { it.name } }
+            .recoverCatching { kotlinx.serialization.json.Json.decodeFromString<List<String>>(json) } // older routines stored plain names
+            .getOrDefault(emptyList())
 
     private fun skincareSlot(routine: SkincareRoutine): DaySlot {
         // Same naming hints as the skincare reminder: "AM"/"Morning"/☀ vs "PM"/"Night"/"Evening"/🌙

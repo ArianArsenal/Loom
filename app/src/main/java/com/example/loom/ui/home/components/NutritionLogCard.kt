@@ -95,7 +95,8 @@ fun NutritionLogCard(
     targetFatsInt: Int,
     consumedList: List<ConsumedFoodLog>,
     viewModel: HomeViewModel,
-    onLogMealClick: () -> Unit
+    onLogMealClick: () -> Unit,
+    onDeleteLog: (ConsumedFoodLog) -> Unit = { viewModel.removeConsumedFoodLog(it) }
 ) {
     var logDetailsToShow by remember { mutableStateOf<ConsumedFoodLog?>(null) }
 
@@ -165,7 +166,7 @@ fun NutritionLogCard(
             },
             dismissButton = {
                 TextButton(onClick = {
-                    viewModel.removeConsumedFoodLog(log)
+                    onDeleteLog(log)
                     logDetailsToShow = null
                 }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                     Text("Delete Log")
@@ -235,7 +236,7 @@ fun NutritionLogCard(
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { dismissValue ->
                                 if (dismissValue == SwipeToDismissBoxValue.EndToStart) {
-                                    viewModel.removeConsumedFoodLog(log)
+                                    onDeleteLog(log)
                                     true
                                 } else false
                             }

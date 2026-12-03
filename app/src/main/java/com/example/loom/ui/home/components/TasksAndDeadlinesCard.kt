@@ -2,6 +2,7 @@ package com.example.loom.ui.home.components
 
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.loom.util.DateUtils
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -47,7 +48,9 @@ fun TasksAndDeadlinesCard(
     onToggleKanban: () -> Unit,
     onAddTask: () -> Unit,
     onEditTask: (Task) -> Unit,
-    onDeleteSection: (TaskSection) -> Unit
+    onDeleteSection: (TaskSection) -> Unit,
+    onToggleTask: (Task) -> Unit = { viewModel.toggleTaskCompletion(it) },
+    onDeleteTask: (Task) -> Unit = { viewModel.deleteTask(it) }
 ) {
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -73,7 +76,9 @@ fun TasksAndDeadlinesCard(
             // Done tasks stay visible (struck through, at the bottom) for the rest of the day they were
             // completed, then hide. They are never deleted, so Calendar history and stats keep them.
             var showAllCompleted by rememberSaveable { mutableStateOf(false) }
-            val dayStart = DateUtils.logicalDayStartMillis()
+            // Follows the day change while Home stays open
+            val todayId by DateUtils.todayDateIdFlow.collectAsStateWithLifecycle(DateUtils.getTodayDateId())
+            val dayStart = remember(todayId) { DateUtils.logicalDayStartMillis() }
             val hiddenDoneCount = allTasks.count { it.isCompleted && it.completionDateMillis < dayStart }
             val allTasks = allTasks
                 .filter { !it.isCompleted || showAllCompleted || it.completionDateMillis >= dayStart }
@@ -118,13 +123,13 @@ fun TasksAndDeadlinesCard(
                                             if (colTasks.isEmpty()) {
                                                 Text(text = "Empty", style = MaterialTheme.typography.bodySmall, color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))
                                             } else {
-                                                colTasks.forEach { task -> TaskCard(task, tags, viewModel, true, sections = sections, onEdit = { onEditTask(it) }) }
+                                                colTasks.forEach { task -> TaskCard(task, tags, viewModel, true, sections = sections, onEdit = { onEditTask(it) }, onToggle = onToggleTask, onDelete = onDeleteTask) }
                                             }
                                         }
                                     }
                                 }
                             } else {
-                                sectionTasks.forEach { task -> TaskCard(task, tags, viewModel, false, sections = sections, onEdit = { onEditTask(it) }) }
+                                sectionTasks.forEach { task -> TaskCard(task, tags, viewModel, false, sections = sections, onEdit = { onEditTask(it) }, onToggle = onToggleTask, onDelete = onDeleteTask) }
                             }
                         }
                     }
@@ -142,7 +147,8 @@ fun TasksAndDeadlinesCard(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKanbanView: Boolean, sections: List<TaskSection> = emptyList(), onEdit: (Task) -> Unit) {
+fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKanbanView: Boolean, sections: List<TaskSection> = emptyList(), onEdit: (Task) -> Unit,
+             onToggle: (Task) -> Unit = { viewModel.toggleTaskCompletion(it) }, onDelete: (Task) -> Unit = { viewModel.deleteTask(it) }) {
     val priorityColor = when (task.priority) { 1 -> Color(0xFF4CAF50); 2 -> Color(0xFF8BC34A); 3 -> Color(0xFFFFEB3B); 4 -> Color(0xFFFF9800); 5 -> Color(0xFFF44336); else -> Color.Gray }
     var showMenu by remember { mutableStateOf(false) }
 
@@ -164,7 +170,7 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                     if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
-                IconButton(onClick = { viewModel.toggleTaskCompletion(task) }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { onToggle(task) }, modifier = Modifier.size(32.dp)) {
                     Icon(if (task.isCompleted) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, "Complete", tint = if (task.isCompleted) priorityColor else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -228,7 +234,7 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
             sections.filter { it.id != task.sectionId }.forEach { section ->
                 DropdownMenuItem(text = { Text("Move to ${section.name}") }, onClick = { viewModel.updateTask(task.copy(sectionId = section.id)); showMenu = false }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, null) })
             }
-            DropdownMenuItem(text = { Text("Delete Task", color = MaterialTheme.colorScheme.error) }, onClick = { viewModel.deleteTask(task); showMenu = false }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) })
+            DropdownMenuItem(text = { Text("Delete Task", color = MaterialTheme.colorScheme.error) }, onClick = { onDelete(task); showMenu = false }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) })
         }
     }
 }

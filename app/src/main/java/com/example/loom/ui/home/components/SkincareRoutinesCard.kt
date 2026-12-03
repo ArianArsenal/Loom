@@ -29,23 +29,23 @@ fun SkincareRoutinesCard(
     completedSteps: List<String>,
     viewModel: HomeViewModel
 ) {
-    var editingProductContext by remember { mutableStateOf<Pair<SkincareRoutine, SkincareProduct>?>(null) }
+    // Routine, product and the product's position (names and ids can repeat inside a routine)
+    var editingProductContext by remember { mutableStateOf<Triple<SkincareRoutine, SkincareProduct, Int>?>(null) }
 
     if (editingProductContext != null) {
-        val routineContext = editingProductContext!!.first
-        val oldProduct = editingProductContext!!.second
+        val (routineContext, oldProduct, productIndex) = editingProductContext!!
         ProductProfileDialog(
             initialProduct = oldProduct,
             onDismiss = { editingProductContext = null },
             onSave = { updatedProduct ->
                 val currentProducts = try { Json.decodeFromString<List<SkincareProduct>>(routineContext.productsJson) } catch (_: Exception) { emptyList() } // FIX: Unused 'e'
-                val updatedList = currentProducts.map { if (it.name == oldProduct.name) updatedProduct else it }
+                val updatedList = currentProducts.mapIndexed { i, p -> if (i == productIndex) updatedProduct else p }
                 viewModel.saveSkincareRoutine(routineContext.copy(productsJson = Json.encodeToString(updatedList)))
                 editingProductContext = null
             },
             onDelete = {
                 val currentProducts = try { Json.decodeFromString<List<SkincareProduct>>(routineContext.productsJson) } catch (_: Exception) { emptyList() } // FIX: Unused 'e'
-                val updatedList = currentProducts.filter { it.name != oldProduct.name }
+                val updatedList = currentProducts.filterIndexed { i, _ -> i != productIndex }
                 viewModel.saveSkincareRoutine(routineContext.copy(productsJson = Json.encodeToString(updatedList)))
                 editingProductContext = null
             }
@@ -57,12 +57,11 @@ fun SkincareRoutinesCard(
             Text("Skincare Routines", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(8.dp))
 
-            val activelyLoggedRoutines = pinnedRoutines.filter { completedRoutines.contains(it.name) }
-
-            if (activelyLoggedRoutines.isEmpty()) {
-                Text("No routines logged and pinned for today. Add them in the Health tab!", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Every pinned routine shows, so a routine can be started from Home
+            if (pinnedRoutines.isEmpty()) {
+                Text("No routines pinned. Pin a routine to Home in the Health tab.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                activelyLoggedRoutines.forEach { routine ->
+                pinnedRoutines.forEach { routine ->
                     val products = remember(routine.productsJson) {
                         try { Json.decodeFromString<List<SkincareProduct>>(routine.productsJson) }
                         catch (_: Exception) { // FIX: Unused 'e'
@@ -83,15 +82,15 @@ fun SkincareRoutinesCard(
 
                             Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
                                 Text(routine.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, textDecoration = if (isRoutineFullyChecked) TextDecoration.LineThrough else TextDecoration.None)
-                                if (routine.isPinnedToHome) {
-                                    Text("Pinned to Home Screen", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
+                                if (products.isNotEmpty()) {
+                                    Text("${products.count { completedSteps.contains("${routine.name}_${it.name}") }}/${products.size} steps", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
                                 }
                             }
                         }
 
                         if (products.isNotEmpty()) {
                             Column(modifier = Modifier.padding(top = 4.dp, start = 48.dp)) {
-                                products.forEach { product ->
+                                products.forEachIndexed { productIndex, product ->
                                     val stepId = "${routine.name}_${product.name}"
                                     val isStepDone = completedSteps.contains(stepId)
 
@@ -101,7 +100,7 @@ fun SkincareRoutinesCard(
                                             .fillMaxWidth()
                                             .combinedClickable(
                                                 onClick = { viewModel.toggleSkincareStep(routine.name, product.name) },
-                                                onLongClick = { editingProductContext = Pair(routine, product) }
+                                                onLongClick = { editingProductContext = Triple(routine, product, productIndex) }
                                             )
                                             .padding(vertical = 4.dp)
                                     ) {
