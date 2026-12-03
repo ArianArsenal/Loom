@@ -126,7 +126,6 @@ fun HomeScreen(
     val showWelcomeDialog = loadedUserName?.isBlank() == true && !welcomeDismissed
 
     val hiddenHomeCards by viewModel.hiddenHomeCards.collectAsStateWithLifecycle()
-    val agendaText by viewModel.agendaText.collectAsStateWithLifecycle()
 
     val pinnedCards by viewModel.pinnedHomeCards.collectAsStateWithLifecycle()
     val savedCardOrder by viewModel.homeCardOrder.collectAsStateWithLifecycle()
@@ -751,9 +750,6 @@ fun HomeScreen(
                         "Habits" -> item(key = "habits") {
                             com.example.loom.ui.habits.HabitsCard(habitsViewModel, onOpenHabits = onNavigateToHabits)
                         }
-                        "Agenda" -> item(key = "agenda") {
-                            AgendaCard(agendaText = agendaText, onUpdateText = { viewModel.updateAgendaText(it) })
-                        }
                         "Nutrition" -> item(key = "nutrition") {
                             // Collected here, not at the top, so a new meal only redraws this card
                             val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
@@ -794,6 +790,7 @@ fun HomeScreen(
                                 isKanbanView = isKanbanView,
                                 viewModel = viewModel,
                                 onToggleKanban = { viewModel.setTasksKanban(!isKanbanView) },
+                                onQuickAdd = { viewModel.addQuickTask(it) },
                                 onToggleTask = toggleTaskWithUndo,
                                 onDeleteTask = { task -> viewModel.deleteTask(task); showUndo("Deleted \"${task.title}\"") { viewModel.restoreTask(task) } },
                                 onAddTask = { taskToEditId = null; showTaskDialog = true },
@@ -812,88 +809,6 @@ fun HomeScreen(
                                     onSaveCard = { viewModel.saveWidgetCard(space.id, it) },
                                     onDeleteCard = { viewModel.deleteWidgetCard(space.id, card.id) },
                                     onNavigateToSpace = onNavigateToSpace
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AgendaCard(agendaText: String, onUpdateText: (String) -> Unit) {
-    var isEditing by rememberSaveable { mutableStateOf(false) }
-    var editText by remember(agendaText) { mutableStateOf(agendaText) }
-
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp), // --- FIX: Updated rounded corners to match other cards ---
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface) // --- FIX: Updated container color ---
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Daily Agenda", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                IconButton(onClick = {
-                    if (isEditing) {
-                        onUpdateText(editText)
-                    }
-                    isEditing = !isEditing
-                }, modifier = Modifier.size(24.dp)) {
-                    Icon(if (isEditing) Icons.Default.Check else Icons.Default.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (isEditing) {
-                OutlinedTextField(
-                    value = editText,
-                    onValueChange = { editText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("What's the plan for today?\n- Chapter 1 Notes\n- Gym @ 6PM") },
-                    minLines = 3
-                )
-            } else {
-                if (agendaText.isBlank()) {
-                    Text("No agenda set for today. Tap the edit icon to plan your day!", color = MaterialTheme.colorScheme.onSurfaceVariant, fontStyle = FontStyle.Italic)
-                } else {
-                    val lines = agendaText.split("\n").filter { it.isNotBlank() }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        lines.forEachIndexed { index, line ->
-                            val isDone = line.trim().startsWith("✓")
-                            val displayText = if (isDone) line.replaceFirst("✓", "").trim() else line.trim()
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    val newLines = lines.toMutableList()
-                                    if (isDone) {
-                                        newLines[index] = displayText
-                                    } else {
-                                        newLines[index] = "✓ $displayText"
-                                    }
-                                    onUpdateText(newLines.joinToString("\n"))
-                                },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    if (isDone) Icons.Default.CheckCircle else Icons.Outlined.Circle,
-                                    contentDescription = null,
-                                    tint = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = displayText,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                                    ),
-                                    color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }

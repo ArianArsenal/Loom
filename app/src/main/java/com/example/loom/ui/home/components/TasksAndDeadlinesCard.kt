@@ -1,5 +1,9 @@
 package com.example.loom.ui.home.components
 
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -52,7 +56,8 @@ fun TasksAndDeadlinesCard(
     onEditTask: (Task) -> Unit,
     onDeleteSection: (TaskSection) -> Unit,
     onToggleTask: (Task) -> Unit = { viewModel.toggleTaskCompletion(it) },
-    onDeleteTask: (Task) -> Unit = { viewModel.deleteTask(it) }
+    onDeleteTask: (Task) -> Unit = { viewModel.deleteTask(it) },
+    onQuickAdd: ((String) -> Unit)? = null
 ) {
     HomeCard(
         title = "Tasks",
@@ -69,6 +74,26 @@ fun TasksAndDeadlinesCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Spacer(modifier = Modifier.height(12.dp))
+
+            // Quick add replaces the old Daily Agenda: Enter adds a task due today and keeps the keyboard open
+            if (onQuickAdd != null) {
+                var quickText by rememberSaveable { mutableStateOf("") }
+                val submit = { if (quickText.isNotBlank()) { onQuickAdd(quickText.trim()); quickText = "" } }
+                OutlinedTextField(
+                    value = quickText,
+                    onValueChange = { quickText = it },
+                    placeholder = { Text("Add a task for today…") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    trailingIcon = {
+                        IconButton(onClick = submit, enabled = quickText.isNotBlank()) { Icon(Icons.Default.Add, "Add task for today") }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             // Done tasks stay visible (struck through, at the bottom) for the rest of the day they were
             // completed, then hide. They are never deleted, so Calendar history and stats keep them.

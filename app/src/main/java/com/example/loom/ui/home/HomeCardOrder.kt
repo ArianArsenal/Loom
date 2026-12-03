@@ -5,7 +5,7 @@ package com.example.loom.ui.home
  * stores) and "pinned_<blockId>" for Space cards pinned to Home.
  */
 object HomeCardOrder {
-    val BUILT_IN = listOf("Today", "Habits", "Agenda", "Nutrition", "Hydration", "Skincare", "Tasks")
+    val BUILT_IN = listOf("Today", "Habits", "Nutrition", "Hydration", "Skincare", "Tasks")
 
     /** Original layout: the day overview first, pinned Space cards before the trackers. */
     fun default(pinned: List<String>): List<String> =

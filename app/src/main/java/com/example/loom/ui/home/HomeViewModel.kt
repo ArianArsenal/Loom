@@ -125,15 +125,8 @@ class HomeViewModel @Inject constructor(
     val hiddenHomeCards: StateFlow<Set<String>> = userPreferences.hiddenHomeCardsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    val agendaText: StateFlow<String> = userPreferences.agendaTextFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
-
     fun toggleHomeCardVisibility(cardName: String, isVisible: Boolean) = viewModelScope.launch {
         userPreferences.toggleHomeCardVisibility(cardName, isVisible)
-    }
-
-    fun updateAgendaText(text: String) = viewModelScope.launch {
-        userPreferences.saveAgendaText(text)
     }
 
     val isBiometricEnabled: StateFlow<Boolean> = userPreferences.biometricEnabledFlow
@@ -278,7 +271,27 @@ class HomeViewModel @Inject constructor(
             repository.prepopulateTagsIfEmpty()
             repository.prepopulateTaskSectionsIfEmpty()
             repository.prepopulateSkincareProductsIfEmpty()
+
+            // The Daily Agenda card became quick tasks: today's agenda lines move over once
+            val agenda = userPreferences.takeAgendaForToday()
+            if (agenda.isNotBlank()) {
+                val section = defaultSectionId()
+                val now = System.currentTimeMillis()
+                AgendaMigration.parse(agenda).forEach { (title, done) ->
+                    repository.insertTask(Task(
+                        title = title, targetDate = com.example.loom.util.DateUtils.getTodayDateId(), sectionId = section,
+                        isCompleted = done, status = if (done) "DONE" else "TO DO", completionDateMillis = if (done) now else 0L
+                    ))
+                }
+            }
         }
+    }
+
+    private suspend fun defaultSectionId(): Int = repository.getAllTaskSections().first().firstOrNull()?.id ?: 1
+
+    /** Quick-add from the Tasks card: a task due today in the first section. */
+    fun addQuickTask(title: String) = viewModelScope.launch(Dispatchers.IO) {
+        repository.insertTask(Task(title = title, targetDate = com.example.loom.util.DateUtils.getTodayDateId(), sectionId = defaultSectionId()))
     }
 
     fun exportDatabase(context: Context, uri: Uri, onSuccess: () -> Unit, onError: (String) -> Unit) {

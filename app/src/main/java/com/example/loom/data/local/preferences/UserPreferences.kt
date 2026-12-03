@@ -90,16 +90,6 @@ class UserPreferences @Inject constructor(private val context: Context) {
         }
     }
 
-    val agendaTextFlow: Flow<String> = context.dataStore.data.map { prefs ->
-        val savedDate = prefs[AGENDA_DATE] ?: ""
-        val currentDate = java.time.LocalDate.now().toString()
-        if (savedDate == currentDate) {
-            prefs[AGENDA_TEXT] ?: ""
-        } else {
-            ""
-        }
-    }
-
     val fastingStartTimeFlow: Flow<Long> = context.dataStore.data.map { it[FASTING_START_TIME] ?: 0L }
     val fastingGoalHoursFlow: Flow<Int> = context.dataStore.data.map { it[FASTING_GOAL_HOURS] ?: 16 }
     val isFastingFlow: Flow<Boolean> = context.dataStore.data.map { it[IS_FASTING] ?: false }
@@ -150,11 +140,16 @@ class UserPreferences @Inject constructor(private val context: Context) {
         context.dataStore.edit { it[DAY_ROLLOVER_HOUR] = hour }
     }
 
-    suspend fun saveAgendaText(text: String) {
+    /** One-time move of the old Daily Agenda: returns today's agenda text (if any) and removes the agenda. */
+    suspend fun takeAgendaForToday(): String {
+        var text = ""
         context.dataStore.edit { prefs ->
-            prefs[AGENDA_TEXT] = text
-            prefs[AGENDA_DATE] = java.time.LocalDate.now().toString()
+            val date = prefs[AGENDA_DATE]
+            if (date == java.time.LocalDate.now().toString() || date == com.example.loom.util.DateUtils.getTodayDateId()) text = prefs[AGENDA_TEXT].orEmpty()
+            prefs.remove(AGENDA_TEXT)
+            prefs.remove(AGENDA_DATE)
         }
+        return text
     }
 
     suspend fun toggleHomeCardVisibility(cardName: String, isVisible: Boolean) {
