@@ -324,6 +324,20 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** Daily records (calories, macros, water, sleep, weight) as a CSV file for spreadsheets. */
+    fun exportCsv(context: Context, uri: Uri, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val csv = com.example.loom.data.backup.DailyCsv.build(trackerDao.getAllDailyRecords().first())
+                (context.contentResolver.openOutputStream(uri) ?: error("Could not open file")).use { it.write(csv.toByteArray()) }
+                launch(Dispatchers.Main) { onSuccess() }
+            } catch (e: Exception) {
+                android.util.Log.e("BackupManager", "CSV export failed", e)
+                launch(Dispatchers.Main) { onError(e.message ?: "Unknown error") }
+            }
+        }
+    }
+
     fun importDatabase(context: Context, uri: Uri, onSuccess: (skippedItems: Int) -> Unit, onError: (String) -> Unit) =
         restoreWith({ context.contentResolver.openInputStream(uri) ?: error("Could not open file") }, onSuccess, onError)
 

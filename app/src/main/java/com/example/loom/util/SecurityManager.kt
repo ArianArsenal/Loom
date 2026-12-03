@@ -28,6 +28,7 @@ object SecurityManager {
         else -> null
     }
 
+    private const val KEY_APP_LOCK = "app_lock"
     private const val KEY_FAILED_ATTEMPTS = "pin_failed_attempts"
     private const val KEY_LOCKED_UNTIL = "pin_locked_until"
     private const val HASH_PREFIX = "pbkdf2$"
@@ -109,9 +110,18 @@ object SecurityManager {
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
     }
 
+    /** Ask for the PIN (or fingerprint) when Loom is opened. Only works while a PIN exists. */
+    fun isAppLockEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_APP_LOCK, false) && getPin(context) != null
+
+    fun setAppLockEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { putBoolean(KEY_APP_LOCK, enabled) }
+    }
+
     fun clearPin(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             remove(KEY_PIN)
+            remove(KEY_APP_LOCK)
             remove(KEY_FAILED_ATTEMPTS)
             remove(KEY_LOCKED_UNTIL)
         }

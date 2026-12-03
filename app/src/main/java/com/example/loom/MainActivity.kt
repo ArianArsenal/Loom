@@ -37,6 +37,31 @@ class MainActivity : FragmentActivity() {
     // 1. Properly delegate ViewModel at the Activity level to handle background Intents
     private val viewModel: HomeViewModel by viewModels()
 
+    // App lock: shown on top of everything until the PIN or fingerprint unlocks it
+    private val locked = mutableStateOf(false)
+
+    override fun onStart() {
+        super.onStart()
+        checkLock()
+    }
+
+    private fun checkLock() {
+        val awayLong = lastStoppedAt > 0 && android.os.SystemClock.elapsedRealtime() - lastStoppedAt > LOCK_AFTER_MS
+        if (com.example.loom.util.SecurityManager.isAppLockEnabled(this) && (!unlockedThisProcess || awayLong)) locked.value = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Rotation also stops the activity; that mustn't count as leaving the app
+        if (!isChangingConfigurations) lastStoppedAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    companion object {
+        private const val LOCK_AFTER_MS = 60_000L
+        private var unlockedThisProcess = false
+        private var lastStoppedAt = 0L
+    }
+
     private val emergencyExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             val file = File(cacheDir, "emergency_backup.json")
@@ -68,6 +93,7 @@ class MainActivity : FragmentActivity() {
             intent?.action?.let { handleShortcutIntent(it) }
         }
 
+        checkLock() // before the first frame, so nothing shows through before the lock
         val emergencyFile = File(cacheDir, "emergency_backup.json")
         val hasEmergencyBackup = emergencyFile.exists()
 
@@ -117,6 +143,15 @@ class MainActivity : FragmentActivity() {
 
                     // Pass ViewModel to main screen
                     LoomMainScreen(viewModel = viewModel)
+
+                    if (locked.value) {
+                        val biometricOn by viewModel.isBiometricEnabled.collectAsStateWithLifecycle()
+                        com.example.loom.ui.settings.AppLockScreen(useBiometric = biometricOn) {
+                            unlockedThisProcess = true
+                            lastStoppedAt = 0L
+                            locked.value = false
+                        }
+                    }
 
                     if (showEmergencyDialog) {
                         AlertDialog(

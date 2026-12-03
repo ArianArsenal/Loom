@@ -71,6 +71,10 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
                         NotificationManagerCompat.from(app).cancel(ReminderKind.TASKS.notificationId)
                     }
+                    ACTION_TEST -> {
+                        val kind = runCatching { ReminderKind.valueOf(intent.getStringExtra(EXTRA_KIND) ?: "") }.getOrNull()
+                        if (kind != null) notify(app, kind, iconFor(kind), "${kind.channelName} (test)", "This is how Loom's ${kind.channelName.lowercase()} will look.")
+                    }
                     // Boot, app update, clock or time-zone change: alarms must be re-armed
                     else -> ReminderScheduler.rescheduleAll(app, deps.userPreferences())
                 }
@@ -155,6 +159,15 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun iconFor(kind: ReminderKind) = when (kind) {
+        ReminderKind.WATER -> R.drawable.bottle
+        ReminderKind.SUPPLEMENTS -> R.drawable.pills
+        ReminderKind.SKINCARE -> R.drawable.dropper
+        ReminderKind.TASKS, ReminderKind.HABITS -> R.drawable.checklist
+        ReminderKind.FASTING -> R.drawable.clock
+        ReminderKind.RECAP -> R.drawable.bell
+    }
+
     @SuppressLint("MissingPermission") // checked via areNotificationsEnabled
     private fun notify(
         context: Context,
@@ -191,6 +204,7 @@ class ReminderReceiver : BroadcastReceiver() {
         const val ACTION_ADD_WATER = "com.example.loom.reminders.ADD_WATER"
         const val ACTION_SUPPLEMENTS_TAKEN = "com.example.loom.reminders.SUPPLEMENTS_TAKEN"
         const val ACTION_TASK_DONE = "com.example.loom.reminders.TASK_DONE"
+        const val ACTION_TEST = "com.example.loom.reminders.TEST"
         const val EXTRA_KIND = "kind"
         const val EXTRA_IDS = "ids"
         const val EXTRA_TASK_ID = "taskId"

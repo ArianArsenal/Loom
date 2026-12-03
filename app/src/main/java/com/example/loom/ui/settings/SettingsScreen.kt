@@ -62,6 +62,7 @@ import java.time.temporal.ChronoUnit
 // What a PIN check is for
 private const val VERIFY_CHANGE_PIN = "changePin"
 private const val VERIFY_BIOMETRIC_OFF = "biometricOff"
+private const val VERIFY_APP_LOCK_OFF = "appLockOff"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -107,6 +108,7 @@ fun SettingsScreen(
         isPinLoaded = true
     }
     val hasPin = !currentPin.isNullOrBlank()
+    var appLock by remember { mutableStateOf(SecurityManager.isAppLockEnabled(context)) }
 
     // Things that can change in system settings while we're away: re-checked on every return
     var biometricAvailable by remember { mutableStateOf(SecurityManager.hasBiometricHardware(context)) }
@@ -152,6 +154,7 @@ fun SettingsScreen(
         when (purpose) {
             VERIFY_CHANGE_PIN -> showSetPin = true
             VERIFY_BIOMETRIC_OFF -> viewModel.setBiometricEnabled(false)
+            VERIFY_APP_LOCK_OFF -> { SecurityManager.setAppLockEnabled(context, false); appLock = false }
         }
     }
     // Fingerprint/face first when it's on, otherwise (or on "Use App PIN") the PIN
@@ -176,6 +179,9 @@ fun SettingsScreen(
                 onError = onFailed
             )
         }
+    }
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri?.let { viewModel.exportCsv(context, it, onSuccess = { say("Spreadsheet saved") }, onError = onFailed) }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
@@ -272,6 +278,17 @@ fun SettingsScreen(
                     enabled = biometricSetting != null && (biometricAvailable || isBiometricEnabled)
                 ) { on ->
                     if (on) viewModel.setBiometricEnabled(true) else requireAuth(VERIFY_BIOMETRIC_OFF)
+                }
+                RowDivider()
+                SettingsSwitchRow(
+                    icon = Icons.Default.PhonelinkLock,
+                    title = "Lock Loom",
+                    subtitle = if (hasPin) "Ask for your PIN when you open Loom or come back after a minute" else "Set up an App PIN first",
+                    checked = appLock && hasPin,
+                    enabled = hasPin
+                ) { on ->
+                    if (on) { SecurityManager.setAppLockEnabled(context, true); appLock = true; say("Loom will ask for your PIN when opened") }
+                    else requireAuth(VERIFY_APP_LOCK_OFF)
                 }
             }
 
@@ -376,6 +393,9 @@ fun SettingsScreen(
                     onClick = { exportLauncher.launch("Loom_Backup_${LocalDate.now()}.zip") }
                 )
                 RowDivider()
+                SettingsRow(Icons.Default.TableChart, "Export as spreadsheet", "Daily calories, macros, water, sleep and weight as a CSV file",
+                    onClick = { csvLauncher.launch("Loom_Daily_${LocalDate.now()}.csv") })
+                RowDivider()
                 SettingsRow(Icons.Default.CloudDownload, "Import data", "Replace everything with a Loom backup (.zip or older .json)", onClick = { showImportConfirm = true })
                 RowDivider()
                 SettingsRow(Icons.Default.Restore, "Restore a safety copy", "Undo the last import or erase", onClick = { showSafetyCopies = true })
@@ -442,7 +462,22 @@ fun SettingsScreen(
             }
 
             // --- Reminders ---
-            ReminderSettingsSection(reloadKey = reminderReloadKey, onChanged = { viewModel.rescheduleReminders(context) })
+            ReminderSettingsSection(
+                reloadKey = reminderReloadKey,
+                onChanged = { viewModel.rescheduleReminders(context) },
+                onTest = { kind ->
+                    if (!androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                        say("Notifications are off for Loom")
+                    } else {
+                        context.sendBroadcast(
+                            Intent(context, com.example.loom.reminders.ReminderReceiver::class.java)
+                                .setAction(com.example.loom.reminders.ReminderReceiver.ACTION_TEST)
+                                .putExtra(com.example.loom.reminders.ReminderReceiver.EXTRA_KIND, kind.name)
+                        )
+                        say("Test notification sent")
+                    }
+                }
+            )
 
             // --- Support ---
             HomeCard(title = "Support") {
@@ -559,12 +594,13 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showRemovePin = false },
             title = { DialogTitle("Remove your PIN?") },
-            text = { Text("Private spaces and notes will open without a PIN.") },
+            text = { Text("Private spaces and notes will open without a PIN, and \"Lock Loom\" turns off.") },
             confirmButton = {
                 DialogButton(destructive = true, onClick = {
                     scope.launch {
                         withContext(Dispatchers.IO) { SecurityManager.clearPin(context) }
                         currentPin = null
+                        appLock = false // the lock needs a PIN
                         showRemovePin = false
                         showSetPin = false
                         say("PIN removed")
@@ -688,6 +724,7 @@ fun SettingsScreen(
                         onSuccess = {
                             busyLabel = null
                             currentPin = null
+                            appLock = false
                             hcEnabled = false
                             reminderReloadKey++
                             say("All data erased")
@@ -819,7 +856,7 @@ private fun ProfileField(label: String, value: String, error: String?, keyboard:
 
 /** 4 digits only, hidden as typed. */
 @Composable
-private fun PinField(value: String, isError: Boolean, onChange: (String) -> Unit) {
+internal fun PinField(value: String, isError: Boolean, onChange: (String) -> Unit) {
     OutlinedTextField(
         shape = LoomFieldShape,
         value = value,
