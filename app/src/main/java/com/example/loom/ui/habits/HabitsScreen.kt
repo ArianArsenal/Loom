@@ -1,5 +1,8 @@
 package com.example.loom.ui.habits
 
+import com.example.loom.ui.home.components.LoomFieldShape
+import com.example.loom.ui.home.components.DialogTitle
+import com.example.loom.ui.home.components.DialogButton
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,6 +34,7 @@ fun HabitsScreen(viewModel: HabitsViewModel, onNavigateBack: () -> Unit) {
     val stats by viewModel.habitStats.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Habit?>(null) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    var habitToDelete by remember { mutableStateOf<Habit?>(null) }
 
     val active = stats.filter { !it.habit.archived }
     val archived = stats.filter { it.habit.archived }
@@ -93,13 +97,23 @@ fun HabitsScreen(viewModel: HabitsViewModel, onNavigateBack: () -> Unit) {
                             Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("${s.habit.emoji}  ${s.habit.name}", modifier = Modifier.weight(1f))
                                 TextButton(onClick = { viewModel.setArchived(s.habit, false) }) { Text("Restore") }
-                                TextButton(onClick = { viewModel.deleteHabit(s.habit) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                                TextButton(onClick = { habitToDelete = s.habit }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    habitToDelete?.let { habit ->
+        AlertDialog(
+            onDismissRequest = { habitToDelete = null },
+            title = { DialogTitle("Delete habit?") },
+            text = { Text("\"${habit.name}\" and all its history and streaks will be deleted. Archive keeps them instead.") },
+            confirmButton = { DialogButton(onClick = { viewModel.deleteHabit(habit); habitToDelete = null }, destructive = true) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { habitToDelete = null }) { Text("Cancel") } }
+        )
     }
 
     editing?.let { habit ->
@@ -182,13 +196,13 @@ private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habi
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id == 0) "New Habit" else "Edit Habit") },
+        title = { DialogTitle(if (initial.id == 0) "New Habit" else "Edit Habit") },
         text = {
             // Scrollable so Save stays reachable with the keyboard open
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = emoji, onValueChange = { emoji = it.take(4) }, label = { Text("Icon") }, singleLine = true, modifier = Modifier.width(80.dp))
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Habit") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(shape = LoomFieldShape, value = emoji, onValueChange = { emoji = it.take(4) }, label = { Text("Icon") }, singleLine = true, modifier = Modifier.width(80.dp))
+                    OutlinedTextField(shape = LoomFieldShape, value = name, onValueChange = { name = it }, label = { Text("Habit") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Text("Area", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -214,7 +228,7 @@ private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habi
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = {
+            DialogButton(enabled = name.isNotBlank(), onClick = {
                 onSave(initial.copy(name = name.trim(), emoji = emoji.ifBlank { "✅" }, area = area, timeOfDay = time, daysOfWeek = days))
             }) { Text("Save") }
         },

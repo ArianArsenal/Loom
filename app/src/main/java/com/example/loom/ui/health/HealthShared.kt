@@ -153,15 +153,15 @@ fun ProductProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Product Profile", fontWeight = FontWeight.Bold) },
+        title = { com.example.loom.ui.home.components.DialogTitle("Product Profile") },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
+                OutlinedTextField(shape = com.example.loom.ui.home.components.LoomFieldShape, 
                     value = editName, onValueChange = { editName = it },
                     label = { Text("Product Name") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
+                OutlinedTextField(shape = com.example.loom.ui.home.components.LoomFieldShape, 
                     value = editBrand, onValueChange = { editBrand = it },
                     label = { Text("Brand (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
@@ -209,7 +209,7 @@ fun ProductProfileDialog(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
 
-                OutlinedTextField(
+                OutlinedTextField(shape = com.example.loom.ui.home.components.LoomFieldShape, 
                     value = editDetails, onValueChange = { editDetails = it },
                     label = { Text("Active Ingredients / Notes") },
                     minLines = 2, modifier = Modifier.fillMaxWidth()
@@ -217,31 +217,13 @@ fun ProductProfileDialog(
             }
         },
         confirmButton = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = {
-                        if (editName.isNotBlank()) {
-                            onSave(initialProduct.copy(
-                                name = editName, brand = editBrand, details = editDetails,
-                                timeOfUseEmoji = selectedEmoji, frequency = selectedFrequency
-                            ))
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Save Profile") }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = { onDelete(initialProduct) },
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                    ) { Text("Delete Product") }
-
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
-                }
+            com.example.loom.ui.home.components.DialogActions(onCancel = onDismiss, onDelete = { onDelete(initialProduct) }) {
+                com.example.loom.ui.home.components.DialogButton(enabled = editName.isNotBlank(), onClick = {
+                    onSave(initialProduct.copy(
+                        name = editName.trim(), brand = editBrand.trim(), details = editDetails,
+                        timeOfUseEmoji = selectedEmoji, frequency = selectedFrequency
+                    ))
+                }) { Text("Save") }
             }
         }
     )

@@ -195,7 +195,7 @@ fun HomeScreen(
 
         AlertDialog(
             onDismissRequest = { welcomeDismissed = true },
-            title = { Text("Welcome to Loom 👋", fontWeight = FontWeight.Bold) },
+            title = { DialogTitle("Welcome to Loom 👋") },
             text = {
                 Column {
                     Text(
@@ -204,24 +204,17 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(16.dp))
-                    OutlinedTextField(
+                    OutlinedTextField(shape = LoomFieldShape, 
                         value = nameInput,
                         onValueChange = { nameInput = it },
                         label = { Text("Your Name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.saveUserName(nameInput.trim())
-                        welcomeDismissed = true
-                    },
-                    enabled = nameInput.isNotBlank()
-                ) {
+                DialogButton(onClick = { viewModel.saveUserName(nameInput.trim()); welcomeDismissed = true }, enabled = nameInput.isNotBlank()) {
                     Text("Get Started")
                 }
             },
@@ -291,9 +284,17 @@ fun HomeScreen(
 
         val variants by viewModel.selectedFoodVariants.collectAsStateWithLifecycle()
 
+        var inputCalories by rememberSaveable { mutableStateOf("") }
+        var inputProtein by rememberSaveable { mutableStateOf("") }
+        var inputCarbs by rememberSaveable { mutableStateOf("") }
+        var inputFats by rememberSaveable { mutableStateOf("") }
+        val amounts = listOf(inputCalories, inputProtein, inputCarbs, inputFats).map(::parseAmount)
+        val manualValid = amounts.all { it != null } && amounts.any { (it ?: 0f) > 0f }
+        val multiplier = servingsStr.trim().replace(',', '.').toFloatOrNull()?.takeIf { it > 0f }
+
         AlertDialog(
             onDismissRequest = { showNutritionDialog = false },
-            title = { Text("Log Meal") },
+            title = { DialogTitle("Log Meal") },
             text = {
                 Column {
                     Row(
@@ -313,12 +314,8 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     if (isManualEntry) {
-                        var inputCalories by rememberSaveable { mutableStateOf("") }
-                        var inputProtein by rememberSaveable { mutableStateOf("") }
-                        var inputCarbs by rememberSaveable { mutableStateOf("") }
-                        var inputFats by rememberSaveable { mutableStateOf("") }
 
-                        OutlinedTextField(
+                        OutlinedTextField(shape = LoomFieldShape, 
                             value = inputCalories,
                             onValueChange = { inputCalories = it },
                             label = { Text("Calories") },
@@ -326,7 +323,7 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
+                        OutlinedTextField(shape = LoomFieldShape, 
                             value = inputProtein,
                             onValueChange = { inputProtein = it },
                             label = { Text("Protein (g)") },
@@ -335,14 +332,14 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputCarbs,
                                 onValueChange = { inputCarbs = it },
                                 label = { Text("Carbs (g)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputFats,
                                 onValueChange = { inputFats = it },
                                 label = { Text("Fats (g)") },
@@ -351,21 +348,13 @@ fun HomeScreen(
                             )
                         }
 
-                        val amounts = listOf(inputCalories, inputProtein, inputCarbs, inputFats).map(::parseAmount)
-                        val manualValid = amounts.all { it != null } && amounts.any { (it ?: 0f) > 0f }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(onClick = {
-                            val (c, p, cb, f) = amounts.map { kotlin.math.round(it ?: 0f).toInt() }
-                            viewModel.logManualMeal(c, p, cb, f)
-                            showNutritionDialog = false
-                        }, enabled = manualValid, modifier = Modifier.fillMaxWidth()) { Text("Add Macros") }
                     } else {
                         val searchedFoods by viewModel.searchedFoodItems.collectAsStateWithLifecycle()
 
                         ExposedDropdownMenuBox(
                             expanded = foodDropdownExpanded,
                             onExpandedChange = { foodDropdownExpanded = it }) {
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = localSearchText,
                                 onValueChange = {
                                     localSearchText = it
@@ -448,14 +437,13 @@ fun HomeScreen(
                         if (selectedVariant != null) {
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            val multiplier = servingsStr.trim().replace(',', '.').toFloatOrNull()?.takeIf { it > 0f }
                             val currentMultiplier = multiplier ?: 0f
                             val dynamicCals = selectedVariant!!.calories * currentMultiplier
                             val dynamicPro = selectedVariant!!.protein * currentMultiplier
                             val dynamicCarbs = selectedVariant!!.carbs * currentMultiplier
                             val dynamicFats = selectedVariant!!.fats * currentMultiplier
 
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = servingsStr,
                                 onValueChange = { servingsStr = it },
                                 isError = multiplier == null,
@@ -515,12 +503,6 @@ fun HomeScreen(
                                     }
                                 }
                             }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(onClick = {
-                                viewModel.logFoodItem(selectedVariant!!, multiplier ?: return@Button)
-                                showNutritionDialog = false
-                            }, enabled = multiplier != null, modifier = Modifier.fillMaxWidth()) { Text("Log Food") }
                         } else {
                             Spacer(modifier = Modifier.height(16.dp))
                             TextButton(
@@ -531,12 +513,22 @@ fun HomeScreen(
                     }
                 }
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = {
-                    showNutritionDialog = false
-                }) { Text("Cancel") }
-            }
+            confirmButton = {
+                if (isManualEntry) {
+                    DialogButton(onClick = {
+                        val (c, p, cb, f) = amounts.map { kotlin.math.round(it ?: 0f).toInt() }
+                        viewModel.logManualMeal(c, p, cb, f)
+                        showNutritionDialog = false
+                    }, enabled = manualValid) { Text("Add Macros") }
+                } else {
+                    DialogButton(onClick = {
+                        val food = selectedVariant ?: return@DialogButton
+                        viewModel.logFoodItem(food, multiplier ?: return@DialogButton)
+                        showNutritionDialog = false
+                    }, enabled = selectedVariant != null && multiplier != null) { Text("Log Food") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showNutritionDialog = false }) { Text("Cancel") } }
         )
     }
 
@@ -549,18 +541,18 @@ fun HomeScreen(
         var inputFats by rememberSaveable { mutableStateOf("") }
 
         AlertDialog(
-            onDismissRequest = { showNewFoodDialog = false }, title = { Text("Add to Pantry") },
+            onDismissRequest = { showNewFoodDialog = false }, title = { DialogTitle("Add to Pantry") },
             text = {
                 LazyColumn {
                     item {
-                        OutlinedTextField(
+                        OutlinedTextField(shape = LoomFieldShape, 
                             value = inputName,
                             onValueChange = { inputName = it },
                             label = { Text("Food Name") },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
+                        OutlinedTextField(shape = LoomFieldShape, 
                             value = inputServing,
                             onValueChange = { inputServing = it },
                             label = { Text("Serving Unit") },
@@ -568,14 +560,14 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputCals,
                                 onValueChange = { inputCals = it },
                                 label = { Text("Kcal") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputPro,
                                 onValueChange = { inputPro = it },
                                 label = { Text("Pro (g)") },
@@ -585,14 +577,14 @@ fun HomeScreen(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputCarbs,
                                 onValueChange = { inputCarbs = it },
                                 label = { Text("Carb (g)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputFats,
                                 onValueChange = { inputFats = it },
                                 label = { Text("Fat (g)") },
@@ -606,7 +598,7 @@ fun HomeScreen(
             confirmButton = {
                 val pantryAmounts = listOf(inputCals, inputPro, inputCarbs, inputFats).map(::parseAmount)
                 val pantryValid = inputName.isNotBlank() && inputServing.isNotBlank() && inputCals.isNotBlank() && pantryAmounts.all { it != null }
-                Button(onClick = {
+                DialogButton(onClick = {
                     viewModel.addFoodItemToPantry(
                         FoodItem(
                             name = inputName.trim(),
@@ -618,7 +610,7 @@ fun HomeScreen(
                         )
                     )
                     showNewFoodDialog = false
-                }, enabled = pantryValid) { Text("Save Food") }
+                }, enabled = pantryValid) { Text("Save") }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -630,15 +622,10 @@ fun HomeScreen(
 
     if (sectionToDelete != null) {
         AlertDialog(
-            onDismissRequest = { sectionToDelete = null }, title = { Text("Delete Section?") },
-            text = { Text("Are you sure you want to delete '${sectionToDelete?.name}'? Tasks in this section will be orphaned.") },
+            onDismissRequest = { sectionToDelete = null }, title = { DialogTitle("Delete section?") },
+            text = { Text("\"${sectionToDelete?.name}\" will be deleted. Its tasks stay and move to \"Unsectioned\".") },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.deleteTaskSection(sectionToDelete!!); sectionToDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Delete") }
+                DialogButton(onClick = { viewModel.deleteTaskSection(sectionToDelete!!); sectionToDelete = null }, destructive = true) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { sectionToDelete = null }) { Text("Cancel") } }
         )
@@ -676,13 +663,12 @@ fun HomeScreen(
                     }
                 },
                 actions = {
-                    FilledTonalIconButton(onClick = { showDashboardConfig = true }) {
-                        Icon(Icons.Default.Tune, "Customize Home", modifier = Modifier.size(20.dp))
+                    listOf(Triple(Icons.Default.Tune, "Customize Home") { showDashboardConfig = true }, Triple(Icons.Default.Settings, "Settings", onNavigateToSettings)).forEach { (icon, label, onClick) ->
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 8.dp).size(40.dp)) {
+                            IconButton(onClick = onClick) { Icon(icon, label, modifier = Modifier.size(20.dp)) }
+                        }
                     }
-                    FilledTonalIconButton(onClick = onNavigateToSettings) {
-                        Icon(Icons.Default.Settings, "Settings", modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -857,9 +843,9 @@ fun CreateTaskDialog(
 
     if (confirmDelete && initialTask != null) {
         AlertDialog(
-            onDismissRequest = { confirmDelete = false }, title = { Text("Delete task?") },
+            onDismissRequest = { confirmDelete = false }, title = { DialogTitle("Delete task?") },
             text = { Text("\"${initialTask.title}\" will be deleted.") },
-            confirmButton = { Button(onClick = { confirmDelete = false; onDelete(initialTask) }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
+            confirmButton = { DialogButton(onClick = { confirmDelete = false; onDelete(initialTask) }, destructive = true) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
         )
     }
@@ -875,33 +861,33 @@ fun CreateTaskDialog(
     if (showNewSectionDialog) {
         var newSecName by rememberSaveable { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showNewSectionDialog = false }, title = { Text("New Section") },
-            text = { OutlinedTextField(value = newSecName, onValueChange = { newSecName = it }, singleLine = true) },
-            confirmButton = { Button(onClick = { if (newSecName.isNotBlank()) onAddSection(newSecName); showNewSectionDialog = false }) { Text("Add") } },
+            onDismissRequest = { showNewSectionDialog = false }, title = { DialogTitle("New Section") },
+            text = { OutlinedTextField(shape = LoomFieldShape, value = newSecName, onValueChange = { newSecName = it }, label = { Text("Section name") }, singleLine = true) },
+            confirmButton = { DialogButton(onClick = { onAddSection(newSecName.trim()); showNewSectionDialog = false }, enabled = newSecName.isNotBlank()) { Text("Add") } },
             dismissButton = { TextButton(onClick = { showNewSectionDialog = false }) { Text("Cancel") } }
         )
     }
 
     if (dialogSectionToDelete != null) {
         AlertDialog(
-            onDismissRequest = { dialogSectionToDelete = null }, title = { Text("Delete Section?") },
-            text = { Text("Are you sure you want to delete '${dialogSectionToDelete?.name}'?") },
-            confirmButton = { Button(onClick = {
+            onDismissRequest = { dialogSectionToDelete = null }, title = { DialogTitle("Delete section?") },
+            text = { Text("\"${dialogSectionToDelete?.name}\" will be deleted. Its tasks stay and move to \"Unsectioned\".") },
+            confirmButton = { DialogButton(destructive = true, onClick = {
                 onDeleteSection(dialogSectionToDelete!!)
                 if (selectedSectionId == dialogSectionToDelete!!.id) {
                     selectedSectionId = sections.firstOrNull { it.id != selectedSectionId }?.id ?: 1
                 }
                 dialogSectionToDelete = null
-            }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
+            }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { dialogSectionToDelete = null }) { Text("Cancel") } }
         )
     }
 
     if (tagToDelete != null) {
         AlertDialog(
-            onDismissRequest = { tagToDelete = null }, title = { Text("Delete Tag?") },
-            text = { Text("Are you sure you want to delete '${tagToDelete?.name}'?") },
-            confirmButton = { Button(onClick = { onDeleteTag(tagToDelete!!); selectedTags = selectedTags - tagToDelete!!.name; tagToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
+            onDismissRequest = { tagToDelete = null }, title = { DialogTitle("Delete tag?") },
+            text = { Text("\"${tagToDelete?.name}\" will be removed from the tag list.") },
+            confirmButton = { DialogButton(onClick = { onDeleteTag(tagToDelete!!); selectedTags = selectedTags - tagToDelete!!.name; tagToDelete = null }, destructive = true) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { tagToDelete = null }) { Text("Cancel") } }
         )
     }
@@ -916,10 +902,10 @@ fun CreateTaskDialog(
         val hexString = String.format("#%02X%02X%02X", (dynamicColor.red * 255).toInt(), (dynamicColor.green * 255).toInt(), (dynamicColor.blue * 255).toInt())
 
         AlertDialog(
-            onDismissRequest = { showNewTagDialog = false }, title = { Text("Create Custom Tag") },
+            onDismissRequest = { showNewTagDialog = false }, title = { DialogTitle("New Tag") },
             text = {
                 Column {
-                    OutlinedTextField(value = newTagName, onValueChange = { newTagName = it }, label = { Text("Tag Name") }, singleLine = true)
+                    OutlinedTextField(shape = LoomFieldShape, value = newTagName, onValueChange = { newTagName = it }, label = { Text("Tag Name") }, singleLine = true)
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Box(modifier = Modifier.fillMaxWidth().height(100.dp).clip(RoundedCornerShape(8.dp)).background(Color.hsv(hue, 1f, 1f))
@@ -946,7 +932,7 @@ fun CreateTaskDialog(
                     }
                 }
             },
-            confirmButton = { Button(onClick = { if (newTagName.isNotBlank()) onAddTag(newTagName, hexString); showNewTagDialog = false }) { Text("Create") } },
+            confirmButton = { DialogButton(onClick = { onAddTag(newTagName.trim(), hexString); showNewTagDialog = false }, enabled = newTagName.isNotBlank()) { Text("Create") } },
             dismissButton = { TextButton(onClick = { showNewTagDialog = false }) { Text("Cancel") } }
         )
     }
@@ -970,12 +956,12 @@ fun CreateTaskDialog(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                DialogButton(onClick = {
                     datePickerState.selectedDateMillis?.let {
                         deadlineStr = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
                     }
                     showDatePicker = false
-                }) { Text("OK") }
+                }, enabled = datePickerState.selectedDateMillis != null) { Text("OK") }
             },
             dismissButton = {
                 Row {
@@ -997,11 +983,11 @@ fun CreateTaskDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initialTask == null) "New Task" else "Edit Task") },
+        title = { DialogTitle(if (initialTask == null) "New Task" else "Edit Task") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item { OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
-                item { OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Details (Optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 4) }
+                item { OutlinedTextField(shape = LoomFieldShape, value = title, onValueChange = { title = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+                item { OutlinedTextField(shape = LoomFieldShape, value = description, onValueChange = { description = it }, label = { Text("Details (Optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 4) }
 
                 item {
                     Text("Subtasks:", style = MaterialTheme.typography.labelMedium)
@@ -1020,7 +1006,7 @@ fun CreateTaskDialog(
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = newSubtaskText,
                                 onValueChange = { newSubtaskText = it },
                                 placeholder = { Text("New subtask...") },
@@ -1109,7 +1095,7 @@ fun CreateTaskDialog(
                     if (isRecurring) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                             Text("Repeat every ", style = MaterialTheme.typography.bodyMedium)
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = recurringCount,
                                 onValueChange = { recurringCount = it },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -1189,13 +1175,8 @@ fun CreateTaskDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                if (initialTask != null) {
-                    TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
-                }
-                Button(onClick = {
+            DialogActions(onCancel = onDismiss, onDelete = if (initialTask != null) ({ confirmDelete = true }) else null) {
+                DialogButton(enabled = title.isNotBlank(), onClick = {
                     if (title.isNotBlank()) {
                         val safeCount = recurringCount.toIntOrNull()?.coerceAtLeast(1) ?: 1
                         val weekdays = if (recurringType == "WEEKS" && selectedDays.isNotEmpty()) " " + selectedDays.sorted().joinToString(",") else ""
@@ -1214,7 +1195,7 @@ fun CreateTaskDialog(
                             isRecurring = isRecurring, recurringInterval = finalIntervalString,
                             completionDateMillis = completionTime
                         )
-                        onSave(task)
+                        onSave(task.copy(title = title.trim()))
                     }
                 }) { Text("Save") }
             }

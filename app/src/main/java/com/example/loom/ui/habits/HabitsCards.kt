@@ -54,7 +54,7 @@ import java.time.LocalTime
 fun HabitsCard(viewModel: HabitsViewModel, onOpenHabits: () -> Unit) {
     val today by viewModel.todayHabits.collectAsStateWithLifecycle()
 
-    HomeCard(title = "Habits", action = { HomeCardAction(if (today.isEmpty()) "+ Add" else "Manage", onOpenHabits) }) {
+    HomeCard(title = "Habits", action = { HomeCardAction(if (today.isEmpty()) "+ Add Habit" else "Manage", onOpenHabits) }) {
         if (today.isEmpty()) {
             Text("Build your daily routine: add habits like reading, stretching or sleeping on time.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

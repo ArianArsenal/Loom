@@ -85,13 +85,11 @@ fun HydrationCard(todayRecord: DailyRecord?, dailyGoal: Int, defaultWaterIncreme
                 )
             }
             // Removes the last drink logged today (whatever its size)
-            OutlinedIconButton(onClick = { viewModel.removeWater() }, enabled = intake > 0) {
+            IconButton(onClick = { viewModel.removeWater() }, enabled = intake > 0) {
                 Icon(Icons.Default.Remove, "Remove last drink")
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Button(onClick = { viewModel.addWater() }, shape = RoundedCornerShape(12.dp)) {
-                Text("+ ${defaultWaterIncrement}ml", fontWeight = FontWeight.Bold)
-            }
+            HomeCardAction("+ ${defaultWaterIncrement}ml") { viewModel.addWater() }
         }
         Spacer(modifier = Modifier.height(12.dp))
         GaplessProgressBar(progress = intake.toFloat() / goal, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().height(8.dp))

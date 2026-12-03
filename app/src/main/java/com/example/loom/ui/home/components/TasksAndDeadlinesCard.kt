@@ -60,7 +60,7 @@ fun TasksAndDeadlinesCard(
     onQuickAdd: ((String) -> Unit)? = null
 ) {
     HomeCard(
-        title = "Tasks",
+        title = "Tasks & Deadlines",
         action = {
             IconButton(onClick = onToggleKanban) {
                 Icon(
@@ -69,7 +69,7 @@ fun TasksAndDeadlinesCard(
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
-            HomeCardAction("+ Add", onAddTask)
+            HomeCardAction("+ Add Task", onAddTask)
         }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

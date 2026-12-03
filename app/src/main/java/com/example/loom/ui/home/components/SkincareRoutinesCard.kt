@@ -54,7 +54,7 @@ fun SkincareRoutinesCard(
         )
     }
 
-    HomeCard(title = "Skincare") {
+    HomeCard(title = "Skincare Routines") {
         Column {
             Spacer(modifier = Modifier.height(4.dp))
 

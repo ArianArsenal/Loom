@@ -1,5 +1,10 @@
 package com.example.loom.ui.home.components
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -91,8 +96,8 @@ fun HomeCard(
             Row(modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                 leading?.invoke()
                 Text(
-                    title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    title, style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).semantics { heading() }
                 )
                 action?.invoke(this)
@@ -102,10 +107,46 @@ fun HomeCard(
     }
 }
 
-/** The one header-action style used by Home cards. */
+/** The one button style used by Home cards: filled sage, 12 dp corners. */
 @Composable
 fun HomeCardAction(text: String, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text(text) }
+    Button(onClick = onClick, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(text, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+// --- One format for every popup on Home: bold title, Cancel as text, filled confirm on the right ---
+
+val LoomFieldShape = RoundedCornerShape(12.dp)
+
+@Composable
+fun DialogTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+}
+
+/** Filled confirm button of a dialog; red when it deletes something. */
+@Composable
+fun DialogButton(onClick: () -> Unit, enabled: Boolean = true, destructive: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    Button(
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(12.dp),
+        colors = if (destructive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
+        else ButtonDefaults.buttonColors(),
+        content = content
+    )
+}
+
+/** Bottom row for editors: optional red "Delete" on the left, Cancel and the confirm button on the right. */
+@Composable
+fun DialogActions(onCancel: () -> Unit, onDelete: (() -> Unit)? = null, deleteText: String = "Delete", confirm: @Composable () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (onDelete != null) {
+            TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(deleteText) }
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        TextButton(onClick = onCancel) { Text("Cancel") }
+        Spacer(modifier = Modifier.width(8.dp))
+        confirm()
+    }
 }
 
 /** Macro colours shared by the Nutrition card, meal details and the Log Meal preview. */

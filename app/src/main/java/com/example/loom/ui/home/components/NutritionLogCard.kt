@@ -106,7 +106,7 @@ fun NutritionLogCard(
         val timeStr = formatClock(log.timestamp)
         AlertDialog(
             onDismissRequest = { logDetailsToShow = null },
-            title = { Text("Meal Details") },
+            title = { DialogTitle("Meal Details") },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -163,20 +163,18 @@ fun NutritionLogCard(
                 }
             },
             confirmButton = {
-                Button(onClick = { logDetailsToShow = null }) { Text("Close") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    onDeleteLog(log)
-                    logDetailsToShow = null
-                }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-                    Text("Delete Log")
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onDeleteLog(log); logDetailsToShow = null }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                        Text("Delete")
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    DialogButton(onClick = { logDetailsToShow = null }) { Text("Close") }
                 }
             }
         )
     }
 
-    HomeCard(title = "Nutrition", action = { HomeCardAction("+ Log meal", onLogMealClick) }) {
+    HomeCard(title = "Nutrition Log", action = { HomeCardAction("+ Log Meal", onLogMealClick) }) {
         Column {
             Spacer(modifier = Modifier.height(12.dp))
 
