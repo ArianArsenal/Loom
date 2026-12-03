@@ -65,6 +65,8 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
     var isBottomBarVisible by remember { mutableStateOf(true) }
     // A space link tapped outside the Spaces tab (e.g. a pinned card on Home) to open once Spaces shows
     var pendingSpaceId by remember { mutableStateOf<String?>(null) }
+    // One instance for the Home cards and the Habits screen (activity-scoped, outside the NavHost)
+    val habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 
     // The quick-task shortcut opens its dialog on Home, so bring Home forward from any other screen
     val shortcutAction by viewModel.shortcutAction.collectAsStateWithLifecycle()
@@ -131,6 +133,7 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                     viewModel = viewModel,
                     onNavigateToSettings = { navController.navigate("settings") },
                     onNavigateToHabits = { navController.navigate("habits") },
+                    habitsViewModel = habitsViewModel,
                     onNavigateToSpace = { spaceId ->
                         pendingSpaceId = spaceId
                         navController.navigate(BottomNavItem.Spaces.route) {
@@ -172,7 +175,7 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
             composable("habits") {
                 isBottomBarVisible = true
                 com.example.loom.ui.habits.HabitsScreen(
-                    viewModel = androidx.hilt.navigation.compose.hiltViewModel(),
+                    viewModel = habitsViewModel,
                     onNavigateBack = { navController.popBackStack() }
                 )
             }

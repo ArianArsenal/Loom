@@ -172,7 +172,8 @@ fun HealthScreen(viewModel: HealthViewModel) {
                                 cardBlock = card,
                                 allSpaces = allSpaces,
                                 tabName = "Health",
-                                onUpdateSpace = { viewModel.updateSpaceFromWidget(it) },
+                                onSaveCard = { viewModel.saveWidgetCard(space.id, it) },
+                                onDeleteCard = { viewModel.deleteWidgetCard(space.id, card.id) },
                                 onNavigateToSpace = { }
                             )
                             Spacer(modifier = Modifier.height(16.dp))

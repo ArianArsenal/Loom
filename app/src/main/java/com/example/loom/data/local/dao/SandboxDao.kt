@@ -27,6 +27,10 @@ interface SandboxDao {
 
     /** One space with its blocks, for the canvas. */
     @Transaction
+    /** Whether any block is pinned to [tab]; cheap, so tabs only decode spaces when a card is pinned. */
+    @Query("SELECT EXISTS(SELECT 1 FROM notion_blocks WHERE pinnedTab LIKE '%' || :tab || '%')")
+    fun observeHasPinned(tab: String): Flow<Boolean>
+
     @Query("SELECT * FROM notion_spaces WHERE id = :spaceId")
     fun observeSpace(spaceId: String): Flow<SpaceWithBlocks?>
 

@@ -76,8 +76,12 @@ class HealthViewModel @Inject constructor(
     val fastingStartTime: StateFlow<Long> = userPreferences.fastingStartTimeFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
     val fastingGoalHours: StateFlow<Int> = userPreferences.fastingGoalHoursFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 16)
 
-    val allSpaces: StateFlow<List<com.example.loom.data.models.SandboxSpace>> = sandboxDao.getActiveSpaces()
-        .map { entities -> entities.map { it.toDomainModel() } }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allSpaces: StateFlow<List<com.example.loom.data.models.SandboxSpace>> = sandboxDao.observeHasPinned("Health").distinctUntilChanged()
+        .flatMapLatest { hasPinned ->
+            if (hasPinned) sandboxDao.getActiveSpaces().map { entities -> entities.map { it.toDomainModel() } } else flowOf(emptyList())
+        }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val pinnedHealthCards: StateFlow<List<Pair<com.example.loom.data.models.SandboxSpace, com.example.loom.data.models.SandboxBlock>>> = allSpaces.map { spaces ->
@@ -90,21 +94,8 @@ class HealthViewModel @Inject constructor(
         cards
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun updateSpaceFromWidget(space: com.example.loom.data.models.SandboxSpace) {
-        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-        GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            withContext(NonCancellable) {
-                try {
-                    val spaceToSave = space.copy(updatedAt = System.currentTimeMillis())
-                    val spaceEntity = NotionSpaceEntity.fromDomainModel(spaceToSave)
-                    val blockEntities = com.example.loom.ui.sandbox.flattenTree(spaceToSave.blocks, spaceToSave.id)
-                    sandboxDao.saveSpaceWithBlocks(spaceEntity, blockEntities)
-                } catch (e: Exception) {
-                    android.util.Log.e("LoomDatabase", "Fatal error updating space from Health widget", e)
-                }
-            }
-        }
-    }
+    fun saveWidgetCard(spaceId: String, card: com.example.loom.data.models.SandboxBlock) = com.example.loom.ui.sandbox.PinnedCardSaver.save(sandboxDao, spaceId, card)
+    fun deleteWidgetCard(spaceId: String, cardId: String) = com.example.loom.ui.sandbox.PinnedCardSaver.delete(sandboxDao, spaceId, cardId)
 
     val todayRecord: StateFlow<DailyRecord?> = repository.getTodayRecord().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val todayExercises: StateFlow<List<Exercise>> = repository.getTodayExercises().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

@@ -180,8 +180,12 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val allSpaces: StateFlow<List<SandboxSpace>> = sandboxDao.getActiveSpaces()
-        .map { entities -> entities.map { it.toDomainModel() } }
+    // Decoding every space is costly, so it only happens while some card is pinned to Home
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allSpaces: StateFlow<List<SandboxSpace>> = sandboxDao.observeHasPinned("Home").distinctUntilChanged()
+        .flatMapLatest { hasPinned ->
+            if (hasPinned) sandboxDao.getActiveSpaces().map { entities -> entities.map { it.toDomainModel() } } else flowOf(emptyList())
+        }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -196,20 +200,8 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun updateSpaceFromWidget(space: SandboxSpace) {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            withContext(NonCancellable) {
-                try {
-                    val spaceToSave = space.copy(updatedAt = System.currentTimeMillis())
-                    val spaceEntity = NotionSpaceEntity.fromDomainModel(spaceToSave)
-                    val blockEntities = com.example.loom.ui.sandbox.flattenTree(spaceToSave.blocks, spaceToSave.id)
-                    sandboxDao.saveSpaceWithBlocks(spaceEntity, blockEntities)
-                } catch (e: Exception) {
-                    android.util.Log.e("LoomDatabase", "Fatal error updating space from widget", e)
-                }
-            }
-        }
-    }
+    fun saveWidgetCard(spaceId: String, card: SandboxBlock) = com.example.loom.ui.sandbox.PinnedCardSaver.save(sandboxDao, spaceId, card)
+    fun deleteWidgetCard(spaceId: String, cardId: String) = com.example.loom.ui.sandbox.PinnedCardSaver.delete(sandboxDao, spaceId, cardId)
 
     val completedSkincareRoutines: StateFlow<List<String>> = todayRecord
         .map { try { Json.decodeFromString<List<String>>(it?.completedSkincareRoutinesJson ?: "[]") } catch (_: Exception) { emptyList() } }

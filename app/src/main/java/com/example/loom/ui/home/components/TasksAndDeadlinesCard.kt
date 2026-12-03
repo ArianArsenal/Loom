@@ -207,9 +207,11 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     if (taskTags.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).weight(1f, fill = false)) {
+                            val tagColors = remember(taskTags, allTags) {
+                                taskTags.associateWith { name -> allTags.find { it.name == name }?.colorHex?.let { hex -> runCatching { Color(hex.toColorInt()) }.getOrNull() } }
+                            }
                             taskTags.forEach { tagName ->
-                                // --- FIX: Uses strict, fast toColorInt() parsing ---
-                                val tagColor = allTags.find { it.name == tagName }?.colorHex?.let { try { Color(it.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.primary } } ?: MaterialTheme.colorScheme.primary
+                                val tagColor = tagColors[tagName] ?: MaterialTheme.colorScheme.primary
                                 Surface(color = tagColor.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) { Text(tagName, style = MaterialTheme.typography.labelSmall, color = tagColor, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) }
                             }
                         }

@@ -116,9 +116,9 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateToSettings: () -> Unit,
     onNavigateToSpace: (String) -> Unit,
-    onNavigateToHabits: () -> Unit = {}
+    onNavigateToHabits: () -> Unit = {},
+    habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 ) {
-    val habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 
     val userName by viewModel.userName.collectAsStateWithLifecycle()
     // null while loading, so the dialog only appears once we know no name was saved
@@ -130,24 +130,11 @@ fun HomeScreen(
     val agendaText by viewModel.agendaText.collectAsStateWithLifecycle()
 
     val pinnedCards by viewModel.pinnedHomeCards.collectAsStateWithLifecycle()
-    val allSpaces by viewModel.allSpaces.collectAsStateWithLifecycle()
 
-    val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
     val allTasks by viewModel.allTasks.collectAsStateWithLifecycle()
     val sections by viewModel.allTaskSections.collectAsStateWithLifecycle()
     val tags by viewModel.allNoteTags.collectAsStateWithLifecycle()
 
-    val pinnedRoutines by viewModel.pinnedSkincareRoutines.collectAsStateWithLifecycle()
-    val completedRoutines by viewModel.completedSkincareRoutines.collectAsStateWithLifecycle()
-    val completedSteps by viewModel.completedSkincareSteps.collectAsStateWithLifecycle()
-    val consumedList by viewModel.consumedFoods.collectAsStateWithLifecycle()
-
-    val targetCaloriesInt by viewModel.targetCalories.collectAsStateWithLifecycle()
-    val targetProteinInt by viewModel.targetProtein.collectAsStateWithLifecycle()
-    val targetCarbsInt by viewModel.targetCarbs.collectAsStateWithLifecycle()
-    val targetFatsInt by viewModel.targetFats.collectAsStateWithLifecycle()
-    val defaultWaterIncrement by viewModel.defaultWaterIncrement.collectAsStateWithLifecycle()
-    val dailyGoal by viewModel.waterDailyGoal.collectAsStateWithLifecycle()
 
     var showNutritionDialog by rememberSaveable { mutableStateOf(false) }
     var isManualEntry by rememberSaveable { mutableStateOf(false) }
@@ -779,7 +766,7 @@ fun HomeScreen(
                 }
 
                 if (!hiddenHomeCards.contains("Agenda")) {
-                    item {
+                    item(key = "agenda") {
                         AgendaCard(
                             agendaText = agendaText,
                             onUpdateText = { viewModel.updateAgendaText(it) })
@@ -788,19 +775,28 @@ fun HomeScreen(
 
                 if (visiblePinnedCards.isNotEmpty()) {
                     items(visiblePinnedCards, key = { it.second.id }) { (space, card) ->
+                        val allSpaces by viewModel.allSpaces.collectAsStateWithLifecycle()
                         PinnedCardWidget(
                             space = space,
                             cardBlock = card,
                             allSpaces = allSpaces,
                             tabName = "Home",
-                            onUpdateSpace = { viewModel.updateSpaceFromWidget(it) },
+                            onSaveCard = { viewModel.saveWidgetCard(space.id, it) },
+                            onDeleteCard = { viewModel.deleteWidgetCard(space.id, card.id) },
                             onNavigateToSpace = onNavigateToSpace
                         )
                     }
                 }
 
                 if (!hiddenHomeCards.contains("Nutrition")) {
-                    item {
+                    item(key = "nutrition") {
+                        // Collected here, not at the top, so a new meal only redraws this card
+                        val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+                        val consumedList by viewModel.consumedFoods.collectAsStateWithLifecycle()
+                        val targetCaloriesInt by viewModel.targetCalories.collectAsStateWithLifecycle()
+                        val targetProteinInt by viewModel.targetProtein.collectAsStateWithLifecycle()
+                        val targetCarbsInt by viewModel.targetCarbs.collectAsStateWithLifecycle()
+                        val targetFatsInt by viewModel.targetFats.collectAsStateWithLifecycle()
                         NutritionLogCard(
                             todayRecord = todayRecord,
                             targetCaloriesInt = targetCaloriesInt,
@@ -816,7 +812,10 @@ fun HomeScreen(
                 }
 
                 if (!hiddenHomeCards.contains("Hydration")) {
-                    item {
+                    item(key = "hydration") {
+                        val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+                        val dailyGoal by viewModel.waterDailyGoal.collectAsStateWithLifecycle()
+                        val defaultWaterIncrement by viewModel.defaultWaterIncrement.collectAsStateWithLifecycle()
                         HydrationCard(
                             todayRecord = todayRecord,
                             dailyGoal = dailyGoal,
@@ -827,7 +826,10 @@ fun HomeScreen(
                 }
 
                 if (!hiddenHomeCards.contains("Skincare")) {
-                    item {
+                    item(key = "skincare") {
+                        val pinnedRoutines by viewModel.pinnedSkincareRoutines.collectAsStateWithLifecycle()
+                        val completedRoutines by viewModel.completedSkincareRoutines.collectAsStateWithLifecycle()
+                        val completedSteps by viewModel.completedSkincareSteps.collectAsStateWithLifecycle()
                         SkincareRoutinesCard(
                             pinnedRoutines = pinnedRoutines,
                             completedRoutines = completedRoutines,
@@ -838,7 +840,7 @@ fun HomeScreen(
                 }
 
                 if (!hiddenHomeCards.contains("Tasks")) {
-                    item {
+                    item(key = "tasks") {
                         TasksAndDeadlinesCard(
                             sections = sections,
                             allTasks = allTasks,
@@ -959,10 +961,10 @@ fun CreateTaskDialog(
     }
     var status by rememberSaveable { mutableStateOf(initialTask?.status ?: "TO DO") }
 
-    val initialTags = try { Json.decodeFromString<List<String>>(initialTask?.tagsJson ?: "[]") } catch (_: Exception) { emptyList() }
+    val initialTags = remember { try { Json.decodeFromString<List<String>>(initialTask?.tagsJson ?: "[]") } catch (_: Exception) { emptyList() } }
     var selectedTags by remember { mutableStateOf(initialTags.toSet()) }
 
-    val initialSubtasks = try { Json.decodeFromString<List<SubTask>>(initialTask?.subtasksJson ?: "[]") } catch (_: Exception) { emptyList() }
+    val initialSubtasks = remember { try { Json.decodeFromString<List<SubTask>>(initialTask?.subtasksJson ?: "[]") } catch (_: Exception) { emptyList() } }
     var subtasks by remember { mutableStateOf(initialSubtasks) }
     var newSubtaskText by rememberSaveable { mutableStateOf("") }
 
@@ -1350,7 +1352,8 @@ fun PinnedCardWidget(
     cardBlock: SandboxBlock,
     allSpaces: List<SandboxSpace>,
     tabName: String = "Home",
-    onUpdateSpace: (SandboxSpace) -> Unit,
+    onSaveCard: (SandboxBlock) -> Unit,
+    onDeleteCard: () -> Unit,
     onNavigateToSpace: (String) -> Unit
 ) {
     val focusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
@@ -1374,10 +1377,6 @@ fun PinnedCardWidget(
         }
     }
 
-    var debounceJob by remember { mutableStateOf<Job?>(null) }
-    // Saves must apply to the newest copy of the space, not the one captured on first composition
-    val latestSpace by rememberUpdatedState(space)
-
     BlockRenderer(
         block = localCard,
         numberIndex = 1,
@@ -1397,26 +1396,9 @@ fun PinnedCardWidget(
         onCreateLinkedSpace = { UUID.randomUUID().toString() },
         onUpdate = { updatedCard ->
             localCard = updatedCard
-
-            debounceJob?.cancel()
-            @OptIn(DelicateCoroutinesApi::class)
-            // GlobalScope so leaving Home doesn't drop the edit; the delay stays cancellable so
-            // only the last keystroke in a burst is written
-            debounceJob = GlobalScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                delay(500.milliseconds)
-                val cleanCard = cleanBlocksForDB(listOf(updatedCard)).first()
-                val current = latestSpace
-                val newBlocks = replaceBlockRecursively(current.blocks, cleanCard)
-                onUpdateSpace(current.copy(blocks = newBlocks, updatedAt = System.currentTimeMillis()))
-            }
+            onSaveCard(updatedCard)
         },
         onSplitBlock = { _, _, _ -> },
-        onDeleteBlock = { _, deleteEntirely ->
-            if (deleteEntirely) {
-                debounceJob?.cancel()
-                val newBlocks = removeBlockRecursively(latestSpace.blocks, localCard.id)
-                onUpdateSpace(latestSpace.copy(blocks = newBlocks, updatedAt = System.currentTimeMillis()))
-            }
-        }
+        onDeleteBlock = { _, deleteEntirely -> if (deleteEntirely) onDeleteCard() }
     )
 }
