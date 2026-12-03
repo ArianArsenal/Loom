@@ -24,8 +24,12 @@ data class Habit(
     fun isScheduledOn(date: LocalDate): Boolean =
         daysOfWeek.isBlank() || daysOfWeek.split(",").any { it.trim().equals(date.dayOfWeek.name.take(3), ignoreCase = true) }
 
-    /** The first day this habit counts for streaks (days before it existed are not "missed"). */
-    fun startDate(): LocalDate = Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
+    /**
+     * The first (logical) day this habit counts for streaks; days before it existed are not "missed".
+     * Uses the rollover hour, so a habit added at 00:30 still counts for the day that hasn't ended yet.
+     */
+    fun startDate(rolloverHours: Int = com.example.loom.util.DateUtils.rolloverOffsetHours): LocalDate =
+        Instant.ofEpochMilli(createdAt).atZone(ZoneId.systemDefault()).toLocalDateTime().minusHours(rolloverHours.toLong()).toLocalDate()
 
     companion object {
         const val AREA_SLEEP = "Sleep"

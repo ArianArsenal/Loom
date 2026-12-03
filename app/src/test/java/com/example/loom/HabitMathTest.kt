@@ -40,6 +40,12 @@ class HabitMathTest {
         assertEquals(1, HabitMath.streak(newHabit, setOf("2026-12-02"), today).current)
     }
 
+    @Test fun habitAddedAfterMidnightCountsForTheDayStillInProgress() {
+        // 00:30 on the 4th with a 2 a.m. rollover is still the 3rd for the app
+        val createdAt = today.plusDays(1).atTime(0, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertEquals(today, Habit(name = "Late", createdAt = createdAt).startDate(rolloverHours = 2))
+    }
+
     @Test fun todayListIsOrderedByTimeOfDay() {
         val habits = listOf(
             Habit(id = 1, name = "Journal", timeOfDay = Habit.TIME_EVENING),

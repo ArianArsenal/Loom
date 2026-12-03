@@ -1,5 +1,7 @@
 package com.example.loom.ui.habits
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -153,12 +155,12 @@ private fun HabitStatsCard(s: HabitStats, onEdit: () -> Unit, onMoveUp: () -> Un
 private fun HabitHeatmap(history: List<Boolean?>) {
     val done = MaterialTheme.colorScheme.primary
     val missed = MaterialTheme.colorScheme.surfaceVariant
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         history.chunked(7).forEach { week ->
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 week.forEach { day ->
                     Box(
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(3.dp))
+                        modifier = Modifier.size(14.dp).clip(RoundedCornerShape(3.dp))
                             .background(when (day) { true -> done; false -> missed; null -> missed.copy(alpha = 0.25f) })
                     )
                 }
@@ -182,7 +184,8 @@ private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habi
         onDismissRequest = onDismiss,
         title = { Text(if (initial.id == 0) "New Habit" else "Edit Habit") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Scrollable so Save stays reachable with the keyboard open
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = emoji, onValueChange = { emoji = it.take(4) }, label = { Text("Icon") }, singleLine = true, modifier = Modifier.width(80.dp))
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Habit") }, singleLine = true, modifier = Modifier.weight(1f))
