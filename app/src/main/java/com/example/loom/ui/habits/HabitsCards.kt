@@ -213,8 +213,9 @@ fun WeekStrip(viewModel: HabitsViewModel, jalali: Boolean, onOpenDay: (LocalDate
     Row(modifier = Modifier.fillMaxWidth()) {
         week.forEach { d ->
             val progress = if (d.total > 0) d.done.toFloat() / d.total else 0f
-            val dayNumber = if (jalali) Jalali.fromGregorian(d.date).day else d.date.dayOfMonth
-            val description = d.date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())) +
+            val dayNumber = if (jalali) Jalali.persianDigits(Jalali.fromGregorian(d.date).day.toString()) else d.date.dayOfMonth.toString()
+            val description = (if (jalali) com.example.loom.ui.home.components.homeDateLabel(d.date, true)
+                else d.date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault()))) +
                 if (d.total > 0) ", ${d.done} of ${d.total} habits" else ""
             Column(
                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
@@ -224,7 +225,7 @@ fun WeekStrip(viewModel: HabitsViewModel, jalali: Boolean, onOpenDay: (LocalDate
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    d.date.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                    if (jalali) com.example.loom.ui.home.components.persianWeekdayLetter(d.date.dayOfWeek) else d.date.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (d.isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.clearAndSetSemantics { }
@@ -242,7 +243,7 @@ fun WeekStrip(viewModel: HabitsViewModel, jalali: Boolean, onOpenDay: (LocalDate
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        "$dayNumber", style = MaterialTheme.typography.labelLarge,
+                        dayNumber, style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (d.isToday) FontWeight.Bold else null,
                         color = if (d.isToday) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                     )

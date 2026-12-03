@@ -1,5 +1,11 @@
 package com.example.loom.ui.home
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalFocusManager
@@ -236,6 +242,11 @@ fun HomeScreen(
     }
 
     if (showDashboardConfig) {
+        // Working copy while dragging; saved when the finger lifts
+        var working by remember(cardOrder) { mutableStateOf(cardOrder) }
+        var draggingId by remember { mutableStateOf<String?>(null) }
+        var dragOffset by remember { mutableFloatStateOf(0f) }
+        var rowHeight by remember { mutableIntStateOf(1) }
         ModalBottomSheet(
             onDismissRequest = { showDashboardConfig = false },
             containerColor = MaterialTheme.colorScheme.surface,
@@ -250,23 +261,42 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Show, hide and reorder the cards on Home.",
+                        "Show or hide cards, and drag the handle to reorder them.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
-                itemsIndexed(cardOrder, key = { _, id -> "sheet_$id" }) { index, id ->
+                items(working, key = { "sheet_$it" }) { id ->
                     val isVisible = id !in hiddenHomeCards
                     val label = if (id.startsWith("pinned_")) {
                         "Space card: " + (pinnedCards.find { "pinned_${it.second.id}" == id }?.second?.content?.ifBlank { null } ?: "Untitled")
                     } else HomeCardOrder.title(id)
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val dragging = id == draggingId
+                    val moveBy: (Int) -> Boolean = { by ->
+                        val next = HomeCardOrder.move(working, id, by)
+                        if (next != working) { working = next; viewModel.saveHomeCardOrder(next) }
+                        true
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .onSizeChanged { rowHeight = it.height }
+                            .then(
+                                if (dragging) Modifier.zIndex(1f).graphicsLayer {
+                                    translationY = dragOffset
+                                    shadowElevation = 8.dp.toPx()
+                                    scaleX = 1.02f; scaleY = 1.02f
+                                    shape = RoundedCornerShape(12.dp); clip = true
+                                } else Modifier.animateItem()
+                            )
+                            .background(if (dragging) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent, RoundedCornerShape(12.dp)),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
                             modifier = Modifier.weight(1f)
                                 .toggleable(value = isVisible, role = Role.Switch, onValueChange = { viewModel.toggleHomeCardVisibility(id, it) })
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Switch(checked = isVisible, onCheckedChange = null)
@@ -276,12 +306,37 @@ fun HomeScreen(
                                 color = if (isVisible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { viewModel.saveHomeCardOrder(HomeCardOrder.move(cardOrder, id, -1)) }, enabled = index > 0) {
-                            Icon(Icons.Default.KeyboardArrowUp, "Move $label up")
-                        }
-                        IconButton(onClick = { viewModel.saveHomeCardOrder(HomeCardOrder.move(cardOrder, id, 1)) }, enabled = index < cardOrder.lastIndex) {
-                            Icon(Icons.Default.KeyboardArrowDown, "Move $label down")
-                        }
+                        // Hold and drag the handle; TalkBack users get "Move up / Move down" actions instead
+                        Icon(
+                            Icons.Default.DragHandle,
+                            contentDescription = "Reorder $label",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp).padding(12.dp)
+                                .semantics {
+                                    customActions = listOf(
+                                        CustomAccessibilityAction("Move up") { moveBy(-1) },
+                                        CustomAccessibilityAction("Move down") { moveBy(1) }
+                                    )
+                                }
+                                .pointerInput(id) {
+                                    detectDragGestures(
+                                        onDragStart = { draggingId = id; dragOffset = 0f },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragOffset += amount.y
+                                            val half = rowHeight / 2f
+                                            val index = working.indexOf(id)
+                                            if (dragOffset > half && index < working.lastIndex) {
+                                                working = HomeCardOrder.move(working, id, 1); dragOffset -= rowHeight
+                                            } else if (dragOffset < -half && index > 0) {
+                                                working = HomeCardOrder.move(working, id, -1); dragOffset += rowHeight
+                                            }
+                                        },
+                                        onDragEnd = { draggingId = null; dragOffset = 0f; viewModel.saveHomeCardOrder(working) },
+                                        onDragCancel = { draggingId = null; dragOffset = 0f; viewModel.saveHomeCardOrder(working) }
+                                    )
+                                }
+                        )
                     }
                 }
             }
@@ -692,7 +747,12 @@ fun HomeScreen(
                 title = {
                     Column {
                         Text(greeting, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(todayLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // A Persian date is one right-to-left line
+                        Text(
+                            todayLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = if (calendarSystem == "Jalali") TextDirection.Rtl else TextDirection.Content),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
                 },
                 actions = {

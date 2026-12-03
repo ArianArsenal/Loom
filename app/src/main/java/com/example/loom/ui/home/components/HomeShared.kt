@@ -166,12 +166,38 @@ fun proteinColor(): Color = MaterialTheme.colorScheme.primary
 fun formatClock(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
 
-/** "Friday, 4 December", or the Jalali date ("Friday, 13 آذر 1405") when that calendar is chosen. */
+/**
+ * "Friday, 4 December", or with the Jalali calendar a fully Persian date ("جمعه ۱۳ آذر ۱۴۰۵").
+ * Mixing English words, Latin digits and a Persian month made the line render out of order.
+ */
 fun homeDateLabel(date: java.time.LocalDate, jalali: Boolean): String {
-    val weekday = date.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())
-    if (!jalali) return "$weekday, " + date.format(DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault()))
+    if (!jalali) {
+        val weekday = date.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())
+        return "$weekday, " + date.format(DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault()))
+    }
     val j = com.example.loom.util.Jalali.fromGregorian(date)
-    return "$weekday, ${j.day} ${com.example.loom.util.Jalali.monthNames[j.month - 1]} ${j.year}"
+    return com.example.loom.util.Jalali.persianDigits("${persianWeekday(date.dayOfWeek)} ${j.day} ${com.example.loom.util.Jalali.monthNames[j.month - 1]} ${j.year}")
+}
+
+fun persianWeekday(day: java.time.DayOfWeek): String = when (day) {
+    java.time.DayOfWeek.SATURDAY -> "شنبه"
+    java.time.DayOfWeek.SUNDAY -> "یکشنبه"
+    java.time.DayOfWeek.MONDAY -> "دوشنبه"
+    java.time.DayOfWeek.TUESDAY -> "سه‌شنبه"
+    java.time.DayOfWeek.WEDNESDAY -> "چهارشنبه"
+    java.time.DayOfWeek.THURSDAY -> "پنجشنبه"
+    java.time.DayOfWeek.FRIDAY -> "جمعه"
+}
+
+/** One-letter weekday for compact strips (ش ی د س چ پ ج). */
+fun persianWeekdayLetter(day: java.time.DayOfWeek): String = when (day) {
+    java.time.DayOfWeek.SATURDAY -> "ش"
+    java.time.DayOfWeek.SUNDAY -> "ی"
+    java.time.DayOfWeek.MONDAY -> "د"
+    java.time.DayOfWeek.TUESDAY -> "س"
+    java.time.DayOfWeek.WEDNESDAY -> "چ"
+    java.time.DayOfWeek.THURSDAY -> "پ"
+    java.time.DayOfWeek.FRIDAY -> "ج"
 }
 
 /** Selected chips are filled sage everywhere on Home (task editor, habit editor, servings). */
