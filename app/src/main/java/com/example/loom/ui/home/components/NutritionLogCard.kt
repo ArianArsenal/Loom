@@ -149,7 +149,7 @@ fun NutritionLogCard(
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("${log.protein}g", fontWeight = FontWeight.Bold, color = proteinColor(), style = MaterialTheme.typography.titleMedium)
-                            Text("Pro", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Protein", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("${log.carbs}g", fontWeight = FontWeight.Bold, color = MacroColors.carbs, style = MaterialTheme.typography.titleMedium)

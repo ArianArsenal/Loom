@@ -208,6 +208,7 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                     if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
+                if (!isKanbanView) StatusChip(task) { viewModel.updateTaskStatus(task, it) }
                 IconButton(onClick = { onToggle(task) }) {
                     Icon(if (task.isCompleted) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, if (task.isCompleted) "Mark not done" else "Mark done", tint = if (task.isCompleted) priorityColor else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -228,8 +229,10 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            val remaining = getRemainingDaysText(task.targetDate)
+            // Footer only when there is something to show (tags, deadline, or board arrows)
+            if (taskTags.isNotEmpty() || remaining != null || isKanbanView) Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(modifier = Modifier.weight(1f).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (taskTags.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).weight(1f, fill = false)) {
                             val tagColors = remember(taskTags, allTags) {
@@ -242,7 +245,6 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                         }
                     }
 
-                    val remaining = getRemainingDaysText(task.targetDate)
                     if (remaining != null) {
                         Spacer(modifier = Modifier.width(6.dp))
                         val isOverdue = remaining.contains("overdue")
@@ -250,21 +252,17 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                if (isKanbanView) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                     val statuses = listOf("TO DO", "IN PROGRESS", "DONE")
                     val currentIndex = statuses.indexOf(task.status)
 
-                    if (isKanbanView && currentIndex > 0) {
+                    if (currentIndex > 0) {
                         IconButton(onClick = { viewModel.updateTaskStatus(task, statuses[currentIndex - 1]) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.ChevronLeft, "Move Left", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
 
-                    Surface(
-                        onClick = { viewModel.updateTaskStatus(task, when (task.status) { "TO DO" -> "IN PROGRESS"; "IN PROGRESS" -> "DONE"; else -> "TO DO" }) },
-                        color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.semantics { contentDescription = "Status ${task.status}, tap for next" }
-                    ) { Text(task.status, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) }
+                    StatusChip(task) { viewModel.updateTaskStatus(task, it) }
 
-                    if (isKanbanView && currentIndex < statuses.size - 1) {
+                    if (currentIndex < statuses.size - 1) {
                         IconButton(onClick = { viewModel.updateTaskStatus(task, statuses[currentIndex + 1]) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.ChevronRight, "Move Right", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
@@ -281,3 +279,14 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
 }
 
 private const val UNSECTIONED_ID = -1
+
+
+/** Task status; tap moves it to the next status. */
+@Composable
+private fun StatusChip(task: Task, onChange: (String) -> Unit) {
+    Surface(
+        onClick = { onChange(when (task.status) { "TO DO" -> "IN PROGRESS"; "IN PROGRESS" -> "DONE"; else -> "TO DO" }) },
+        color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.semantics { contentDescription = "Status ${task.status}, tap for next" }
+    ) { Text(task.status, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) }
+}

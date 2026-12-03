@@ -7,6 +7,14 @@ package com.example.loom.ui.home
 object HomeCardOrder {
     val BUILT_IN = listOf("Today", "Habits", "Nutrition", "Hydration", "Skincare", "Tasks")
 
+    /** The name each card shows as its title. */
+    fun title(id: String): String = when (id) {
+        "Nutrition" -> "Nutrition Log"
+        "Skincare" -> "Skincare Routines"
+        "Tasks" -> "Tasks & Deadlines"
+        else -> id
+    }
+
     /** Original layout: the day overview first, pinned Space cards before the trackers. */
     fun default(pinned: List<String>): List<String> =
         BUILT_IN.takeWhile { it != "Nutrition" } + pinned + BUILT_IN.dropWhile { it != "Nutrition" }

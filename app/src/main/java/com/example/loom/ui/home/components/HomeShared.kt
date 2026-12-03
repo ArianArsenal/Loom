@@ -169,3 +169,12 @@ fun homeDateLabel(date: java.time.LocalDate, jalali: Boolean): String {
     val j = com.example.loom.util.Jalali.fromGregorian(date)
     return "$weekday, ${j.day} ${com.example.loom.util.Jalali.monthNames[j.month - 1]} ${j.year}"
 }
+
+/** Selected chips are filled sage everywhere on Home (task editor, habit editor, servings). */
+@Composable
+fun loomChipColors() = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.primary,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+    selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimary
+)

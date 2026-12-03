@@ -102,7 +102,8 @@ fun TodayTimelineCard(viewModel: HabitsViewModel, onToggleTask: (Task) -> Unit) 
             if (slotItems.isEmpty()) return@forEach
             val isNow = slot == currentSlot
             val allDone = slotItems.all { it.done }
-            val canFold = allDone && !isNow
+            // Only parts of the day that are already over fold away ("Anytime" never does)
+            val canFold = allDone && slot != DaySlot.ANYTIME && slot.ordinal < currentSlot.ordinal
             val folded = canFold && slot.name !in reopened
 
             Row(
@@ -147,7 +148,9 @@ private fun ProgressLine(done: Int, total: Int, label: String) {
     Spacer(Modifier.height(6.dp))
     LinearProgressIndicator(
         progress = { if (total > 0) done.toFloat() / total else 0f },
-        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
+        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+        gapSize = 0.dp,
+        drawStopIndicator = {}
     )
     Spacer(Modifier.height(8.dp))
 }

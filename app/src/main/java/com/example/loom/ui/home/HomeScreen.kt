@@ -1,5 +1,8 @@
 package com.example.loom.ui.home
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
@@ -167,12 +170,22 @@ fun HomeScreen(
         while (true) { delay(60_000); value = java.time.LocalTime.now().hour }
     }
 
+    // When a popup closes, Android hands focus back to the screen and Compose may give it to the
+    // first text field (a pinned Space card), opening the keyboard. Drop that focus instead.
+    val focusManager = LocalFocusManager.current
+    val windowInfo = LocalWindowInfo.current
+    LaunchedEffect(windowInfo) {
+        snapshotFlow { windowInfo.isWindowFocused }.collect { focused ->
+            if (focused) { delay(50); focusManager.clearFocus() }
+        }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
     val showUndo: (String, () -> Unit) -> Unit = { message, undo ->
         snackbarScope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
-            if (snackbarHostState.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
+            if (snackbarHostState.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) undo()
         }
     }
     // Recurring tasks spawn their next copy when done, so only plain tasks get an undo
@@ -228,7 +241,7 @@ fun HomeScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp
         ) {
-            LazyColumn(modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
+            LazyColumn(modifier = Modifier.padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
                 item {
                     Text(
                         "Customize Home",
@@ -248,7 +261,7 @@ fun HomeScreen(
                     val isVisible = id !in hiddenHomeCards
                     val label = if (id.startsWith("pinned_")) {
                         "Space card: " + (pinnedCards.find { "pinned_${it.second.id}" == id }?.second?.content?.ifBlank { null } ?: "Untitled")
-                    } else id
+                    } else HomeCardOrder.title(id)
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Row(
                             modifier = Modifier.weight(1f)
@@ -284,6 +297,7 @@ fun HomeScreen(
 
         val variants by viewModel.selectedFoodVariants.collectAsStateWithLifecycle()
 
+        var inputMealName by rememberSaveable { mutableStateOf("") }
         var inputCalories by rememberSaveable { mutableStateOf("") }
         var inputProtein by rememberSaveable { mutableStateOf("") }
         var inputCarbs by rememberSaveable { mutableStateOf("") }
@@ -297,23 +311,30 @@ fun HomeScreen(
             title = { DialogTitle("Log Meal") },
             text = {
                 Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            if (isManualEntry) "Manual Entry" else "From Pantry",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        TextButton(onClick = {
-                            isManualEntry = !isManualEntry
-                        }) { Text(if (isManualEntry) "Use Pantry" else "Manual Entry") }
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        listOf("From Pantry" to false, "Manual" to true).forEachIndexed { index, (label, manual) ->
+                            SegmentedButton(
+                                selected = isManualEntry == manual,
+                                onClick = { isManualEntry = manual },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
+                                colors = SegmentedButtonDefaults.colors(
+                                    activeContainerColor = MaterialTheme.colorScheme.primary,
+                                    activeContentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) { Text(label) }
+                        }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     if (isManualEntry) {
+                        OutlinedTextField(shape = LoomFieldShape,
+                            value = inputMealName,
+                            onValueChange = { inputMealName = it },
+                            label = { Text("Name (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         OutlinedTextField(shape = LoomFieldShape, 
                             value = inputCalories,
@@ -349,7 +370,8 @@ fun HomeScreen(
                         }
 
                     } else {
-                        val searchedFoods by viewModel.searchedFoodItems.collectAsStateWithLifecycle()
+                        val search by viewModel.foodSearch.collectAsStateWithLifecycle()
+                        val searchedFoods = search.second
 
                         ExposedDropdownMenuBox(
                             expanded = foodDropdownExpanded,
@@ -407,6 +429,17 @@ fun HomeScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        if (selectedFoodName == null) {
+                            val hint = when {
+                                localSearchText.isBlank() && searchedFoods.isEmpty() -> "Type a food name to search. Foods you log often will show here."
+                                localSearchText.isNotBlank() && search.first == localSearchText && searchedFoods.isEmpty() -> "No foods found. Add it to your pantry below."
+                                else -> null
+                            }
+                            if (hint != null) {
+                                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
                             }
                         }
 
@@ -479,7 +512,7 @@ fun HomeScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
 
                                         Text(
-                                            text = "${dynamicCals.formatWeight()} kcal",
+                                            text = "${dynamicCals.roundToInt()} kcal",
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary
@@ -489,15 +522,15 @@ fun HomeScreen(
                                     Spacer(modifier = Modifier.height(16.dp))
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicPro.formatWeight()}g", fontWeight = FontWeight.Bold, color = proteinColor())
+                                            Text("${dynamicPro.roundToInt()}g", fontWeight = FontWeight.Bold, color = proteinColor())
                                             Text("Protein", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicCarbs.formatWeight()}g", fontWeight = FontWeight.Bold, color = MacroColors.carbs)
+                                            Text("${dynamicCarbs.roundToInt()}g", fontWeight = FontWeight.Bold, color = MacroColors.carbs)
                                             Text("Carbs", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicFats.formatWeight()}g", fontWeight = FontWeight.Bold, color = MacroColors.fats)
+                                            Text("${dynamicFats.roundToInt()}g", fontWeight = FontWeight.Bold, color = MacroColors.fats)
                                             Text("Fats", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
@@ -517,7 +550,7 @@ fun HomeScreen(
                 if (isManualEntry) {
                     DialogButton(onClick = {
                         val (c, p, cb, f) = amounts.map { kotlin.math.round(it ?: 0f).toInt() }
-                        viewModel.logManualMeal(c, p, cb, f)
+                        viewModel.logManualMeal(inputMealName.trim(), c, p, cb, f)
                         showNutritionDialog = false
                     }, enabled = manualValid) { Text("Add Macros") }
                 } else {
@@ -563,14 +596,14 @@ fun HomeScreen(
                             OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputCals,
                                 onValueChange = { inputCals = it },
-                                label = { Text("Kcal") },
+                                label = { Text("Calories") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputPro,
                                 onValueChange = { inputPro = it },
-                                label = { Text("Pro (g)") },
+                                label = { Text("Protein (g)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
@@ -580,14 +613,14 @@ fun HomeScreen(
                             OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputCarbs,
                                 onValueChange = { inputCarbs = it },
-                                label = { Text("Carb (g)") },
+                                label = { Text("Carbs (g)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(shape = LoomFieldShape, 
                                 value = inputFats,
                                 onValueChange = { inputFats = it },
-                                label = { Text("Fat (g)") },
+                                label = { Text("Fats (g)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
@@ -653,7 +686,16 @@ fun HomeScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data, shape = RoundedCornerShape(12.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    actionColor = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -1028,7 +1070,7 @@ fun CreateTaskDialog(
 
                 item {
                     Text("Deadline:", style = MaterialTheme.typography.labelMedium)
-                    OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { showDatePicker = true }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)); Spacer(modifier = Modifier.width(8.dp))
                         Text(deadlineStr.ifBlank { "No Deadline" })
                     }

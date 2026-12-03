@@ -1,5 +1,6 @@
 package com.example.loom.ui.habits
 
+import com.example.loom.ui.home.components.loomChipColors
 import com.example.loom.ui.home.components.LoomFieldShape
 import com.example.loom.ui.home.components.DialogTitle
 import com.example.loom.ui.home.components.DialogButton
@@ -206,11 +207,11 @@ private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habi
                 }
                 Text("Area", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Habit.AREAS.forEach { a -> FilterChip(selected = area == a, onClick = { area = a }, label = { Text(a) }) }
+                    Habit.AREAS.forEach { a -> FilterChip(selected = area == a, onClick = { area = a }, label = { Text(a) }, colors = loomChipColors()) }
                 }
                 Text("Time of day", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Habit.TIMES.forEach { t -> FilterChip(selected = time == t, onClick = { time = t }, label = { Text(t) }) }
+                    Habit.TIMES.forEach { t -> FilterChip(selected = time == t, onClick = { time = t }, label = { Text(t) }, colors = loomChipColors()) }
                 }
                 Text("Days (none selected = every day)", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -221,7 +222,8 @@ private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habi
                                 val next = if (d in selectedDays) selectedDays - d else selectedDays + d
                                 days = weekdays.filter { it in next }.joinToString(",")
                             },
-                            label = { Text(d.lowercase().replaceFirstChar(Char::uppercase)) }
+                            label = { Text(d.lowercase().replaceFirstChar(Char::uppercase)) },
+                            colors = loomChipColors()
                         )
                     }
                 }

@@ -258,6 +258,16 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** Search results together with the query they answer, so "No foods found" never shows for a query still loading. */
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    val foodSearch: StateFlow<Pair<String, List<FoodItem>>> = _foodSearchQuery
+        .debounce(300.milliseconds)
+        .flatMapLatest { query ->
+            (if (query.isBlank()) foodShortcuts.quickFoods() else trackerDao.searchFoodItemsGrouped(query)).map { query to it }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "" to emptyList())
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             // --- NEW: Instantly sync the Rollover hour to DateUtils on launch ---
@@ -532,10 +542,10 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun logManualMeal(cals: Int, pro: Int, carbs: Int, fats: Int) = viewModelScope.launch(Dispatchers.IO) {
+    fun logManualMeal(name: String, cals: Int, pro: Int, carbs: Int, fats: Int) = viewModelScope.launch(Dispatchers.IO) {
         val log = ConsumedFoodLog(
             id = UUID.randomUUID().toString(),
-            foodName = "Manual Entry",
+            foodName = name.ifBlank { "Manual Entry" },
             emoji = "✍️",
             servings = 1f,
             servingUnit = "serving",
