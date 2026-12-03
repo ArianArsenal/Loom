@@ -1,0 +1,202 @@
+package com.example.loom.ui.habits
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.loom.data.local.dao.HabitDao
+import com.example.loom.data.local.dao.TrackerDao
+import com.example.loom.data.local.entity.Habit
+import com.example.loom.data.local.entity.SkincareRoutine
+import com.example.loom.data.local.entity.Task
+import com.example.loom.data.local.preferences.UserPreferences
+import com.example.loom.data.repository.TrackerRepository
+import com.example.loom.data.repository.addJsonIds
+import com.example.loom.data.repository.decodeList
+import com.example.loom.data.repository.removeJsonIds
+import com.example.loom.data.repository.toggleJsonId
+import com.example.loom.ui.health.SupplementItem
+import com.example.loom.ui.health.isScheduledOn
+import com.example.loom.util.DateUtils
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import javax.inject.Inject
+
+/** Time-of-day sections of the Today timeline, in order. */
+enum class DaySlot(val label: String) { MORNING("Morning"), AFTERNOON("Afternoon"), EVENING("Evening"), ANYTIME("Anytime") }
+
+sealed interface TimelineAction {
+    data class ToggleHabit(val habitId: Int) : TimelineAction
+    data class ToggleTask(val task: Task) : TimelineAction
+    data class ToggleSupplement(val id: String) : TimelineAction
+    data class ToggleSkincare(val routineName: String) : TimelineAction
+    data object None : TimelineAction
+}
+
+data class TimelineItem(
+    val key: String,
+    val slot: DaySlot,
+    val emoji: String,
+    val title: String,
+    val subtitle: String = "",
+    val done: Boolean = false,
+    val action: TimelineAction = TimelineAction.None
+)
+
+@HiltViewModel
+class HabitsViewModel @Inject constructor(
+    private val habitDao: HabitDao,
+    private val trackerDao: TrackerDao,
+    private val repository: TrackerRepository,
+    private val userPreferences: UserPreferences
+) : ViewModel() {
+
+    private val todayFlow = DateUtils.todayDateIdFlow.map { LocalDate.parse(it) }
+
+    // Checks for the last year are enough for streaks (capped at 365 days) and the 12-week heat-map
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val recentChecks = todayFlow.flatMapLatest { today ->
+        habitDao.observeChecksBetween(today.minusDays(366).toString(), today.toString())
+    }.map { checks -> checks.groupBy({ it.habitId }, { it.dateId }).mapValues { it.value.toSet() } }
+
+    val habits: StateFlow<List<Habit>> = habitDao.observeHabits()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val todayHabits: StateFlow<List<HabitToday>> = combine(habits, recentChecks, todayFlow) { list, checks, today ->
+        HabitMath.today(list, checks, today)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val weekStart = userPreferences.weekStartFlow.map { runCatching { DayOfWeek.valueOf(it) }.getOrDefault(DayOfWeek.MONDAY) }
+
+    val habitStats: StateFlow<List<HabitStats>> = combine(habits, recentChecks, todayFlow, weekStart) { list, checks, today, start ->
+        list.map { HabitMath.stats(it, checks[it.id].orEmpty(), today, start) }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Everything for today in one list: habits, due tasks, supplements, skincare and fasting. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val timeline: StateFlow<List<TimelineItem>> = combine(
+        todayHabits,
+        DateUtils.todayDateIdFlow.flatMapLatest { trackerDao.observeDueTasks(it) },
+        repository.getTodayRecord(),
+        combine(userPreferences.supplementsRosterFlow, trackerDao.getAllSkincareRoutines()) { roster, routines -> roster to routines },
+        combine(userPreferences.isFastingFlow, userPreferences.fastingStartTimeFlow, userPreferences.fastingGoalHoursFlow) { on, start, goal -> Triple(on, start, goal) }
+    ) { habitsToday, dueTasks, record, (rosterJson, routines), fasting ->
+        val today = DateUtils.getLogicalToday()
+        val items = mutableListOf<TimelineItem>()
+
+        habitsToday.forEach { h ->
+            items += TimelineItem(
+                key = "habit-${h.habit.id}", slot = slotFor(h.habit.timeOfDay), emoji = h.habit.emoji, title = h.habit.name,
+                subtitle = if (h.streak.current > 0) "🔥 ${h.streak.current}" else "", done = h.done,
+                action = TimelineAction.ToggleHabit(h.habit.id)
+            )
+        }
+
+        val completedSupplements = decodeList<String>(record?.completedSupplementsJson)
+        decodeList<SupplementItem>(rosterJson).filter { it.isScheduledOn(today) }.forEach { s ->
+            items += TimelineItem(
+                key = "supp-${s.id}", slot = slotFor(s.timeOfUse), emoji = "💊", title = s.name, subtitle = s.dosage,
+                done = s.id in completedSupplements, action = TimelineAction.ToggleSupplement(s.id)
+            )
+        }
+
+        val completedRoutines = decodeList<String>(record?.completedSkincareRoutinesJson)
+        routines.forEach { r ->
+            items += TimelineItem(
+                key = "skin-${r.id}", slot = skincareSlot(r), emoji = "🧴", title = r.name,
+                done = r.name in completedRoutines, action = TimelineAction.ToggleSkincare(r.name)
+            )
+        }
+
+        dueTasks.forEach { t ->
+            items += TimelineItem(
+                key = "task-${t.id}", slot = DaySlot.ANYTIME, emoji = "📌", title = t.title,
+                subtitle = if (t.targetDate < today.toString()) "Overdue · ${t.targetDate}" else "Due today",
+                done = false, action = TimelineAction.ToggleTask(t)
+            )
+        }
+
+        val (fastingOn, start, goal) = fasting
+        if (fastingOn && start > 0) {
+            val fmt = DateTimeFormatter.ofPattern("HH:mm")
+            val end = Instant.ofEpochMilli(start + goal * 3_600_000L).atZone(ZoneId.systemDefault())
+            items += TimelineItem(key = "fasting", slot = DaySlot.ANYTIME, emoji = "⏳", title = "Fasting", subtitle = "${goal}h goal · ends ${end.format(fmt)}",
+                done = System.currentTimeMillis() >= start + goal * 3_600_000L)
+        }
+
+        // Undone first within each part of the day
+        items.sortedWith(compareBy<TimelineItem> { it.slot.ordinal }.thenBy { it.done })
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // --- Actions ---
+
+    fun toggleHabit(habitId: Int) = viewModelScope.launch { habitDao.toggleCheck(habitId, DateUtils.getTodayDateId()) }
+
+    /** Tasks are completed through [onToggleTask] (HomeViewModel handles recurring tasks). */
+    fun perform(action: TimelineAction, onToggleTask: (Task) -> Unit) {
+        when (action) {
+            is TimelineAction.ToggleHabit -> toggleHabit(action.habitId)
+            is TimelineAction.ToggleTask -> onToggleTask(action.task)
+            is TimelineAction.ToggleSupplement -> viewModelScope.launch {
+                repository.editRecord { it.copy(completedSupplementsJson = toggleJsonId(it.completedSupplementsJson, action.id)) }
+            }
+            is TimelineAction.ToggleSkincare -> viewModelScope.launch {
+                repository.editRecord {
+                    val done = action.routineName in decodeList<String>(it.completedSkincareRoutinesJson)
+                    it.copy(completedSkincareRoutinesJson = if (done) removeJsonIds(it.completedSkincareRoutinesJson, listOf(action.routineName))
+                    else addJsonIds(it.completedSkincareRoutinesJson, listOf(action.routineName)))
+                }
+            }
+            TimelineAction.None -> Unit
+        }
+    }
+
+    fun saveHabit(habit: Habit) = viewModelScope.launch {
+        val toSave = if (habit.id == 0) habit.copy(orderIndex = habitDao.nextOrderIndex(), createdAt = System.currentTimeMillis()) else habit
+        habitDao.upsertHabit(toSave)
+    }
+
+    fun setArchived(habit: Habit, archived: Boolean) = viewModelScope.launch { habitDao.upsertHabit(habit.copy(archived = archived)) }
+
+    fun deleteHabit(habit: Habit) = viewModelScope.launch { habitDao.deleteHabit(habit) }
+
+    /** Moves a habit up (-1) or down (+1) among the active habits. */
+    fun move(habit: Habit, direction: Int) = viewModelScope.launch {
+        val active = habits.value.filter { !it.archived }.toMutableList()
+        val index = active.indexOfFirst { it.id == habit.id }
+        val target = index + direction
+        if (index == -1 || target !in active.indices) return@launch
+        active.add(target, active.removeAt(index))
+        habitDao.updateHabits(active.mapIndexed { i, h -> h.copy(orderIndex = i) })
+    }
+
+    private fun slotFor(timeOfDay: String) = when (timeOfDay) {
+        Habit.TIME_MORNING -> DaySlot.MORNING
+        Habit.TIME_AFTERNOON -> DaySlot.AFTERNOON
+        Habit.TIME_EVENING, "Before Bed" -> DaySlot.EVENING
+        else -> DaySlot.ANYTIME
+    }
+
+    private fun skincareSlot(routine: SkincareRoutine): DaySlot {
+        // Same naming hints as the skincare reminder: "AM"/"Morning"/☀ vs "PM"/"Night"/"Evening"/🌙
+        val name = routine.name.lowercase()
+        val words = name.split(Regex("[^\\p{L}\\p{N}]+"))
+        return when {
+            "am" in words || "morning" in name || "☀" in name -> DaySlot.MORNING
+            "pm" in words || "night" in name || "evening" in name || "🌙" in name -> DaySlot.EVENING
+            else -> DaySlot.ANYTIME
+        }
+    }
+}

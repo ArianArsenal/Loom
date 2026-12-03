@@ -105,8 +105,10 @@ fun ServingUnitDisplay(servingUnit: String, textStyle: androidx.compose.ui.text.
 fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateToSettings: () -> Unit,
-    onNavigateToSpace: (String) -> Unit
+    onNavigateToSpace: (String) -> Unit,
+    onNavigateToHabits: () -> Unit = {}
 ) {
+    val habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 
     val userName by viewModel.userName.collectAsStateWithLifecycle()
     var showWelcomeDialog by rememberSaveable { mutableStateOf(false) }
@@ -236,7 +238,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
-                val availableCards = listOf("Agenda", "Nutrition", "Hydration", "Skincare", "Tasks")
+                val availableCards = listOf("Today", "Habits", "Agenda", "Nutrition", "Hydration", "Skincare", "Tasks")
                 items(availableCards) { card ->
                     val isVisible = !hiddenHomeCards.contains(card)
                     Row(
@@ -734,6 +736,8 @@ fun HomeScreen(
         }
 
         val isDashboardEmpty = visiblePinnedCards.isEmpty() &&
+                hiddenHomeCards.contains("Today") &&
+                hiddenHomeCards.contains("Habits") &&
                 hiddenHomeCards.contains("Agenda") &&
                 hiddenHomeCards.contains("Nutrition") &&
                 hiddenHomeCards.contains("Hydration") &&
@@ -776,6 +780,18 @@ fun HomeScreen(
                 contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+
+                // Today first: the whole day at a glance, then the habit checklist
+                if (!hiddenHomeCards.contains("Today")) {
+                    item(key = "today") {
+                        com.example.loom.ui.habits.TodayTimelineCard(habitsViewModel, onToggleTask = { viewModel.toggleTaskCompletion(it) })
+                    }
+                }
+                if (!hiddenHomeCards.contains("Habits")) {
+                    item(key = "habits") {
+                        com.example.loom.ui.habits.HabitsCard(habitsViewModel, onOpenHabits = onNavigateToHabits)
+                    }
+                }
 
                 if (!hiddenHomeCards.contains("Agenda")) {
                     item {

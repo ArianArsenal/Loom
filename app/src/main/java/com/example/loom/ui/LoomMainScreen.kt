@@ -81,7 +81,8 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                     bottomNavItems.forEach { item ->
                         val isSelected = currentRoute == item.route ||
                                 (item.route == BottomNavItem.Home.route && currentRoute == "settings") ||
-                                (item.route == BottomNavItem.Home.route && currentRoute == "bug_report")
+                                (item.route == BottomNavItem.Home.route && currentRoute == "bug_report") ||
+                                (item.route == BottomNavItem.Home.route && currentRoute == "habits")
 
                         NavigationBarItem(
                             icon = { Icon(item.icon, contentDescription = item.title) },
@@ -93,7 +94,7 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                                 indicatorColor = MaterialTheme.colorScheme.primary
                             ),
                             onClick = {
-                                if (item.route == BottomNavItem.Home.route && (currentRoute == "settings" || currentRoute == "bug_report")) {
+                                if (item.route == BottomNavItem.Home.route && (currentRoute == "settings" || currentRoute == "bug_report" || currentRoute == "habits")) {
                                     navController.popBackStack(BottomNavItem.Home.route, inclusive = false)
                                 } else {
                                     navController.navigate(item.route) {
@@ -119,6 +120,7 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                 HomeScreen(
                     viewModel = viewModel,
                     onNavigateToSettings = { navController.navigate("settings") },
+                    onNavigateToHabits = { navController.navigate("habits") },
                     onNavigateToSpace = { spaceId ->
                         pendingSpaceId = spaceId
                         navController.navigate(BottomNavItem.Spaces.route) {
@@ -154,6 +156,14 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                     onCanvasVisibilityChanged = { isCanvasOpen -> isBottomBarVisible = !isCanvasOpen },
                     openSpaceId = pendingSpaceId,
                     onOpenSpaceHandled = { pendingSpaceId = null }
+                )
+            }
+
+            composable("habits") {
+                isBottomBarVisible = true
+                com.example.loom.ui.habits.HabitsScreen(
+                    viewModel = androidx.hilt.navigation.compose.hiltViewModel(),
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 
