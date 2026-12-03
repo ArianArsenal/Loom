@@ -1,5 +1,8 @@
 package com.example.loom.ui.home
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.loom.util.TextPatterns
@@ -155,7 +158,7 @@ fun HomeScreen(
     // Only the id is saved: after rotation the task is looked up again, so an edit never becomes a new task
     var taskToEditId by rememberSaveable { mutableStateOf<Int?>(null) }
     val taskToEdit = taskToEditId?.let { id -> allTasks.find { it.id == id } }
-    var isKanbanView by rememberSaveable { mutableStateOf(false) }
+    val isKanbanView by viewModel.tasksKanban.collectAsStateWithLifecycle()
     var sectionToDelete by remember { mutableStateOf<TaskSection?>(null) }
 
     val shortcutAction by viewModel.shortcutAction.collectAsStateWithLifecycle()
@@ -251,7 +254,7 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         "Select which modules appear on your Home tab.",
-                        color = Color.Gray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(modifier = Modifier.height(24.dp))
@@ -262,17 +265,13 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { viewModel.toggleHomeCardVisibility(card, !isVisible) }
-                            .padding(vertical = 16.dp),
+                            .toggleable(value = isVisible, role = Role.Switch, onValueChange = { viewModel.toggleHomeCardVisibility(card, it) })
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(card, style = MaterialTheme.typography.bodyLarge)
-                        Icon(
-                            imageVector = if (isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                            contentDescription = null,
-                            tint = if (isVisible) MaterialTheme.colorScheme.primary else Color.Gray
-                        )
+                        Switch(checked = isVisible, onCheckedChange = null)
                     }
                 }
 
@@ -296,13 +295,8 @@ fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    viewModel.toggleHomeCardVisibility(
-                                        cardKey,
-                                        !isVisible
-                                    )
-                                }
-                                .padding(vertical = 16.dp),
+                                .toggleable(value = isVisible, role = Role.Switch, onValueChange = { viewModel.toggleHomeCardVisibility(cardKey, it) })
+                                .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -314,11 +308,7 @@ fun HomeScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(16.dp))
-                            Icon(
-                                imageVector = if (isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = null,
-                                tint = if (isVisible) MaterialTheme.colorScheme.primary else Color.Gray
-                            )
+                            Switch(checked = isVisible, onCheckedChange = null)
                         }
                     }
                 }
@@ -545,15 +535,15 @@ fun HomeScreen(
                                     Spacer(modifier = Modifier.height(16.dp))
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicPro.formatWeight()}g", fontWeight = FontWeight.Bold, color = Color(0xFFE57373))
+                                            Text("${dynamicPro.formatWeight()}g", fontWeight = FontWeight.Bold, color = proteinColor())
                                             Text("Protein", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicCarbs.formatWeight()}g", fontWeight = FontWeight.Bold, color = Color(0xFF64B5F6))
+                                            Text("${dynamicCarbs.formatWeight()}g", fontWeight = FontWeight.Bold, color = MacroColors.carbs)
                                             Text("Carbs", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicFats.formatWeight()}g", fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D))
+                                            Text("${dynamicFats.formatWeight()}g", fontWeight = FontWeight.Bold, color = MacroColors.fats)
                                             Text("Fats", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
@@ -713,34 +703,13 @@ fun HomeScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(greeting, fontWeight = FontWeight.Bold) },
+                title = { Text(greeting, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        IconButton(onClick = { showDashboardConfig = true }) {
-                            Icon(
-                                Icons.Default.Tune,
-                                "Dashboard Config",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                    FilledTonalIconButton(onClick = { showDashboardConfig = true }) {
+                        Icon(Icons.Default.Tune, "Customize Home", modifier = Modifier.size(20.dp))
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        IconButton(onClick = onNavigateToSettings) {
-                            Icon(
-                                Icons.Default.Settings,
-                                "Settings",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                    FilledTonalIconButton(onClick = onNavigateToSettings) {
+                        Icon(Icons.Default.Settings, "Settings", modifier = Modifier.size(20.dp))
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                 },
@@ -772,20 +741,20 @@ fun HomeScreen(
                         imageVector = Icons.Default.Dashboard,
                         contentDescription = null,
                         modifier = Modifier.size(64.dp),
-                        tint = Color.Gray.copy(alpha = 0.3f)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = "Your dashboard is clear",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.Gray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Tap the tune icon above to customize",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.Gray.copy(alpha = 0.7f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     )
                 }
             }
@@ -793,7 +762,7 @@ fun HomeScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(paddingValues)
                     .padding(horizontal = 20.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
@@ -876,7 +845,7 @@ fun HomeScreen(
                             tags = tags,
                             isKanbanView = isKanbanView,
                             viewModel = viewModel,
-                            onToggleKanban = { isKanbanView = !isKanbanView },
+                            onToggleKanban = { viewModel.setTasksKanban(!isKanbanView) },
                             onToggleTask = toggleTaskWithUndo,
                             onDeleteTask = { task -> viewModel.deleteTask(task); showUndo("Deleted \"${task.title}\"") { viewModel.restoreTask(task) } },
                             onAddTask = { taskToEditId = null; showTaskDialog = true },
@@ -929,7 +898,7 @@ fun AgendaCard(agendaText: String, onUpdateText: (String) -> Unit) {
                 )
             } else {
                 if (agendaText.isBlank()) {
-                    Text("No agenda set for today. Tap the edit icon to plan your day!", color = Color.Gray, fontStyle = FontStyle.Italic)
+                    Text("No agenda set for today. Tap the edit icon to plan your day!", color = MaterialTheme.colorScheme.onSurfaceVariant, fontStyle = FontStyle.Italic)
                 } else {
                     val lines = agendaText.split("\n").filter { it.isNotBlank() }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -952,7 +921,7 @@ fun AgendaCard(agendaText: String, onUpdateText: (String) -> Unit) {
                                 Icon(
                                     if (isDone) Icons.Default.CheckCircle else Icons.Outlined.Circle,
                                     contentDescription = null,
-                                    tint = if (isDone) MaterialTheme.colorScheme.primary else Color.Gray,
+                                    tint = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -961,7 +930,7 @@ fun AgendaCard(agendaText: String, onUpdateText: (String) -> Unit) {
                                     style = MaterialTheme.typography.bodyLarge.copy(
                                         textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
                                     ),
-                                    color = if (isDone) Color.Gray else MaterialTheme.colorScheme.onSurface
+                                    color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -1237,7 +1206,7 @@ fun CreateTaskDialog(
                     Text("Priority (1-5):", style = MaterialTheme.typography.labelMedium)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         (1..5).forEach { lvl ->
-                            val pColor = when(lvl) { 1->Color(0xFF4CAF50); 2->Color(0xFF8BC34A); 3->Color(0xFFFFEB3B); 4->Color(0xFFFF9800); 5->Color(0xFFF44336); else->Color.Gray }
+                            val pColor = when(lvl) { 1->Color(0xFF4CAF50); 2->Color(0xFF8BC34A); 3->Color(0xFFFFEB3B); 4->Color(0xFFFF9800); 5->Color(0xFFF44336); else->MaterialTheme.colorScheme.onSurfaceVariant }
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -1247,7 +1216,7 @@ fun CreateTaskDialog(
                                     .clickable { priority = lvl },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("$lvl", color = if (priority == lvl) Color.White else MaterialTheme.colorScheme.onSurface)
+                                Text("$lvl", color = if (priority == lvl) (if (pColor.luminance() > 0.5f) Color.Black else Color.White) else MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }

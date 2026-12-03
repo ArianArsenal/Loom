@@ -1,5 +1,7 @@
 package com.example.loom.ui.home.components
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,10 +54,9 @@ fun SkincareRoutinesCard(
         )
     }
 
-    ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Text("Skincare Routines", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(modifier = Modifier.height(8.dp))
+    HomeCard(title = "Skincare") {
+        Column {
+            Spacer(modifier = Modifier.height(4.dp))
 
             // Every pinned routine shows, so a routine can be started from Home
             if (pinnedRoutines.isEmpty()) {
@@ -99,12 +100,16 @@ fun SkincareRoutinesCard(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .combinedClickable(
+                                                onClickLabel = if (isStepDone) "Untick" else "Tick",
+                                                onLongClickLabel = "Edit product",
                                                 onClick = { viewModel.toggleSkincareStep(routine.name, product.name) },
                                                 onLongClick = { editingProductContext = Triple(routine, product, productIndex) }
                                             )
+                                            .semantics { stateDescription = if (isStepDone) "Done" else "Not done" }
+                                            .heightIn(min = 40.dp)
                                             .padding(vertical = 4.dp)
                                     ) {
-                                        Icon(if (isStepDone) Icons.Outlined.CheckCircle else Icons.Outlined.Circle, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                        Icon(if (isStepDone) Icons.Outlined.CheckCircle else Icons.Outlined.Circle, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                         Spacer(modifier = Modifier.width(8.dp))
 
                                         Text("${product.timeOfUseEmoji} ", fontSize = 14.sp)

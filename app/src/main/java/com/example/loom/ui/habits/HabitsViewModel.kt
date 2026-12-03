@@ -141,14 +141,13 @@ class HabitsViewModel @Inject constructor(
 
         val (fastingOn, start, goal) = fasting
         if (fastingOn && start > 0) {
-            val fmt = DateTimeFormatter.ofPattern("HH:mm")
-            val end = Instant.ofEpochMilli(start + goal * 3_600_000L).atZone(ZoneId.systemDefault())
-            items += TimelineItem(key = "fasting", slot = DaySlot.ANYTIME, emoji = "⏳", title = "Fasting", subtitle = "${goal}h goal · ends ${end.format(fmt)}",
+            val end = com.example.loom.ui.home.components.formatClock(start + goal * 3_600_000L)
+            items += TimelineItem(key = "fasting", slot = DaySlot.ANYTIME, emoji = "⏳", title = "Fasting", subtitle = "${goal}h goal · ends $end",
                 done = System.currentTimeMillis() >= start + goal * 3_600_000L)
         }
 
-        // Undone first within each part of the day
-        items.sortedWith(compareBy<TimelineItem> { it.slot.ordinal }.thenBy { it.done })
+        // Fixed order within each part of the day, so rows don't jump when ticked
+        items.sortedBy { it.slot.ordinal }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // --- Actions ---

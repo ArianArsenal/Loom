@@ -66,6 +66,7 @@ class UserPreferences @Inject constructor(private val context: Context) {
         val CALENDAR_SYSTEM = stringPreferencesKey("calendar_system") // "Gregorian" or "Jalali"
         val WEEK_START = stringPreferencesKey("week_start") // "SUNDAY", "MONDAY" or "SATURDAY"
         val MEAL_TEMPLATES = stringPreferencesKey("meal_templates")
+        val TASKS_KANBAN = booleanPreferencesKey("tasks_kanban")
     }
 
     val userNameFlow: Flow<String> = context.dataStore.data.map { it[USER_NAME] ?: "" }
@@ -309,6 +310,8 @@ class UserPreferences @Inject constructor(private val context: Context) {
     val weekStartFlow: Flow<String> = context.dataStore.data.map { it[WEEK_START] ?: "SUNDAY" }
 
     suspend fun setDynamicColor(on: Boolean) { context.dataStore.edit { it[DYNAMIC_COLOR] = on } }
+    val tasksKanbanFlow: Flow<Boolean> = context.dataStore.data.map { it[TASKS_KANBAN] ?: false }
+    suspend fun setTasksKanban(on: Boolean) { context.dataStore.edit { it[TASKS_KANBAN] = on } }
     suspend fun setAmoled(on: Boolean) { context.dataStore.edit { it[AMOLED] = on } }
     suspend fun setAccentColor(argb: Int) { context.dataStore.edit { it[ACCENT_COLOR] = argb } }
     suspend fun setCalendarSystem(system: String) { context.dataStore.edit { it[CALENDAR_SYSTEM] = system } }

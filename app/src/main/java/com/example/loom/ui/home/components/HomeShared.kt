@@ -1,5 +1,28 @@
 package com.example.loom.ui.home.components
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -45,3 +68,55 @@ fun getRemainingDaysText(targetDate: String): String? {
         }
     } catch (_: Exception) { null } // --- FIX: Removed unused 'e' parameter ---
 }
+
+/** Card colour that stands out from the background, including AMOLED mode where surface is pure black. */
+@Composable
+fun homeCardColor(): Color = MaterialTheme.colorScheme.let { if (it.surface == it.background) it.surfaceContainerHigh else it.surface }
+
+/** Shared frame for every Home card: same shape, padding, title style and header action. */
+@Composable
+fun HomeCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
+    action: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ElevatedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = homeCardColor())
+    ) {
+        Column(modifier = Modifier.padding(20.dp).fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                leading?.invoke()
+                Text(
+                    title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).semantics { heading() }
+                )
+                action?.invoke(this)
+            }
+            content()
+        }
+    }
+}
+
+/** The one header-action style used by Home cards. */
+@Composable
+fun HomeCardAction(text: String, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text(text) }
+}
+
+/** Macro colours shared by the Nutrition card, meal details and the Log Meal preview. */
+object MacroColors {
+    val carbs = Color(0xFFFFA726)
+    val fats = Color(0xFFE57373)
+}
+
+@Composable
+fun proteinColor(): Color = MaterialTheme.colorScheme.primary
+
+/** Short clock time in the device's style (e.g. 14:05 or 2:05 PM). */
+fun formatClock(millis: Long): String =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))

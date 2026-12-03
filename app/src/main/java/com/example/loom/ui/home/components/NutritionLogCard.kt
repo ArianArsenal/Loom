@@ -1,5 +1,6 @@
 package com.example.loom.ui.home.components
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.loom.util.TextPatterns
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -31,7 +32,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private fun getTimelineDateFormatter() = SimpleDateFormat("h:mm a", Locale.getDefault())
 
 private fun Float.formatWeight(): String {
     val formatted = String.format(Locale.US, "%.3f", this)
@@ -99,10 +99,11 @@ fun NutritionLogCard(
     onDeleteLog: (ConsumedFoodLog) -> Unit = { viewModel.removeConsumedFoodLog(it) }
 ) {
     var logDetailsToShow by remember { mutableStateOf<ConsumedFoodLog?>(null) }
+    var showAllMeals by rememberSaveable { mutableStateOf(false) }
 
     if (logDetailsToShow != null) {
         val log = logDetailsToShow!!
-        val timeStr = getTimelineDateFormatter().format(Date(log.timestamp))
+        val timeStr = formatClock(log.timestamp)
         AlertDialog(
             onDismissRequest = { logDetailsToShow = null },
             title = { Text("Meal Details") },
@@ -147,15 +148,15 @@ fun NutritionLogCard(
                             Text("kcal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${log.protein}g", fontWeight = FontWeight.Bold, color = Color(0xFF4CAF50), style = MaterialTheme.typography.titleMedium)
+                            Text("${log.protein}g", fontWeight = FontWeight.Bold, color = proteinColor(), style = MaterialTheme.typography.titleMedium)
                             Text("Pro", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${log.carbs}g", fontWeight = FontWeight.Bold, color = Color(0xFFFFA726), style = MaterialTheme.typography.titleMedium)
+                            Text("${log.carbs}g", fontWeight = FontWeight.Bold, color = MacroColors.carbs, style = MaterialTheme.typography.titleMedium)
                             Text("Carbs", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${log.fats}g", fontWeight = FontWeight.Bold, color = Color(0xFFE53935), style = MaterialTheme.typography.titleMedium)
+                            Text("${log.fats}g", fontWeight = FontWeight.Bold, color = MacroColors.fats, style = MaterialTheme.typography.titleMedium)
                             Text("Fats", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -175,53 +176,38 @@ fun NutritionLogCard(
         )
     }
 
-    ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Nutrition Log", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = onLogMealClick, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                    Text("+ Log Meal")
-                }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
+    HomeCard(title = "Nutrition", action = { HomeCardAction("+ Log meal", onLogMealClick) }) {
+        Column {
+            Spacer(modifier = Modifier.height(12.dp))
 
             val currentCals = todayRecord?.calories ?: 0
+            val over = targetCaloriesInt in 1 until currentCals
             val calProg = if (targetCaloriesInt > 0) (currentCals.toFloat() / targetCaloriesInt).coerceIn(0f, 1f) else 0f
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Calories", style = MaterialTheme.typography.bodyMedium)
-                Text("$currentCals / $targetCaloriesInt kcal", fontWeight = FontWeight.Bold)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+                Column {
+                    Text("Calories", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (over) "${currentCals - targetCaloriesInt} kcal over" else "${(targetCaloriesInt - currentCals).coerceAtLeast(0)} kcal left",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text("$currentCals / $targetCaloriesInt kcal", fontWeight = FontWeight.Bold, color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
             }
 
+            Spacer(modifier = Modifier.height(6.dp))
             GaplessProgressBar(
                 progress = calProg,
-                color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.fillMaxWidth().height(8.dp).padding(top = 4.dp)
+                color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.fillMaxWidth().height(8.dp)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val currentPro = todayRecord?.protein ?: 0
-                val proProg = if (targetProteinInt > 0) (currentPro.toFloat() / targetProteinInt).coerceIn(0f, 1f) else 0f
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Protein", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${currentPro}g / ${targetProteinInt}g", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    GaplessProgressBar(progress = proProg, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().height(6.dp).padding(top = 2.dp))
-                }
-                val currentCarbs = todayRecord?.carbs ?: 0
-                val carbProg = if (targetCarbsInt > 0) (currentCarbs.toFloat() / targetCarbsInt).coerceIn(0f, 1f) else 0f
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Carbs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${currentCarbs}g / ${targetCarbsInt}g", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    GaplessProgressBar(progress = carbProg, color = Color(0xFFFFA726), modifier = Modifier.fillMaxWidth().height(6.dp).padding(top = 2.dp))
-                }
-                val currentFats = todayRecord?.fats ?: 0
-                val fatProg = if (targetFatsInt > 0) (currentFats.toFloat() / targetFatsInt).coerceIn(0f, 1f) else 0f
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Fats", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${currentFats}g / ${targetFatsInt}g", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    GaplessProgressBar(progress = fatProg, color = Color(0xFFE53935), modifier = Modifier.fillMaxWidth().height(6.dp).padding(top = 2.dp))
-                }
+                MacroBar("Protein", todayRecord?.protein ?: 0, targetProteinInt, proteinColor(), Modifier.weight(1f))
+                MacroBar("Carbs", todayRecord?.carbs ?: 0, targetCarbsInt, MacroColors.carbs, Modifier.weight(1f))
+                MacroBar("Fats", todayRecord?.fats ?: 0, targetFatsInt, MacroColors.fats, Modifier.weight(1f))
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -231,7 +217,8 @@ fun NutritionLogCard(
             if (consumedList.isEmpty()) {
                 Text("No meals logged yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                consumedList.sortedByDescending { it.timestamp }.forEach { log ->
+                val sorted = remember(consumedList) { consumedList.sortedByDescending { it.timestamp } }
+                sorted.let { if (showAllMeals) it else it.take(5) }.forEach { log ->
                     key(log.id) {
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { dismissValue ->
@@ -252,11 +239,11 @@ fun NutritionLogCard(
                                 }
                             }
                         ) {
-                            val timeStr = getTimelineDateFormatter().format(Date(log.timestamp))
+                            val timeStr = formatClock(log.timestamp)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.surface)
+                                    .background(homeCardColor())
                                     .combinedClickable(
                                         onClick = { logDetailsToShow = log },
                                         onLongClick = { logDetailsToShow = log }
@@ -312,7 +299,23 @@ fun NutritionLogCard(
                         }
                     }
                 }
+                if (sorted.size > 5) {
+                    TextButton(onClick = { showAllMeals = !showAllMeals }) {
+                        Text(if (showAllMeals) "Show less" else "Show all ${sorted.size}", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun MacroBar(label: String, current: Int, target: Int, color: Color, modifier: Modifier = Modifier) {
+    val over = target in 1 until current
+    Column(modifier = modifier) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${current}g / ${target}g", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+        Spacer(modifier = Modifier.height(4.dp))
+        GaplessProgressBar(progress = if (target > 0) current.toFloat() / target else 0f, color = color, modifier = Modifier.fillMaxWidth().height(6.dp))
     }
 }
