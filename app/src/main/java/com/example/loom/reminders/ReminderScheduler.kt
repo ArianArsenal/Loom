@@ -43,24 +43,21 @@ object ReminderScheduler {
         val s = ReminderSettings.load(context)
         val now = LocalDateTime.now()
 
-        schedule(context, ReminderKind.WATER, if (s.waterEnabled) {
-            val hours = (s.waterStartHour..s.waterEndHour step s.waterIntervalHours.coerceAtLeast(1)).map { it to 0 }
-            nextOccurrence(now, hours)
-        } else null)
+        schedule(context, ReminderKind.WATER, if (s.waterEnabled) nextOccurrence(now, s.waterTimes()) else null)
 
         schedule(context, ReminderKind.SUPPLEMENTS, if (s.supplementsEnabled) {
-            nextOccurrence(now, listOf(s.morningHour, s.afternoonHour, s.eveningHour, s.beforeBedHour).distinct().map { it to 0 })
+            nextOccurrence(now, ReminderSettings.SUPPLEMENT_SLOTS.mapNotNull { s.timeForTimeOfUse(it) }.distinct())
         } else null)
 
         schedule(context, ReminderKind.SKINCARE, if (s.skincareEnabled) {
-            nextOccurrence(now, listOf(s.skincareAmHour to 0, s.skincarePmHour to 0))
+            nextOccurrence(now, listOf(s.skincareAmHour to s.skincareAmMinute, s.skincarePmHour to s.skincarePmMinute))
         } else null)
 
-        schedule(context, ReminderKind.TASKS, if (s.tasksEnabled) nextOccurrence(now, listOf(s.tasksHour to 0)) else null)
+        schedule(context, ReminderKind.TASKS, if (s.tasksEnabled) nextOccurrence(now, listOf(s.tasksHour to s.tasksMinute)) else null)
 
         schedule(context, ReminderKind.RECAP, if (s.recapEnabled) nextOccurrence(now, listOf(s.recapHour to s.recapMinute)) else null)
 
-        schedule(context, ReminderKind.HABITS, if (s.habitsEnabled) nextOccurrence(now, listOf(s.habitsHour to 0)) else null)
+        schedule(context, ReminderKind.HABITS, if (s.habitsEnabled) nextOccurrence(now, listOf(s.habitsHour to s.habitsMinute)) else null)
 
         val fastingEnd = if (s.fastingEnabled && userPreferences.isFastingFlow.first()) {
             val start = userPreferences.fastingStartTimeFlow.first()

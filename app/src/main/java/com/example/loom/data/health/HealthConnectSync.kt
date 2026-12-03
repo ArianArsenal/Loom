@@ -41,6 +41,9 @@ object HealthConnectSync {
     fun isAvailable(context: Context): Boolean =
         HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
 
+    /** SDK_AVAILABLE, SDK_UNAVAILABLE or SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED (install/update needed). */
+    fun sdkStatus(context: Context): Int = HealthConnectClient.getSdkStatus(context)
+
     fun isEnabled(context: Context) = prefs(context).getBoolean("enabled", false)
     fun lastSyncMillis(context: Context) = prefs(context).getLong("lastSync", 0L)
     fun setEnabled(context: Context, enabled: Boolean) = prefs(context).edit { putBoolean("enabled", enabled) }

@@ -132,6 +132,10 @@ class HomeViewModel @Inject constructor(
     val isBiometricEnabled: StateFlow<Boolean> = userPreferences.biometricEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    /** null while loading, so Settings doesn't flash the switch on before the real value arrives. */
+    val biometricSetting: StateFlow<Boolean?> = userPreferences.biometricEnabledFlow.map<Boolean, Boolean?> { it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     fun setBiometricEnabled(enabled: Boolean) = viewModelScope.launch {
         userPreferences.setBiometricEnabled(enabled)
     }
@@ -320,12 +324,32 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun importDatabase(context: Context, uri: Uri, onSuccess: (skippedItems: Int) -> Unit, onError: (String) -> Unit) {
+    fun importDatabase(context: Context, uri: Uri, onSuccess: (skippedItems: Int) -> Unit, onError: (String) -> Unit) =
+        restoreWith({ context.contentResolver.openInputStream(uri) ?: error("Could not open file") }, onSuccess, onError)
+
+    /** A copy Loom saved by itself before an import or an erase (filesDir/backups). */
+    data class SafetyCopy(val path: String, val label: String, val createdAt: Long)
+
+    fun listSafetyCopies(context: Context): List<SafetyCopy> =
+        java.io.File(context.filesDir, "backups").listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
+            .map { f ->
+                val label = when {
+                    f.name.startsWith("pre-import") -> "Before an import"
+                    f.name.startsWith("pre-wipe") -> "Before erasing data"
+                    else -> "Safety copy"
+                }
+                SafetyCopy(f.absolutePath, label, f.lastModified())
+            }
+            .sortedByDescending { it.createdAt }
+
+    fun restoreSafetyCopy(path: String, onSuccess: (skippedItems: Int) -> Unit, onError: (String) -> Unit) =
+        restoreWith({ java.io.File(path).inputStream() }, onSuccess, onError)
+
+    private fun restoreWith(open: () -> java.io.InputStream, onSuccess: (Int) -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             try {
-                val input = context.contentResolver.openInputStream(uri) ?: error("Could not open file")
-                val skipped = input.use { backupManager.restoreFrom(it) }
+                val skipped = open().use { backupManager.restoreFrom(it) }
 
                 repository.initializeTodayRecord()
                 repository.prepopulateTemplatesIfEmpty()
@@ -368,6 +392,13 @@ class HomeViewModel @Inject constructor(
                 // "Wipe database and preferences" must also clear bio data, supplements, name and PIN
                 userPreferences.clearAll()
                 com.example.loom.util.SecurityManager.clearPin(context)
+                // ...and everything kept outside the database: reminders, weekly backups (which would
+                // otherwise keep running and rotate out the real backups), Health Connect, photos
+                com.example.loom.reminders.ReminderSettings.clear(context)
+                com.example.loom.reminders.ReminderScheduler.rescheduleAll(context, userPreferences)
+                com.example.loom.data.backup.AutoBackup.reset(context)
+                com.example.loom.data.health.HealthConnectSync.setEnabled(context, false)
+                context.filesDir.listFiles { f -> f.name.startsWith("media_") }?.forEach { it.delete() }
 
                 repository.initializeTodayRecord()
                 repository.prepopulateTemplatesIfEmpty()

@@ -83,6 +83,7 @@ fun homeCardColor(): Color = MaterialTheme.colorScheme.let { if (it.surface == i
 fun HomeCard(
     title: String,
     modifier: Modifier = Modifier,
+    titleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     leading: (@Composable () -> Unit)? = null,
     action: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -97,7 +98,7 @@ fun HomeCard(
                 leading?.invoke()
                 Text(
                     title, style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).semantics { heading() }
                 )
                 action?.invoke(this)
@@ -109,8 +110,11 @@ fun HomeCard(
 
 /** The one button style used by Home cards: filled sage, 12 dp corners. */
 @Composable
-fun HomeCardAction(text: String, onClick: () -> Unit) {
-    Button(onClick = onClick, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+fun HomeCardAction(text: String, onClick: () -> Unit) = HomeCardAction(text, enabled = true, onClick = onClick)
+
+@Composable
+fun HomeCardAction(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
         Text(text, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -178,3 +182,17 @@ fun loomChipColors() = androidx.compose.material3.FilterChipDefaults.filterChipC
     selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
     selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimary
 )
+
+/** Undo / message bar in the app's colours (dark card, sage action). */
+@Composable
+fun LoomSnackbarHost(state: androidx.compose.material3.SnackbarHostState) {
+    androidx.compose.material3.SnackbarHost(state) { data ->
+        androidx.compose.material3.Snackbar(
+            snackbarData = data, shape = RoundedCornerShape(12.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            actionColor = MaterialTheme.colorScheme.primary,
+            dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}

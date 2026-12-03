@@ -92,6 +92,12 @@ object SecurityManager {
         return matches
     }
 
+    /** How long PIN entry is still locked after too many wrong tries (0 when not locked). */
+    fun lockoutRemainingMillis(context: Context): Long {
+        val until = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getLong(KEY_LOCKED_UNTIL, 0L)
+        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
     private fun hashPin(pin: String): String {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         return HASH_PREFIX + Base64.encodeToString(salt, Base64.NO_WRAP) + "$" +

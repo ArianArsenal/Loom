@@ -1,55 +1,69 @@
 package com.example.loom.ui.settings
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.ui.draw.clip
-import com.example.loom.data.backup.AutoBackup
-import android.widget.Toast
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Favorite
-import com.example.loom.data.health.HealthConnectSync
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.ColorLens
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.FitnessCenter
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.loom.ui.home.HomeViewModel
+import androidx.compose.ui.unit.sp
+import androidx.health.connect.client.HealthConnectClient
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.loom.data.backup.AutoBackup
+import com.example.loom.data.health.HealthConnectSync
 import com.example.loom.ui.health.HealthViewModel
+import com.example.loom.ui.home.HomeViewModel
+import com.example.loom.ui.home.components.*
 import com.example.loom.util.SecurityManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 
-@OptIn(ExperimentalMaterial3Api::class)
+// What a PIN check is for
+private const val VERIFY_CHANGE_PIN = "changePin"
+private const val VERIFY_BIOMETRIC_OFF = "biometricOff"
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: HomeViewModel,
@@ -58,16 +72,22 @@ fun SettingsScreen(
     onNavigateToBugReport: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val say: (String) -> Unit = { msg ->
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(msg, withDismissAction = msg.length > 50)
+        }
+    }
 
     val userName by viewModel.userName.collectAsStateWithLifecycle()
     val appTheme by viewModel.appTheme.collectAsStateWithLifecycle()
-    val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsStateWithLifecycle()
+    val biometricSetting by viewModel.biometricSetting.collectAsStateWithLifecycle()
+    val isBiometricEnabled = biometricSetting == true
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
-
-    // --- NEW: Collect Night Owl State ---
     val rolloverHour by viewModel.dayRolloverHour.collectAsStateWithLifecycle()
 
-    // --- BIO METRICS SYNC ---
     val weight by healthViewModel.weight.collectAsStateWithLifecycle()
     val height by healthViewModel.height.collectAsStateWithLifecycle()
     val age by healthViewModel.age.collectAsStateWithLifecycle()
@@ -79,50 +99,102 @@ fun SettingsScreen(
     val phaseWeeks by healthViewModel.phaseWeeks.collectAsStateWithLifecycle()
     val isCycling by healthViewModel.calorieCycling.collectAsStateWithLifecycle()
 
+    // Not saveable on purpose: after rotation the PIN is looked up again before anything can change it
     var currentPin by remember { mutableStateOf<String?>(null) }
-    var isPinLoaded by rememberSaveable { mutableStateOf(false) }
+    var isPinLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val pin = SecurityManager.getPin(context)
-            withContext(Dispatchers.Main) {
-                currentPin = pin
-                isPinLoaded = true
-            }
+        currentPin = withContext(Dispatchers.IO) { SecurityManager.getPin(context) }
+        isPinLoaded = true
+    }
+    val hasPin = !currentPin.isNullOrBlank()
+
+    // Things that can change in system settings while we're away: re-checked on every return
+    var biometricAvailable by remember { mutableStateOf(SecurityManager.hasBiometricHardware(context)) }
+    var hcStatus by remember { mutableIntStateOf(HealthConnectSync.sdkStatus(context)) }
+    var hcEnabled by remember { mutableStateOf(HealthConnectSync.isEnabled(context)) }
+    var hcPermissionsOk by remember { mutableStateOf(true) }
+    var hcLastSync by remember { mutableLongStateOf(HealthConnectSync.lastSyncMillis(context)) }
+    var hcSyncing by remember { mutableStateOf(false) }
+    var resumeCount by remember { mutableIntStateOf(0) }
+    OnResume {
+        biometricAvailable = SecurityManager.hasBiometricHardware(context)
+        hcStatus = HealthConnectSync.sdkStatus(context)
+        hcEnabled = HealthConnectSync.isEnabled(context)
+        resumeCount++
+    }
+    LaunchedEffect(resumeCount, hcEnabled, hcStatus) {
+        hcPermissionsOk = !hcEnabled || hcStatus != HealthConnectClient.SDK_AVAILABLE ||
+            runCatching { HealthConnectSync.hasAllPermissions(context) }.getOrDefault(true)
+    }
+
+    val autoBackup by remember { AutoBackup.observe(context) }.collectAsStateWithLifecycle(AutoBackup.state(context))
+    var reminderReloadKey by rememberSaveable { mutableIntStateOf(0) }
+
+    // Dialogs
+    var showEditProfile by rememberSaveable { mutableStateOf(false) }
+    var showSetPin by rememberSaveable { mutableStateOf(false) }
+    var showRemovePin by rememberSaveable { mutableStateOf(false) }
+    var verifyPurpose by rememberSaveable { mutableStateOf<String?>(null) }
+    var showImportConfirm by rememberSaveable { mutableStateOf(false) }
+    var showSafetyCopies by rememberSaveable { mutableStateOf(false) }
+    var safetyToRestore by rememberSaveable { mutableStateOf<String?>(null) }
+    var showWipeConfirm by rememberSaveable { mutableStateOf(false) }
+    var busyLabel by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val onRestored: (Int) -> Unit = { skipped ->
+        busyLabel = null
+        reminderReloadKey++
+        say(if (skipped > 0) "Restored ($skipped invalid items skipped)" else "Restored")
+    }
+    val onFailed: (String) -> Unit = { err -> busyLabel = null; say("Failed: $err") }
+
+    val onVerified: (String?) -> Unit = { purpose ->
+        when (purpose) {
+            VERIFY_CHANGE_PIN -> showSetPin = true
+            VERIFY_BIOMETRIC_OFF -> viewModel.setBiometricEnabled(false)
+        }
+    }
+    // Fingerprint/face first when it's on, otherwise (or on "Use App PIN") the PIN
+    val requireAuth: (String) -> Unit = { purpose ->
+        if (isBiometricEnabled && biometricAvailable) {
+            SecurityManager.authenticate(
+                context = context, title = "Confirm it's you", subtitle = "Needed to change security settings",
+                onSuccess = { onVerified(purpose) }, onFallback = { if (hasPin) verifyPurpose = purpose }
+            )
+        } else if (hasPin) {
+            verifyPurpose = purpose
+        } else {
+            onVerified(purpose)
         }
     }
 
-    // Dialog States
-    var showSetPinDialog by rememberSaveable { mutableStateOf(false) }
-    var showAuthPinDialog by rememberSaveable { mutableStateOf(false) }
-    var showWipeConfirmDialog by rememberSaveable { mutableStateOf(false) }
-    var showImportConfirmDialog by rememberSaveable { mutableStateOf(false) }
-    var showEditProfileDialog by rememberSaveable { mutableStateOf(false) }
-
-    var pinInput by rememberSaveable { mutableStateOf("") }
-    var pinError by rememberSaveable { mutableStateOf(false) }
-    var pendingDisableBiometric by rememberSaveable { mutableStateOf(false) }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
-        onResult = { uri ->
-            uri?.let {
-                viewModel.exportDatabase(context, it,
-                    onSuccess = { Toast.makeText(context, "Export Successful!", Toast.LENGTH_SHORT).show() },
-                    onError = { err -> Toast.makeText(context, "Export Failed: $err", Toast.LENGTH_LONG).show() }
-                )
-            }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        uri?.let {
+            busyLabel = "Exporting…"
+            viewModel.exportDatabase(context, it,
+                onSuccess = { busyLabel = null; AutoBackup.markExported(context); say("Backup saved") },
+                onError = onFailed
+            )
         }
-    )
-
-    var autoBackup by remember { mutableStateOf(AutoBackup.state(context)) }
-
-    val healthConnectAvailable = remember { HealthConnectSync.isAvailable(context) }
-    var healthConnectEnabled by remember { mutableStateOf(HealthConnectSync.isEnabled(context)) }
-    var healthConnectLastSync by remember { mutableLongStateOf(HealthConnectSync.lastSyncMillis(context)) }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            busyLabel = "Importing…"
+            viewModel.importDatabase(context, it, onSuccess = onRestored, onError = onFailed)
+        }
+    }
+    val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            AutoBackup.enable(context, uri)
+            say("Weekly backups on. First backup started.")
+        }
+    }
     val runHealthSync = {
+        hcSyncing = true
         viewModel.syncHealthConnect(context) { msg ->
-            healthConnectLastSync = HealthConnectSync.lastSyncMillis(context)
-            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            hcSyncing = false
+            hcLastSync = HealthConnectSync.lastSyncMillis(context)
+            say(msg)
         }
     }
     val healthPermissionLauncher = rememberLauncherForActivityResult(
@@ -130,103 +202,501 @@ fun SettingsScreen(
     ) { granted ->
         if (granted.containsAll(HealthConnectSync.permissions)) {
             HealthConnectSync.setEnabled(context, true)
-            healthConnectEnabled = true
+            hcEnabled = true
+            hcPermissionsOk = true
             runHealthSync()
         } else {
-            Toast.makeText(context, "Health Connect access wasn't granted", Toast.LENGTH_LONG).show()
-        }
-    }
-    val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            AutoBackup.enable(context, uri)
-            autoBackup = AutoBackup.state(context)
-            Toast.makeText(context, "Weekly backups on. First backup started.", Toast.LENGTH_SHORT).show()
+            say("Health Connect access wasn't granted")
         }
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            uri?.let {
-                viewModel.importDatabase(context, it,
-                    onSuccess = { skipped ->
-                        val msg = if (skipped > 0) "Import successful ($skipped invalid items skipped)" else "Import Successful!"
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                    },
-                    onError = { err -> Toast.makeText(context, "Import Failed: $err", Toast.LENGTH_LONG).show() }
-                )
-            }
-        }
-    )
-
-    if (showEditProfileDialog) {
-        var nameInput by remember { mutableStateOf(userName) }
-        var ageInput by remember { mutableStateOf(if (age > 0) age.toString() else "") }
-        var heightInput by remember { mutableStateOf(if (height > 0) height.toString() else "") }
-        var weightInput by remember { mutableStateOf(if (weight > 0f) weight.toString() else "") }
-
-        AlertDialog(
-            onDismissRequest = { showEditProfileDialog = false },
-            title = { Text("Edit Profile") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        label = { Text("Your Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = ageInput,
-                            onValueChange = { ageInput = it },
-                            label = { Text("Age") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = heightInput,
-                            onValueChange = { heightInput = it },
-                            label = { Text("Height (cm)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings", fontWeight = FontWeight.Bold) },
+                navigationIcon = { IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        },
+        snackbarHost = { LoomSnackbarHost(snackbar) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // --- Profile ---
+            HomeCard(title = "Profile") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Edit profile") { showEditProfile = true }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(12.dp))
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(userName.ifBlank { "Add your name" }, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (age > 0 && height > 0 && weight > 0f) "$age yrs  •  $height cm  •  ${ProfileInput.format(weight)} kg" else "Tap to set your age, height and weight",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedTextField(
-                        value = weightInput,
-                        onValueChange = { weightInput = it },
-                        label = { Text("Weight (kg)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth()
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            // --- Security ---
+            HomeCard(title = "Security") {
+                SettingsRow(
+                    icon = Icons.Default.Lock,
+                    title = if (hasPin) "App PIN is on" else "App PIN",
+                    subtitle = "Protects private spaces and notes",
+                    trailing = {
+                        HomeCardAction(if (hasPin) "Change" else "Set up", enabled = isPinLoaded) {
+                            if (hasPin) requireAuth(VERIFY_CHANGE_PIN) else showSetPin = true
+                        }
+                    }
+                )
+                RowDivider()
+                SettingsSwitchRow(
+                    icon = Icons.Default.Fingerprint,
+                    title = "Fingerprint / face unlock",
+                    subtitle = if (biometricAvailable) "Open locked items without typing the PIN" else "Set up a fingerprint or face unlock in your phone's settings first",
+                    checked = isBiometricEnabled && biometricAvailable,
+                    enabled = biometricSetting != null && (biometricAvailable || isBiometricEnabled)
+                ) { on ->
+                    if (on) viewModel.setBiometricEnabled(true) else requireAuth(VERIFY_BIOMETRIC_OFF)
+                }
+            }
+
+            // --- Appearance ---
+            HomeCard(title = "Appearance") {
+                val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
+                val amoled by viewModel.amoled.collectAsStateWithLifecycle()
+                val accent by viewModel.accentColor.collectAsStateWithLifecycle()
+                val systemDark = isSystemInDarkTheme()
+                val effectiveDark = appTheme == "Dark" || (appTheme == "System" && systemDark)
+
+                Text("Theme", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    listOf("System", "Light", "Dark").forEachIndexed { index, option ->
+                        SegmentedButton(
+                            selected = appTheme == option,
+                            onClick = { viewModel.setAppTheme(option) },
+                            shape = SegmentedButtonDefaults.itemShape(index, 3),
+                            colors = SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.primary, activeContentColor = MaterialTheme.colorScheme.onPrimary)
+                        ) { Text(option) }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    SettingsSwitchRow(null, "Material You colours", "Use colours from your wallpaper", dynamicColor) { viewModel.setDynamicColor(it) }
+                }
+                SettingsSwitchRow(
+                    null, "Pure black",
+                    if (effectiveDark) "True black backgrounds (saves battery on OLED screens)" else "Only in dark mode",
+                    amoled, enabled = effectiveDark
+                ) { viewModel.setAmoled(it) }
+
+                if (!dynamicColor) {
+                    Text("Accent colour", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                    val accents = listOf(
+                        0 to "Sage", 0xFF5B7FA6.toInt() to "Blue", 0xFF8E6BA8.toInt() to "Purple",
+                        0xFFC0705A.toInt() to "Terracotta", 0xFFC49A3A.toInt() to "Gold", 0xFF4E9A9A.toInt() to "Teal"
                     )
+                    FlowRow(modifier = Modifier.padding(top = 4.dp)) {
+                        accents.forEach { (argb, name) ->
+                            val color = if (argb == 0) com.example.loom.ui.theme.SagePrimary else Color(argb)
+                            val selected = accent == argb || (argb == 0 && accent == 0xFF6B8E76.toInt())
+                            Box(
+                                modifier = Modifier.size(48.dp).clip(CircleShape)
+                                    .selectable(selected = selected, role = Role.RadioButton) { viewModel.setAccentColor(argb) }
+                                    .semantics { contentDescription = name },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    Modifier.size(34.dp).clip(CircleShape).background(color)
+                                        .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- Date & time ---
+            HomeCard(title = "Date & time") {
+                val calendarSystem by viewModel.calendarSystem.collectAsStateWithLifecycle()
+                val weekStart by viewModel.weekStart.collectAsStateWithLifecycle()
+                var rolloverMenu by remember { mutableStateOf(false) }
+
+                SettingsSwitchRow(null, "Jalali calendar", "Show dates in the Solar Hijri calendar", calendarSystem == "Jalali") { on ->
+                    viewModel.setCalendarSystem(if (on) "Jalali" else "Gregorian")
+                }
+                RowDivider()
+                Text("Week starts on", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+                    listOf("SATURDAY" to "Saturday", "SUNDAY" to "Sunday", "MONDAY" to "Monday").forEach { (key, label) ->
+                        FilterChip(selected = weekStart == key, onClick = { viewModel.setWeekStart(key) }, label = { Text(label) }, colors = loomChipColors())
+                    }
+                }
+                RowDivider()
+                Box {
+                    SettingsRow(
+                        icon = null,
+                        title = "New day starts at ${rolloverLabel(rolloverHour)}",
+                        subtitle = "Things you log before this time count for the day before, handy if you stay up late",
+                        onClick = { rolloverMenu = true },
+                        trailing = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) }
+                    )
+                    DropdownMenu(expanded = rolloverMenu, onDismissRequest = { rolloverMenu = false }) {
+                        (0..6).forEach { hour ->
+                            DropdownMenuItem(
+                                text = { Text(rolloverLabel(hour)) },
+                                trailingIcon = { if (hour == rolloverHour) Icon(Icons.Default.Check, contentDescription = "Selected") },
+                                onClick = { viewModel.setDayRolloverHour(hour); rolloverMenu = false }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // --- Backup & restore ---
+            HomeCard(title = "Backup & restore") {
+                SettingsRow(
+                    icon = Icons.Default.CloudUpload, title = "Export data",
+                    subtitle = "Save everything, including images, to a ZIP file" +
+                        (if (autoBackup.lastExportMillis > 0) "\nLast export: ${daysAgo(autoBackup.lastExportMillis)}" else ""),
+                    onClick = { exportLauncher.launch("Loom_Backup_${LocalDate.now()}.zip") }
+                )
+                RowDivider()
+                SettingsRow(Icons.Default.CloudDownload, "Import data", "Replace everything with a Loom backup (.zip or older .json)", onClick = { showImportConfirm = true })
+                RowDivider()
+                SettingsRow(Icons.Default.Restore, "Restore a safety copy", "Undo the last import or erase", onClick = { showSafetyCopies = true })
+                RowDivider()
+                SettingsSwitchRow(
+                    icon = Icons.Default.Schedule,
+                    title = "Weekly automatic backup",
+                    subtitle = when {
+                        !autoBackup.enabled -> "Keeps the latest ${AutoBackup.KEEP_COPIES} backups in a folder you choose"
+                        autoBackup.running -> "Backing up…"
+                        autoBackup.lastError != null -> "The last backup failed. Check the folder still exists, or choose it again."
+                        autoBackup.lastBackupMillis == 0L -> "Waiting for the first backup"
+                        else -> "Last backup: ${daysAgo(autoBackup.lastBackupMillis)}"
+                    },
+                    subtitleColor = if (autoBackup.enabled && autoBackup.lastError != null && !autoBackup.running) MaterialTheme.colorScheme.error else null,
+                    checked = autoBackup.enabled
+                ) { on ->
+                    if (on) backupFolderLauncher.launch(autoBackup.folder) else { AutoBackup.disable(context); say("Weekly backups off") }
+                }
+                if (autoBackup.enabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 40.dp, bottom = 4.dp)) {
+                        HomeCardAction(if (autoBackup.running) "Backing up…" else "Back up now", enabled = !autoBackup.running) { AutoBackup.backUpNow(context) }
+                        TextButton(onClick = { backupFolderLauncher.launch(autoBackup.folder) }) { Text("Change folder") }
+                    }
+                }
+            }
+
+            // --- Health Connect ---
+            HomeCard(title = "Health Connect") {
+                when (hcStatus) {
+                    HealthConnectClient.SDK_AVAILABLE -> {
+                        SettingsSwitchRow(
+                            icon = Icons.Default.Favorite,
+                            title = "Sync with Health Connect",
+                            subtitle = when {
+                                !hcEnabled -> "Share weight, sleep and water; import weight and sleep from other apps"
+                                !hcPermissionsOk -> "Access was removed. Turn this off and on again to allow it."
+                                hcLastSync == 0L -> "Not synced yet"
+                                else -> "Last synced " + android.text.format.DateUtils.getRelativeTimeSpanString(hcLastSync)
+                            },
+                            subtitleColor = if (hcEnabled && !hcPermissionsOk) MaterialTheme.colorScheme.error else null,
+                            checked = hcEnabled
+                        ) { on ->
+                            if (on) healthPermissionLauncher.launch(HealthConnectSync.permissions)
+                            else { HealthConnectSync.setEnabled(context, false); hcEnabled = false }
+                        }
+                        if (hcEnabled && hcPermissionsOk) {
+                            Row(modifier = Modifier.padding(start = 40.dp, bottom = 4.dp)) {
+                                HomeCardAction(if (hcSyncing) "Syncing…" else "Sync now", enabled = !hcSyncing) { runHealthSync() }
+                            }
+                        }
+                    }
+                    HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> SettingsRow(
+                        Icons.Default.Favorite, "Health Connect needs an update", "Install or update it from the Play Store to sync",
+                        trailing = {
+                            HomeCardAction("Install") {
+                                val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.apps.healthdata&url=healthconnect%3A%2F%2Fonboarding"))
+                                runCatching { context.startActivity(market) }.onFailure { say("Couldn't open the Play Store") }
+                            }
+                        }
+                    )
+                    else -> SettingsRow(Icons.Default.Favorite, "Health Connect isn't available", "This phone doesn't support Health Connect")
+                }
+            }
+
+            // --- Reminders ---
+            ReminderSettingsSection(reloadKey = reminderReloadKey, onChanged = { viewModel.rescheduleReminders(context) })
+
+            // --- Support ---
+            HomeCard(title = "Support") {
+                SettingsRow(Icons.Default.BugReport, "Report a bug", "Found a problem? Send it with your phone's details", onClick = onNavigateToBugReport,
+                    trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
+            }
+
+            // --- About ---
+            HomeCard(title = "About") {
+                val info = remember {
+                    runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+                }
+                @Suppress("DEPRECATION")
+                val version = info?.let { "${it.versionName} (build ${it.versionCode})" } ?: "unknown"
+                val flavour = if (context.packageName.endsWith(".debug")) " · test build" else ""
+                SettingsRow(Icons.Default.Info, "Loom $version$flavour", "Your data stays on this phone unless you export it")
+            }
+
+            // --- Danger zone ---
+            HomeCard(title = "Danger zone", titleColor = MaterialTheme.colorScheme.error) {
+                SettingsRow(
+                    icon = Icons.Default.DeleteForever, iconTint = MaterialTheme.colorScheme.error,
+                    title = "Erase all data", titleColor = MaterialTheme.colorScheme.error,
+                    subtitle = "Delete every task, log, space and setting on this phone",
+                    onClick = { showWipeConfirm = true }
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    // ---------------------------------------------------------------- dialogs
+
+    if (showEditProfile) {
+        var nameInput by rememberSaveable { mutableStateOf(userName) }
+        var ageInput by rememberSaveable { mutableStateOf(if (age > 0) "$age" else "") }
+        var heightInput by rememberSaveable { mutableStateOf(if (height > 0) "$height" else "") }
+        var weightInput by rememberSaveable { mutableStateOf(if (weight > 0f) ProfileInput.format(weight) else "") }
+        val checked = ProfileInput.check(ageInput, heightInput, weightInput)
+
+        AlertDialog(
+            onDismissRequest = { showEditProfile = false },
+            title = { DialogTitle("Edit Profile") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ProfileField("Your name", nameInput, if (nameInput.isBlank()) "Enter your name" else null, KeyboardType.Text) { nameInput = it }
+                    ProfileField("Age", ageInput, checked.ageError.takeIf { ageInput.isNotBlank() }, KeyboardType.Number) { ageInput = it }
+                    ProfileField("Height (cm)", heightInput, checked.heightError.takeIf { heightInput.isNotBlank() }, KeyboardType.Decimal) { heightInput = it }
+                    ProfileField("Weight (kg)", weightInput, checked.weightError.takeIf { weightInput.isNotBlank() }, KeyboardType.Decimal) { weightInput = it }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    if (nameInput.isNotBlank()) viewModel.saveUserName(nameInput.trim())
-
+                DialogButton(enabled = nameInput.isNotBlank() && checked.valid, onClick = {
+                    viewModel.saveUserName(nameInput.trim())
                     healthViewModel.saveBioMetrics(
-                        weight = weightInput.toFloatOrNull() ?: weight,
-                        height = heightInput.toIntOrNull() ?: height,
-                        age = ageInput.toIntOrNull() ?: age,
-                        gender = gender,
-                        activity = activity,
-                        goal = goal,
-                        bodyFat = bodyFat,
-                        dietType = dietType,
-                        phaseWeeks = phaseWeeks,
-                        isCycling = isCycling
+                        weight = checked.weight!!, height = checked.height!!, age = checked.age!!,
+                        gender = gender, activity = activity, goal = goal, bodyFat = bodyFat,
+                        dietType = dietType, phaseWeeks = phaseWeeks, isCycling = isCycling
                     )
-                    showEditProfileDialog = false
+                    showEditProfile = false
+                    say("Profile saved")
                 }) { Text("Save") }
             },
-            dismissButton = {
-                TextButton(onClick = { showEditProfileDialog = false }) { Text("Cancel") }
+            dismissButton = { TextButton(onClick = { showEditProfile = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showSetPin) {
+        var firstPin by rememberSaveable { mutableStateOf<String?>(null) }
+        var input by rememberSaveable { mutableStateOf("") }
+        var mismatch by rememberSaveable { mutableStateOf(false) }
+        val confirming = firstPin != null
+        val close = { showSetPin = false }
+
+        AlertDialog(
+            onDismissRequest = close,
+            title = { DialogTitle(if (confirming) "Confirm your PIN" else if (hasPin) "New PIN" else "Set an App PIN") },
+            text = {
+                Column {
+                    Text(
+                        if (confirming) "Enter the same 4 digits again." else "Choose 4 digits. You'll use them to open private spaces and notes.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    PinField(input, isError = mismatch) { input = it; mismatch = false }
+                    if (mismatch) Text("The PINs didn't match. Choose your PIN again.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                }
+            },
+            confirmButton = {
+                DialogActions(onCancel = close, onDelete = if (hasPin && !confirming) ({ showRemovePin = true }) else null, deleteText = "Remove PIN") {
+                    DialogButton(enabled = input.length == 4, onClick = {
+                        when {
+                            !confirming -> { firstPin = input; input = "" }
+                            input != firstPin -> { mismatch = true; firstPin = null; input = "" }
+                            else -> {
+                                val pin = input
+                                val changed = hasPin
+                                scope.launch {
+                                    // PBKDF2 takes a moment: keep it off the main thread
+                                    withContext(Dispatchers.Default) { SecurityManager.savePin(context, pin) }
+                                    currentPin = withContext(Dispatchers.IO) { SecurityManager.getPin(context) }
+                                    showSetPin = false
+                                    say(if (changed) "PIN changed" else "PIN set")
+                                }
+                            }
+                        }
+                    }) { Text(if (confirming) "Save PIN" else "Next") }
+                }
             }
+        )
+    }
+
+    if (showRemovePin) {
+        AlertDialog(
+            onDismissRequest = { showRemovePin = false },
+            title = { DialogTitle("Remove your PIN?") },
+            text = { Text("Private spaces and notes will open without a PIN.") },
+            confirmButton = {
+                DialogButton(destructive = true, onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { SecurityManager.clearPin(context) }
+                        currentPin = null
+                        showRemovePin = false
+                        showSetPin = false
+                        say("PIN removed")
+                    }
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { showRemovePin = false }) { Text("Cancel") } }
+        )
+    }
+
+    verifyPurpose?.let { purpose ->
+        var input by rememberSaveable { mutableStateOf("") }
+        var error by rememberSaveable { mutableStateOf<String?>(null) }
+        var checking by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { verifyPurpose = null },
+            title = { DialogTitle("Enter your PIN") },
+            text = {
+                Column {
+                    Text("Confirm it's you to change this setting.", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(12.dp))
+                    PinField(input, isError = error != null) { input = it; error = null }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+                }
+            },
+            confirmButton = {
+                DialogButton(enabled = input.length == 4 && !checking, onClick = {
+                    checking = true
+                    scope.launch {
+                        val ok = SecurityManager.lockoutRemainingMillis(context) == 0L &&
+                            withContext(Dispatchers.Default) { SecurityManager.verifyPin(context, input) }
+                        checking = false
+                        if (ok) {
+                            verifyPurpose = null
+                            onVerified(purpose)
+                        } else {
+                            val wait = SecurityManager.lockoutRemainingMillis(context)
+                            error = if (wait > 0) "Too many wrong tries. Try again in ${wait / 1000 + 1} seconds." else "Wrong PIN. Try again."
+                            input = ""
+                        }
+                    }
+                }) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { verifyPurpose = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showImportConfirm) {
+        AlertDialog(
+            onDismissRequest = { showImportConfirm = false },
+            title = { DialogTitle("Replace all data?") },
+            text = { Text("Importing replaces everything in Loom with the backup's contents. A safety copy of your current data is kept, so you can undo it from \"Restore a safety copy\".") },
+            confirmButton = {
+                DialogButton(onClick = {
+                    showImportConfirm = false
+                    importLauncher.launch(arrayOf("application/zip", "application/json", "application/octet-stream"))
+                }) { Text("Choose backup") }
+            },
+            dismissButton = { TextButton(onClick = { showImportConfirm = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showSafetyCopies) {
+        val copies = remember { viewModel.listSafetyCopies(context) }
+        val formatter = remember { DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT) }
+        AlertDialog(
+            onDismissRequest = { showSafetyCopies = false },
+            title = { DialogTitle("Restore a safety copy") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (copies.isEmpty()) {
+                        Text("No safety copies yet. Loom makes one automatically before every import or erase.")
+                    } else {
+                        Text("Loom saved these before an import or erase. Restoring replaces everything with that copy (photos aren't included).",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        copies.forEach { copy ->
+                            SettingsRow(
+                                Icons.Default.History, copy.label,
+                                Instant.ofEpochMilli(copy.createdAt).atZone(ZoneId.systemDefault()).format(formatter),
+                                onClick = { safetyToRestore = copy.path }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSafetyCopies = false }) { Text("Close") } }
+        )
+    }
+
+    safetyToRestore?.let { path ->
+        AlertDialog(
+            onDismissRequest = { safetyToRestore = null },
+            title = { DialogTitle("Restore this copy?") },
+            text = { Text("Everything in Loom is replaced with this copy. Your current data gets its own safety copy first.") },
+            confirmButton = {
+                DialogButton(onClick = {
+                    safetyToRestore = null
+                    showSafetyCopies = false
+                    busyLabel = "Restoring…"
+                    viewModel.restoreSafetyCopy(path, onSuccess = onRestored, onError = onFailed)
+                }) { Text("Restore") }
+            },
+            dismissButton = { TextButton(onClick = { safetyToRestore = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showWipeConfirm) {
+        AlertDialog(
+            onDismissRequest = { showWipeConfirm = false },
+            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { DialogTitle("Erase all data?") },
+            text = {
+                Text("Everything in Loom is deleted: tasks, logs, habits, spaces, photos, settings, your PIN, reminders and weekly backups. " +
+                    "A safety copy (without photos) stays on this phone so you can restore it.")
+            },
+            confirmButton = {
+                DialogButton(destructive = true, onClick = {
+                    showWipeConfirm = false // closes at once, so the erase can't be started twice
+                    busyLabel = "Erasing data…"
+                    viewModel.wipeAllData(context,
+                        onSuccess = {
+                            busyLabel = null
+                            currentPin = null
+                            hcEnabled = false
+                            reminderReloadKey++
+                            say("All data erased")
+                        },
+                        onError = onFailed
+                    )
+                }) { Text("Erase everything") }
+            },
+            dismissButton = { TextButton(onClick = { showWipeConfirm = false }) { Text("Cancel") } }
         )
     }
 
@@ -234,612 +704,132 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { },
             confirmButton = {},
-            title = { Text("Processing Data") },
+            title = { DialogTitle(busyLabel ?: "Working…") },
             text = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(24.dp))
-                    Text("Please wait...", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(20.dp))
+                    Text("Please keep Loom open.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         )
     }
+}
 
-    if (showImportConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showImportConfirmDialog = false },
-            title = { Text("Replace All Data?") },
-            text = { Text("Importing replaces everything currently in Loom with the backup's contents. A safety copy of your current data is kept automatically.") },
-            confirmButton = {
-                Button(onClick = {
-                    showImportConfirmDialog = false
-                    importLauncher.launch(arrayOf("application/json"))
-                }) { Text("Choose Backup") }
-            },
-            dismissButton = { TextButton(onClick = { showImportConfirmDialog = false }) { Text("Cancel") } }
-        )
+/** Runs [action] every time the screen comes back to the foreground (e.g. from system settings). */
+@Composable
+internal fun OnResume(action: () -> Unit) {
+    val owner = LocalLifecycleOwner.current
+    val latest by rememberUpdatedState(action)
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) latest() }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
     }
+}
 
-    if (showWipeConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showWipeConfirmDialog = false },
-            icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("Erase All Data?") },
-            text = { Text("This will permanently delete all your tasks, logs, spaces, and routines. This action cannot be undone. Are you absolutely sure?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.wipeAllData(context,
-                            onSuccess = {
-                                showWipeConfirmDialog = false
-                                Toast.makeText(context, "All data wiped successfully", Toast.LENGTH_SHORT).show()
-                            },
-                            onError = { err ->
-                                showWipeConfirmDialog = false
-                                Toast.makeText(context, "Error: $err", Toast.LENGTH_LONG).show()
-                            }
-                        )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Yes, Erase Everything")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showWipeConfirmDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
+private fun rolloverLabel(hour: Int): String = if (hour == 0) "midnight" else "$hour:00 AM"
 
-    if (showSetPinDialog) {
-        AlertDialog(
-            onDismissRequest = { showSetPinDialog = false; pinInput = ""; pinError = false },
-            title = { Text(if (currentPin == null) "Set App PIN" else "Set New PIN") },
-            text = {
-                Column {
-                    Text("Enter a 4-digit PIN to secure your private notes and spaces.", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { if (it.length <= 4) pinInput = it },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("----", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (pinInput.length == 4) {
-                            SecurityManager.savePin(context, pinInput)
-                            currentPin = pinInput
-                            showSetPinDialog = false
-                            pinInput = ""
-                        }
-                    },
-                    enabled = pinInput.length == 4
-                ) { Text("Save PIN") }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    if (!currentPin.isNullOrBlank()) {
-                        TextButton(
-                            onClick = {
-                                SecurityManager.savePin(context, "")
-                                currentPin = ""
-                                showSetPinDialog = false
-                                pinInput = ""
-                                Toast.makeText(context, "PIN Removed", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) { Text("Remove PIN") }
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                    TextButton(onClick = { showSetPinDialog = false; pinInput = "" }) { Text("Cancel") }
-                }
-            }
-        )
-    }
+/** "today", "yesterday" or "n days ago", by calendar day. */
+private fun daysAgo(millis: Long): String {
+    val days = ChronoUnit.DAYS.between(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate(), LocalDate.now())
+    return when (days) { 0L -> "today"; 1L -> "yesterday"; else -> "$days days ago" }
+}
 
-    if (showAuthPinDialog) {
-        AlertDialog(
-            onDismissRequest = { showAuthPinDialog = false; pinInput = ""; pinError = false },
-            title = { Text("Verify Identity") },
-            text = {
-                Column {
-                    Text("Enter your current PIN to make changes.", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { pinInput = it; pinError = false },
-                        isError = pinError,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (pinError) {
-                        Text("Incorrect PIN. Please try again.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (SecurityManager.verifyPin(context, pinInput)) {
-                        showAuthPinDialog = false
-                        pinInput = ""
-                        pinError = false
-                        if (pendingDisableBiometric) {
-                            viewModel.setBiometricEnabled(false)
-                            pendingDisableBiometric = false
-                        } else {
-                            showSetPinDialog = true
-                        }
-                    } else {
-                        pinError = true
-                    }
-                }) { Text("Verify") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAuthPinDialog = false; pinInput = ""; pinError = false; pendingDisableBiometric = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } }
-            )
+@Composable
+private fun SettingsRow(
+    icon: ImageVector?,
+    title: String,
+    subtitle: String? = null,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick) else Modifier)
+            .heightIn(min = 56.dp)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = iconTint)
+            Spacer(Modifier.width(16.dp))
         }
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState())
-        ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // --- PROFILE SECTION ---
-            Text("Profile", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth().clickable { showEditProfileDialog = true },
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp).fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(Icons.Default.Person, contentDescription = "Profile", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(12.dp))
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(userName.ifBlank { "User" }, fontWeight = FontWeight.Bold)
-
-                        val weightStr = if (weight % 1f == 0f) weight.toInt().toString() else String.format(Locale.US, "%.1f", weight)
-                        val statsText = if (age > 0 && height > 0 && weight > 0f) {
-                            "$age yrs  •  $height cm  •  $weightStr kg"
-                        } else {
-                            "Tap to set physical stats"
-                        }
-
-                        Text(statsText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // --- SECURITY SECTION ---
-            Text("Security", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column {
-                    Row(modifier = Modifier.padding(16.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Lock, contentDescription = "PIN", tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(if (currentPin.isNullOrBlank()) "Set App PIN" else "Change App PIN", fontWeight = FontWeight.Bold)
-                            Text("Fallback security for private spaces", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Button(
-                            onClick = {
-                                if (currentPin.isNullOrBlank()) {
-                                    showSetPinDialog = true
-                                } else {
-                                    if (isBiometricEnabled) {
-                                        SecurityManager.authenticate(
-                                            context = context,
-                                            title = "Verify Identity",
-                                            subtitle = "Authenticate to change your PIN",
-                                            onSuccess = { showSetPinDialog = true },
-                                            onFallback = { showAuthPinDialog = true }
-                                        )
-                                    } else {
-                                        showAuthPinDialog = true
-                                    }
-                                }
-                            },
-                            enabled = isPinLoaded,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
-                        ) {
-                            Text(if (currentPin.isNullOrBlank()) "Setup" else "Manage")
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-
-                    Row(modifier = Modifier.padding(16.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Fingerprint, contentDescription = "Security", tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Biometric Unlock", fontWeight = FontWeight.Bold)
-                            Text("Use fingerprint or face ID to open locked items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = isBiometricEnabled,
-                            onCheckedChange = { isEnabling ->
-                                if (isEnabling) {
-                                    viewModel.setBiometricEnabled(true)
-                                } else {
-                                    if (currentPin.isNullOrBlank()) {
-                                        viewModel.setBiometricEnabled(false)
-                                    } else {
-                                        SecurityManager.authenticate(
-                                            context = context,
-                                            title = "Verify Identity",
-                                            subtitle = "Authenticate to disable Security",
-                                            onSuccess = { viewModel.setBiometricEnabled(false) },
-                                            onFallback = {
-                                                pendingDisableBiometric = true
-                                                showAuthPinDialog = true
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // --- GENERAL SECTION ---
-            Text("General", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            var themeDropdownExpanded by rememberSaveable { mutableStateOf(false) }
-            var rolloverDropdownExpanded by rememberSaveable { mutableStateOf(false) }
-
-            ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column {
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { themeDropdownExpanded = true }
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.ColorLens, contentDescription = "Theme", tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("App Theme", fontWeight = FontWeight.Bold)
-                                Text(appTheme, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = themeDropdownExpanded,
-                            onDismissRequest = { themeDropdownExpanded = false },
-                            modifier = Modifier.fillMaxWidth(0.8f)
-                        ) {
-                            listOf("System", "Light", "Dark").forEach { themeOption ->
-                                DropdownMenuItem(
-                                    text = { Text(themeOption) },
-                                    onClick = {
-                                        viewModel.setAppTheme(themeOption)
-                                        themeDropdownExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-
-                    AppearanceSettings(viewModel)
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-
-                    // --- NEW: Night Owl Rollover Selection ---
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { rolloverDropdownExpanded = true }
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.DateRange, contentDescription = "Rollover", tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("New Day Starts At", fontWeight = FontWeight.Bold)
-                                val displayHour = if (rolloverHour == 0) "12:00 AM (Midnight)" else "$rolloverHour:00 AM"
-                                Text(displayHour, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = rolloverDropdownExpanded,
-                            onDismissRequest = { rolloverDropdownExpanded = false },
-                            modifier = Modifier.fillMaxWidth(0.8f)
-                        ) {
-                            (0..6).forEach { hour ->
-                                val text = if (hour == 0) "12:00 AM (Midnight)" else "$hour:00 AM"
-                                DropdownMenuItem(
-                                    text = { Text(text) },
-                                    onClick = {
-                                        viewModel.setDayRolloverHour(hour)
-                                        rolloverDropdownExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // --- DATA MANAGEMENT SECTION ---
-            Text("Data Backup & Restore", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column {
-                    Row(
-                        modifier = Modifier.padding(16.dp).fillMaxWidth().clickable { exportLauncher.launch("Loom_Backup_${java.time.LocalDate.now()}.zip") },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = "Export", tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Export Data", fontWeight = FontWeight.Bold)
-                            Text("Save everything, including images, to a ZIP file", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-
-                    Row(
-                        modifier = Modifier.padding(16.dp).fillMaxWidth().clickable { showImportConfirmDialog = true },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = "Import", tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Import Data", fontWeight = FontWeight.Bold)
-                            Text("Restore from a Loom backup (.zip or older .json)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-
-                    // --- AUTOMATIC BACKUPS ---
-                    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Weekly Automatic Backup", fontWeight = FontWeight.Bold)
-                                val last = autoBackup.lastBackupMillis
-                                val status = when {
-                                    !autoBackup.enabled -> "Keeps the latest ${AutoBackup.KEEP_COPIES} backups in a folder you choose"
-                                    autoBackup.lastError != null -> "Last attempt failed: ${autoBackup.lastError}"
-                                    last == 0L -> "Waiting for the first backup"
-                                    else -> {
-                                        val days = java.util.concurrent.TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - last)
-                                        "Last backup: " + when (days) { 0L -> "today"; 1L -> "yesterday"; else -> "$days days ago" }
-                                    }
-                                }
-                                Text(status, style = MaterialTheme.typography.bodySmall, color = if (autoBackup.lastError != null && autoBackup.enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = autoBackup.enabled,
-                                onCheckedChange = { on ->
-                                    if (on) backupFolderLauncher.launch(autoBackup.folder)
-                                    else { AutoBackup.disable(context); autoBackup = AutoBackup.state(context) }
-                                }
-                            )
-                        }
-                        if (autoBackup.enabled) {
-                            Row(modifier = Modifier.padding(start = 40.dp, top = 4.dp)) {
-                                TextButton(onClick = {
-                                    AutoBackup.backUpNow(context)
-                                    Toast.makeText(context, "Backing up…", Toast.LENGTH_SHORT).show()
-                                }) { Text("Back up now") }
-                                TextButton(onClick = { backupFolderLauncher.launch(autoBackup.folder) }) { Text("Change folder") }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Refresh the "last backup" line when returning to this screen
-            LaunchedEffect(Unit) {
-                while (true) {
-                    kotlinx.coroutines.delay(3000)
-                    autoBackup = AutoBackup.state(context)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // --- HEALTH CONNECT ---
-            Text("Health Connect", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(8.dp))
-            ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Sync with Health Connect", fontWeight = FontWeight.Bold)
-                            val sub = when {
-                                !healthConnectAvailable -> "Health Connect isn't available on this device"
-                                !healthConnectEnabled -> "Share weight, sleep and water; import weight and sleep from other apps"
-                                healthConnectLastSync == 0L -> "Not synced yet"
-                                else -> "Last synced " + android.text.format.DateUtils.getRelativeTimeSpanString(healthConnectLastSync)
-                            }
-                            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = healthConnectEnabled,
-                            enabled = healthConnectAvailable,
-                            onCheckedChange = { on ->
-                                if (on) healthPermissionLauncher.launch(HealthConnectSync.permissions)
-                                else { HealthConnectSync.setEnabled(context, false); healthConnectEnabled = false }
-                            }
-                        )
-                    }
-                    if (healthConnectEnabled) {
-                        TextButton(onClick = { runHealthSync() }, modifier = Modifier.padding(start = 40.dp)) { Text("Sync now") }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // --- REMINDERS ---
-            Text("Reminders", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(8.dp))
-            ReminderSettingsSection(onChanged = { viewModel.rescheduleReminders(context) })
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // --- SUPPORT & FEEDBACK SECTION ---
-            Text("Support & Feedback", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Row(
-                    modifier = Modifier.padding(16.dp).fillMaxWidth().clickable { onNavigateToBugReport() },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.BugReport, contentDescription = "Bug Report", tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Report a Bug", fontWeight = FontWeight.Bold)
-                        Text("Found an issue? Let us know so we can fix it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // --- DANGER ZONE ---
-            Text("Danger Zone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp).fillMaxWidth().clickable { showWipeConfirmDialog = true },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.DeleteForever, contentDescription = "Delete All", tint = MaterialTheme.colorScheme.onErrorContainer)
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Erase All Data", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
-                        Text("Permanently wipe database and preferences", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f))
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(40.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = titleColor)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
         }
     }
 }
 
-/** Colours (Material You, AMOLED black, accent) and calendar display (Jalali, first day of week). */
+/** A switch row: the whole row toggles and is announced as one switch with its name. */
 @Composable
-private fun AppearanceSettings(viewModel: HomeViewModel) {
-    val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
-    val amoled by viewModel.amoled.collectAsStateWithLifecycle()
-    val accent by viewModel.accentColor.collectAsStateWithLifecycle()
-    val calendarSystem by viewModel.calendarSystem.collectAsStateWithLifecycle()
-    val weekStart by viewModel.weekStart.collectAsStateWithLifecycle()
-
-    @Composable
-    fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f).padding(start = 40.dp)) {
-                Text(title, fontWeight = FontWeight.Bold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = checked, enabled = enabled, onCheckedChange = onChange)
+private fun SettingsSwitchRow(
+    icon: ImageVector?,
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    enabled: Boolean = true,
+    subtitleColor: Color? = null,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 56.dp)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(16.dp))
         }
-    }
-
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-        SwitchRow("Material You colours", "Use colours from your wallpaper", dynamicColor) { viewModel.setDynamicColor(it) }
-    }
-    SwitchRow("Pure black", "True black backgrounds in dark mode (saves battery on OLED)", amoled) { viewModel.setAmoled(it) }
-
-    if (!dynamicColor) {
-        Column(modifier = Modifier.fillMaxWidth().padding(start = 56.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
-            Text("Accent colour", fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            val accents = listOf(0, 0xFF6B8E76.toInt(), 0xFF5B7FA6.toInt(), 0xFF8E6BA8.toInt(), 0xFFC0705A.toInt(), 0xFFC49A3A.toInt(), 0xFF4E9A9A.toInt())
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                accents.forEach { argb ->
-                    val color = if (argb == 0) com.example.loom.ui.theme.SagePrimary else androidx.compose.ui.graphics.Color(argb)
-                    val selected = accent == argb || (accent == 0 && argb == 0)
-                    Box(
-                        modifier = Modifier.size(32.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color)
-                            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, androidx.compose.foundation.shape.CircleShape) else Modifier)
-                            .clickable { viewModel.setAccentColor(if (argb == 0xFF6B8E76.toInt()) 0 else argb) }
-                    )
-                }
-            }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor ?: MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
+}
 
-    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+@Composable
+private fun RowDivider() = HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
-    SwitchRow("Jalali calendar", "Show the Calendar tab in the Solar Hijri calendar", calendarSystem == "Jalali") { on ->
-        viewModel.setCalendarSystem(if (on) "Jalali" else "Gregorian")
-    }
-    Column(modifier = Modifier.fillMaxWidth().padding(start = 56.dp, end = 16.dp, bottom = 12.dp)) {
-        Text("Week starts on", fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("SATURDAY" to "Saturday", "SUNDAY" to "Sunday", "MONDAY" to "Monday").forEach { (key, label) ->
-                FilterChip(selected = weekStart == key, onClick = { viewModel.setWeekStart(key) }, label = { Text(label) })
-            }
-        }
-    }
+@Composable
+private fun ProfileField(label: String, value: String, error: String?, keyboard: KeyboardType, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        shape = LoomFieldShape,
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        isError = error != null,
+        supportingText = error?.let { { Text(it) } },
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+/** 4 digits only, hidden as typed. */
+@Composable
+private fun PinField(value: String, isError: Boolean, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        shape = LoomFieldShape,
+        value = value,
+        onValueChange = { onChange(it.filter(Char::isDigit).take(4)) },
+        isError = isError,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        textStyle = LocalTextStyle.current.copy(fontSize = 22.sp, letterSpacing = 8.sp, textAlign = TextAlign.Center),
+        placeholder = { Text("• • • •", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+        modifier = Modifier.fillMaxWidth()
+    )
 }

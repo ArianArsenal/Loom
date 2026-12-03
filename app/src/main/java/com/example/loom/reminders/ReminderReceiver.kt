@@ -99,10 +99,12 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderKind.SUPPLEMENTS -> {
-                val hour = LocalTime.now().hour
+                // Every time-of-use sharing the time that just fired (two slots can be set to the same time)
+                val slot = settings.supplementSlotAt(LocalTime.now()) ?: return
+                val slotTime = settings.timeForTimeOfUse(slot)
                 val completed = decodeList<String>(record?.completedSupplementsJson)
                 val due = decodeList<SupplementItem>(prefs.supplementsRosterFlow.first()).filter {
-                    it.isScheduledOn(DateUtils.getLogicalToday()) && settings.hourForTimeOfUse(it.timeOfUse) == hour && it.id !in completed
+                    it.isScheduledOn(DateUtils.getLogicalToday()) && settings.timeForTimeOfUse(it.timeOfUse) == slotTime && it.id !in completed
                 }
                 if (due.isEmpty()) return
                 val names = due.joinToString { if (it.dosage.isBlank()) it.name else "${it.name} (${it.dosage})" }
@@ -111,7 +113,7 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderKind.SKINCARE -> {
-                val isMorning = LocalTime.now().hour == settings.skincareAmHour
+                val isMorning = settings.isSkincareMorningAt(LocalTime.now())
                 val routines = deps.trackerDao().getAllSkincareRoutines().first()
                 val keywords = if (isMorning) listOf("am", "morning", "☀") else listOf("pm", "night", "evening", "🌙")
                 val matching = routines.filter { r -> keywords.any { r.name.contains(it, ignoreCase = true) } }.ifEmpty { routines }
