@@ -39,6 +39,7 @@ class ReminderReceiver : BroadcastReceiver() {
         fun trackerRepository(): TrackerRepository
         fun trackerDao(): TrackerDao
         fun userPreferences(): UserPreferences
+        fun habitDao(): com.example.loom.data.local.dao.HabitDao
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -140,6 +141,15 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderKind.RECAP -> notify(context, kind, R.drawable.bell, "How was your day?", "Take a minute to log water, meals and workouts.")
+
+            ReminderKind.HABITS -> {
+                val today = DateUtils.getLogicalToday()
+                val done = deps.habitDao().getChecksForDate(todayId).mapTo(HashSet()) { it.habitId }
+                val left = deps.habitDao().getActiveHabitsOnce().filter { it.isScheduledOn(today) && it.id !in done }
+                if (left.isEmpty()) return // all habits done today
+                notify(context, kind, R.drawable.checklist, "${left.size} habit${if (left.size == 1) "" else "s"} left today",
+                    left.take(6).joinToString("\n") { "${it.emoji} ${it.name}" })
+            }
         }
     }
 

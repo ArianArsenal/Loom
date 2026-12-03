@@ -57,6 +57,7 @@ interface WidgetEntryPoint {
     fun trackerRepository(): TrackerRepository
     fun trackerDao(): TrackerDao
     fun userPreferences(): UserPreferences
+    fun habitDao(): com.example.loom.data.local.dao.HabitDao
 }
 
 private fun deps(context: Context) = EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
@@ -65,13 +66,16 @@ private fun deps(context: Context) = EntryPointAccessors.fromApplication(context
 private data class WidgetData(
     val waterMl: Int, val waterGoal: Int, val waterIncrement: Int,
     val calories: Int, val calorieTarget: Int, val protein: Int, val proteinTarget: Int,
-    val fastingText: String?, val nextTask: Task?
+    val fastingText: String?, val nextTask: Task?,
+    val habitsDone: Int = 0, val habitsTotal: Int = 0
 ) {
     companion object {
         suspend fun load(context: Context): WidgetData {
             val d = deps(context)
             val prefs = d.userPreferences()
             val record = d.trackerDao().getDailyRecordSync(DateUtils.getTodayDateId())
+            val habitsToday = d.habitDao().getActiveHabitsOnce().filter { it.isScheduledOn(DateUtils.getLogicalToday()) }
+            val checkedToday = d.habitDao().getChecksForDate(DateUtils.getTodayDateId()).mapTo(HashSet()) { it.habitId }
             val fastingText = if (prefs.isFastingFlow.first()) {
                 val start = prefs.fastingStartTimeFlow.first()
                 val goal = prefs.fastingGoalHoursFlow.first()
@@ -88,7 +92,9 @@ private data class WidgetData(
                 protein = record?.protein ?: 0,
                 proteinTarget = prefs.targetProteinFlow.first(),
                 fastingText = fastingText,
-                nextTask = d.trackerDao().getNextOpenTask()
+                nextTask = d.trackerDao().getNextOpenTask(),
+                habitsDone = habitsToday.count { it.id in checkedToday },
+                habitsTotal = habitsToday.size
             )
         }
     }
@@ -153,6 +159,10 @@ private fun TodayContent(data: WidgetData) {
         MacroLine("Calories", data.calories, data.calorieTarget, "kcal")
         Spacer(GlanceModifier.height(6.dp))
         MacroLine("Protein", data.protein, data.proteinTarget, "g")
+        if (data.habitsTotal > 0) {
+            Spacer(GlanceModifier.height(6.dp))
+            MacroLine("Habits", data.habitsDone, data.habitsTotal, "done")
+        }
         Spacer(GlanceModifier.height(8.dp))
         data.fastingText?.let {
             Text(it, style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 12.sp), maxLines = 2)
@@ -201,7 +211,7 @@ object LoomWidgets {
                 d.trackerDao().getAllTasks(),
                 prefs.isFastingFlow,
                 prefs.waterDailyGoalFlow,
-                prefs.targetCaloriesFlow
+                d.habitDao().observeChecksBetween(DateUtils.getTodayDateId(), DateUtils.getTodayDateId())
             ) { _, _, _, _, _ -> Unit }
                 .debounce(500)
                 .collect { runCatching { refresh(context) } }

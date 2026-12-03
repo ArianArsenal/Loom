@@ -18,7 +18,8 @@ enum class ReminderKind(val channelId: String, val channelName: String, val noti
     SKINCARE("reminder_skincare", "Skincare reminders", 2003),
     TASKS("reminder_tasks", "Task deadlines", 2004),
     FASTING("reminder_fasting", "Fasting", 2005),
-    RECAP("reminder_recap", "Daily recap", 2006)
+    RECAP("reminder_recap", "Daily recap", 2006),
+    HABITS("reminder_habits", "Habit reminders", 2007)
 }
 
 /**
@@ -58,6 +59,8 @@ object ReminderScheduler {
         schedule(context, ReminderKind.TASKS, if (s.tasksEnabled) nextOccurrence(now, listOf(s.tasksHour to 0)) else null)
 
         schedule(context, ReminderKind.RECAP, if (s.recapEnabled) nextOccurrence(now, listOf(s.recapHour to s.recapMinute)) else null)
+
+        schedule(context, ReminderKind.HABITS, if (s.habitsEnabled) nextOccurrence(now, listOf(s.habitsHour to 0)) else null)
 
         val fastingEnd = if (s.fastingEnabled && userPreferences.isFastingFlow.first()) {
             val start = userPreferences.fastingStartTimeFlow.first()

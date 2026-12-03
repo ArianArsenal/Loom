@@ -89,6 +89,9 @@ fun ReminderSettingsSection(onChanged: () -> Unit) {
             ReminderRow("Task deadlines", "Tasks due today and overdue", settings.tasksEnabled, { on -> update { it.copy(tasksEnabled = on) } }) {
                 TimeChip(settings.tasksHour) { editingTime = TimeEdit(settings.tasksHour) { h, _ -> update { s -> s.copy(tasksHour = h) } } }
             }
+            ReminderRow("Habits", "Evening nudge if habits are still unticked", settings.habitsEnabled, { on -> update { it.copy(habitsEnabled = on) } }) {
+                TimeChip(settings.habitsHour) { editingTime = TimeEdit(settings.habitsHour) { h, _ -> update { s -> s.copy(habitsHour = h) } } }
+            }
             ReminderRow("Fasting", "When your fasting goal is reached", settings.fastingEnabled, { on -> update { it.copy(fastingEnabled = on) } }, divider = false)
         }
     }

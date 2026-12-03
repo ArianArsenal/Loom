@@ -28,6 +28,9 @@ data class ReminderSettings(
 
     val fastingEnabled: Boolean = false,
 
+    val habitsEnabled: Boolean = false,
+    val habitsHour: Int = 20,
+
     val recapEnabled: Boolean = true,
     val recapHour: Int = 21,
     val recapMinute: Int = 0
@@ -63,6 +66,8 @@ data class ReminderSettings(
                 tasksEnabled = p.getBoolean("tasksEnabled", d.tasksEnabled),
                 tasksHour = p.getInt("tasksHour", d.tasksHour),
                 fastingEnabled = p.getBoolean("fastingEnabled", d.fastingEnabled),
+                habitsEnabled = p.getBoolean("habitsEnabled", d.habitsEnabled),
+                habitsHour = p.getInt("habitsHour", d.habitsHour),
                 recapEnabled = p.getBoolean("recapEnabled", d.recapEnabled),
                 recapHour = p.getInt("recapHour", d.recapHour),
                 recapMinute = p.getInt("recapMinute", d.recapMinute)
@@ -86,6 +91,8 @@ data class ReminderSettings(
                 putBoolean("tasksEnabled", s.tasksEnabled)
                 putInt("tasksHour", s.tasksHour)
                 putBoolean("fastingEnabled", s.fastingEnabled)
+                putBoolean("habitsEnabled", s.habitsEnabled)
+                putInt("habitsHour", s.habitsHour)
                 putBoolean("recapEnabled", s.recapEnabled)
                 putInt("recapHour", s.recapHour)
                 putInt("recapMinute", s.recapMinute)
