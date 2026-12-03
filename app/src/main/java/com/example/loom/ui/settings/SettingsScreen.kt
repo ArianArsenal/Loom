@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -854,9 +855,14 @@ private fun ProfileField(label: String, value: String, error: String?, keyboard:
     )
 }
 
-/** 4 digits only, hidden as typed. */
+/** 4 digits only, hidden as typed; focused with the keyboard up as soon as it appears. */
 @Composable
 internal fun PinField(value: String, isError: Boolean, onChange: (String) -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(150) // dialogs attach their window a moment later
+        runCatching { focus.requestFocus() }
+    }
     OutlinedTextField(
         shape = LoomFieldShape,
         value = value,
@@ -866,7 +872,6 @@ internal fun PinField(value: String, isError: Boolean, onChange: (String) -> Uni
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         textStyle = LocalTextStyle.current.copy(fontSize = 22.sp, letterSpacing = 8.sp, textAlign = TextAlign.Center),
-        placeholder = { Text("• • • •", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().focusRequester(focus)
     )
 }
