@@ -119,7 +119,12 @@ object HealthConnectSync {
             }
 
         prefs(context).edit { putLong("lastSync", System.currentTimeMillis()) }
-        return "Synced ${writes.size} entries to Health Connect, imported $imported"
+        return when {
+            writes.isEmpty() && imported == 0 -> "Nothing new to sync"
+            imported == 0 -> "Shared ${writes.size} ${if (writes.size == 1) "entry" else "entries"} with Health Connect"
+            writes.isEmpty() -> "Imported $imported ${if (imported == 1) "entry" else "entries"} from Health Connect"
+            else -> "Shared ${writes.size}, imported $imported from Health Connect"
+        }
     }
 
     // Stable client id per day and kind: Health Connect updates the record instead of duplicating it

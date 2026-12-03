@@ -93,6 +93,7 @@ fun SettingsScreen(
     val weight by healthViewModel.weight.collectAsStateWithLifecycle()
     val height by healthViewModel.height.collectAsStateWithLifecycle()
     val age by healthViewModel.age.collectAsStateWithLifecycle()
+    val profileSet by healthViewModel.profileSet.collectAsStateWithLifecycle()
     val gender by healthViewModel.gender.collectAsStateWithLifecycle()
     val activity by healthViewModel.activity.collectAsStateWithLifecycle()
     val goal by healthViewModel.goal.collectAsStateWithLifecycle()
@@ -250,7 +251,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(userName.ifBlank { "Add your name" }, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (age > 0 && height > 0 && weight > 0f) "$age yrs  •  $height cm  •  ${ProfileInput.format(weight)} kg" else "Tap to set your age, height and weight",
+                            if (profileSet && age > 0 && height > 0 && weight > 0f) "$age yrs  •  $height cm  •  ${ProfileInput.format(weight)} kg" else "Tap to set your age, height and weight",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -435,6 +436,7 @@ fun SettingsScreen(
                                 !hcEnabled -> "Share weight, sleep and water; import weight and sleep from other apps"
                                 !hcPermissionsOk -> "Access was removed. Turn this off and on again to allow it."
                                 hcLastSync == 0L -> "Not synced yet"
+                                System.currentTimeMillis() - hcLastSync < 60_000 -> "Last synced just now"
                                 else -> "Last synced " + android.text.format.DateUtils.getRelativeTimeSpanString(hcLastSync)
                             },
                             subtitleColor = if (hcEnabled && !hcPermissionsOk) MaterialTheme.colorScheme.error else null,

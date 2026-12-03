@@ -101,6 +101,8 @@ class UserPreferences @Inject constructor(private val context: Context) {
     val weightFlow: Flow<Float> = context.dataStore.data.map { it[WEIGHT] ?: 70f }
     val heightFlow: Flow<Int> = context.dataStore.data.map { it[HEIGHT] ?: 175 }
     val ageFlow: Flow<Int> = context.dataStore.data.map { it[AGE] ?: 21 }
+    /** False until the user saves a profile (or logs a weight); the flows above fall back to defaults. */
+    val profileSetFlow: Flow<Boolean> = context.dataStore.data.map { it[AGE] != null || it[HEIGHT] != null || it[WEIGHT] != null }
     val genderFlow: Flow<String> = context.dataStore.data.map { it[GENDER] ?: "Male" }
     val activityFlow: Flow<String> = context.dataStore.data.map { it[ACTIVITY_LEVEL] ?: "Moderate" }
     val goalFlow: Flow<String> = context.dataStore.data.map { it[FITNESS_GOAL] ?: "Maintain" }
