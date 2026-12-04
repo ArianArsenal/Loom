@@ -21,7 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.EmojiFoodBeverage
 import androidx.compose.material.icons.outlined.LocalCafe
@@ -52,10 +53,8 @@ import com.example.loom.ui.home.components.DialogActions
 import com.example.loom.ui.home.components.DialogButton
 import com.example.loom.ui.home.components.DialogTitle
 import com.example.loom.ui.home.components.HomeCard
-import com.example.loom.ui.home.components.HomeCardAction
 import com.example.loom.ui.home.components.LoomFieldShape
 import com.example.loom.ui.home.components.formatClock
-import com.example.loom.ui.home.components.loomChipColors
 import com.example.loom.util.NumberInput
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -123,53 +122,61 @@ fun HealthHydration(viewModel: HealthViewModel) {
     HomeCard(
         title = "Hydration",
         action = {
-            if (selected != null) HomeCardAction("+ ${selected.effectiveMl()} ml") { viewModel.logDetailedWater(selected) }
-            var menu by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Hydration settings") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Daily goal") }, onClick = { menu = false; showGoalDialog = true })
-                    DropdownMenuItem(text = { Text("Containers") }, onClick = { menu = false; showContainers = true })
-                }
-            }
+            IconButton(onClick = { showGoalDialog = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit daily goal", tint = MaterialTheme.colorScheme.primary) }
         }
     ) {
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.Bottom) {
-            Text("%,d".format(intake), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            Text(" / %,d ml".format(dailyGoal), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 3.dp))
-            Spacer(Modifier.weight(1f))
-            Text(
-                if (intake >= dailyGoal && dailyGoal > 0) "Goal reached" else "%,d ml to go".format((dailyGoal - intake).coerceAtLeast(0)),
-                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
+            Text("$intake ml", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+            Text("Goal: $dailyGoal ml", style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(8.dp))
         AnimatedWaterProgressBar(progress, Modifier.fillMaxWidth().height(14.dp))
 
         Spacer(Modifier.height(16.dp))
-        if (containers.isEmpty()) {
-            Text("Add a glass or bottle to log water in one tap.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = { showContainers = true }, contentPadding = PaddingValues(0.dp)) { Text("Add a container") }
-        } else {
-            Text("Quick-log size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                containers.forEach { c ->
-                    FilterChip(
-                        selected = c.id == selected?.id,
-                        onClick = { viewModel.selectDefaultContainer(c) },
-                        leadingIcon = { Icon(getContainerIcon(c.iconEmoji), contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        label = { Text("${c.name} · ${c.effectiveMl()} ml") },
-                        colors = loomChipColors()
-                    )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Hydration Quick-Add", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { showContainers = true }) { Text("Edit Setup") }
+        }
+        // Equal tiles, three to a row; tapping one makes it the size the big button logs
+        containers.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { c ->
+                    val chosen = c.id == selected?.id
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .selectable(selected = chosen, role = Role.RadioButton, onClick = { viewModel.selectDefaultContainer(c) })
+                    ) {
+                        Column(Modifier.padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${c.effectiveMl()}ml", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                c.name + if (c.hydrationFactor != 1f) " ×${c.hydrationFactor.formatWeight()}" else "",
+                                style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                color = if (chosen) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = { selected?.let { viewModel.logDetailedWater(it) } },
+            enabled = selected != null,
+            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(vertical = 12.dp)
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(if (selected != null) "Log ${selected.effectiveMl()}ml" else "Add a container in Edit Setup", fontWeight = FontWeight.Bold)
         }
 
         if (logs.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Text("Today", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(20.dp))
+            Text("Today's Logs", style = MaterialTheme.typography.labelMedium)
             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.surfaceVariant)
             val sorted = remember(logs) { logs.sortedByDescending { it.timestamp } }
             sorted.forEach { log ->

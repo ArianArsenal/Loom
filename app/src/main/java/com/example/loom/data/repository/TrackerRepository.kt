@@ -282,14 +282,17 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
                 "Tricep Pushdown", "Skull Crushers", "Overhead Tricep Extension",
                 "Crunches", "Plank", "Russian Twists", "Leg Raises"
             )
-            defaults.forEach { dao.insertTemplate(ExerciseTemplate(name = it)) }
+            defaults.forEach { dao.insertTemplate(ExerciseTemplate(name = it, category = com.example.loom.data.local.entity.ExerciseCategory.defaultFor(it))) }
         }
     }
 
-    suspend fun insertTemplateIfNotExists(name: String) {
+    suspend fun insertTemplateIfNotExists(name: String, category: String = "") {
         val clean = name.trim()
         if (clean.isEmpty()) return
-        if (dao.getTemplateByName(clean) == null) dao.insertTemplate(ExerciseTemplate(name = clean))
+        if (dao.getTemplateByName(clean) == null) {
+            val body = category.ifBlank { com.example.loom.data.local.entity.ExerciseCategory.defaultFor(clean) }
+            dao.insertTemplate(ExerciseTemplate(name = clean, category = body))
+        }
     }
 
     /** Renames an exercise everywhere: the list, past logs (so history and records follow) and routines. */

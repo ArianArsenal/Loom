@@ -147,7 +147,9 @@ data class WorkoutPreset(
 @Entity(tableName = "exercise_templates")
 data class ExerciseTemplate(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    val name: String
+    val name: String,
+    // v37: body part (see ExerciseCategory); "" = not set yet, shown as Other
+    val category: String = ""
 )
 
 @Entity(tableName = "diary_notes", indices = [Index("timestamp")])

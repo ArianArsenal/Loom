@@ -348,7 +348,8 @@ class HealthViewModel @Inject constructor(
         val today = DateUtils.getTodayDateId()
         return ExerciseStats.from(repository.getExerciseHistory(name.trim()).filter { it.dateId < today })
     }
-    fun createExerciseTemplate(name: String) = viewModelScope.launch { repository.insertTemplateIfNotExists(name) }
+    fun createExerciseTemplate(name: String, category: String = "") = viewModelScope.launch { repository.insertTemplateIfNotExists(name, category) }
+    fun setTemplateCategory(template: ExerciseTemplate, category: String) = viewModelScope.launch { repository.updateTemplate(template.copy(category = category)) }
     fun addExercise(name: String, isTimeBased: Boolean, sets: List<SetLog>) = viewModelScope.launch {
         val clean = name.trim()
         val base = Exercise(dateId = DateUtils.getTodayDateId(), exerciseName = clean, isTimeBased = isTimeBased)

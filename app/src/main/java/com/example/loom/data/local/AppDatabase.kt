@@ -35,7 +35,7 @@ import com.example.loom.data.local.entity.SandboxBlockEntity
         NotionSpaceEntity::class,
         SandboxBlockEntity::class
     ],
-    version = 36,
+    version = 37,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -309,6 +309,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_36_37 = object : Migration(36, 37) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `exercise_templates` ADD COLUMN `category` TEXT NOT NULL DEFAULT ''")
+                // The exercises Loom ships with get their body part right away
+                com.example.loom.data.local.entity.ExerciseCategory.BUILT_IN.forEach { (name, category) ->
+                    db.execSQL("UPDATE `exercise_templates` SET `category` = ? WHERE `name` = ? COLLATE NOCASE", arrayOf<Any>(category, name))
+                }
+            }
+        }
+
         private val FOOD_FTS_TRIGGERS = listOf(
             "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_food_items_fts_BEFORE_UPDATE BEFORE UPDATE ON `food_items` BEGIN DELETE FROM `food_items_fts` WHERE `docid`=OLD.`rowid`; END",
             "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_food_items_fts_BEFORE_DELETE BEFORE DELETE ON `food_items` BEGIN DELETE FROM `food_items_fts` WHERE `docid`=OLD.`rowid`; END",
@@ -363,7 +373,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
             MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31,
-            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36
+            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37
         )
     }
 }

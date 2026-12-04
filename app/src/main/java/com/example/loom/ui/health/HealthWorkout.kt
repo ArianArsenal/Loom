@@ -1,5 +1,18 @@
 package com.example.loom.ui.health
 
+import com.example.loom.ui.home.components.loomChipColors
+import com.example.loom.data.local.entity.ExerciseCategory
+import androidx.compose.ui.semantics.heading
+import androidx.compose.material.icons.outlined.SportsMma
+import androidx.compose.material.icons.outlined.SportsGymnastics
+import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.outlined.Rowing
+import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
+import androidx.compose.material.icons.automirrored.outlined.DirectionsRun
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -131,6 +144,8 @@ fun HealthWorkout(viewModel: HealthViewModel) {
     val todayExercises by viewModel.todayExercises.collectAsStateWithLifecycle()
     val allPresets by viewModel.allPresets.collectAsStateWithLifecycle()
     val messenger = LocalHealthMessenger.current
+    val templates by viewModel.exerciseTemplates.collectAsStateWithLifecycle()
+    val categoryByName = remember(templates) { templates.associate { it.name.lowercase() to ExerciseCategory.of(it.category) } }
 
     var showLogDialog by rememberSaveable { mutableStateOf(false) }
     var logTab by rememberSaveable { mutableIntStateOf(0) }
@@ -218,6 +233,7 @@ fun HealthWorkout(viewModel: HealthViewModel) {
                             ExerciseRow(
                                 exercise = exercise,
                                 viewModel = viewModel,
+                                category = categoryByName[exercise.exerciseName.lowercase()] ?: ExerciseCategory.OTHER,
                                 otherSetsLeft = todayExercises.filter { it.id != exercise.id }.sumOf { e -> WorkoutSets.of(e).count { !it.done } },
                                 onEdit = { editingExerciseId = exercise.id },
                                 onDelete = {
@@ -289,7 +305,7 @@ private fun RestTimerBar(viewModel: HealthViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, otherSetsLeft: Int, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, category: String, otherSetsLeft: Int, onEdit: () -> Unit, onDelete: () -> Unit) {
     val sets = remember(exercise.setLogJson, exercise.sets, exercise.reps, exercise.weight, exercise.weightListJson, exercise.isCompleted) { WorkoutSets.of(exercise) }
     var expanded by rememberSaveable(exercise.id) { mutableStateOf(false) }
     val prior by produceState<ExerciseStats?>(null, exercise.exerciseName) { value = viewModel.exerciseStats(exercise.exerciseName) }
@@ -329,6 +345,8 @@ private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, otherSet
                 }
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(exerciseCategoryIcon(category), contentDescription = category, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             exercise.exerciseName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -503,24 +521,59 @@ private fun ExerciseFields(form: ExerciseForm, showErrors: Boolean) {
     }
 }
 
-/** Search field for an exercise name with suggestions; each suggestion can be renamed/deleted. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Simple monochrome icon for a body part (see ExerciseCategory). */
+fun exerciseCategoryIcon(category: String): androidx.compose.ui.graphics.vector.ImageVector = when (ExerciseCategory.of(category)) {
+    ExerciseCategory.CHEST -> Icons.Outlined.FitnessCenter
+    ExerciseCategory.BACK -> Icons.Outlined.Rowing
+    ExerciseCategory.SHOULDERS -> Icons.Outlined.SportsGymnastics
+    ExerciseCategory.ARMS -> Icons.Outlined.SportsMma
+    ExerciseCategory.LEGS -> Icons.AutoMirrored.Outlined.DirectionsWalk
+    ExerciseCategory.CORE -> Icons.Outlined.SelfImprovement
+    ExerciseCategory.CARDIO -> Icons.AutoMirrored.Outlined.DirectionsRun
+    else -> Icons.Outlined.Category
+}
+
+/** Body-part chips: filter the list, or pick one in the edit dialog. */
+@Composable
+private fun CategoryChips(selected: String?, includeAll: Boolean, onSelect: (String?) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (includeAll) FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text("All") }, colors = loomChipColors())
+        ExerciseCategory.ALL.forEach { c ->
+            FilterChip(
+                selected = selected == c, onClick = { onSelect(c) }, label = { Text(c) }, colors = loomChipColors(),
+                leadingIcon = { Icon(exerciseCategoryIcon(c), contentDescription = null, modifier = Modifier.size(18.dp)) }
+            )
+        }
+    }
+}
+
+/**
+ * Search field for an exercise name. Suggestions are grouped by body part, can be filtered with the
+ * chips above, and are picked with a tap; holding one opens rename / body part / delete.
+ */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValueChange: (String) -> Unit, onPicked: (String) -> Unit) {
     val templates by viewModel.exerciseTemplates.collectAsStateWithLifecycle()
     var expanded by remember { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var editingTemplateId by rememberSaveable { mutableStateOf<Int?>(null) }
     // Text plus cursor; a picked suggestion puts the cursor at the end instead of where the user was typing
     var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))) }
     if (field.text != value) field = androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))
     val query = value.trim()
-    val filtered = remember(templates, query) { templates.filter { it.name.contains(query, ignoreCase = true) }.take(30) }
+    val groups = remember(templates, query, filter) {
+        templates.filter { it.name.contains(query, ignoreCase = true) && (filter == null || ExerciseCategory.of(it.category) == filter) }
+            .groupBy { ExerciseCategory.of(it.category) }
+            .toSortedMap(compareBy { ExerciseCategory.ALL.indexOf(it) })
+    }
     val exact = remember(templates, query) { templates.any { it.name.equals(query, ignoreCase = true) } }
 
     editingTemplateId?.let { id ->
         val template = templates.firstOrNull { it.id == id }
         if (template == null) editingTemplateId = null else {
             var name by rememberSaveable(id) { mutableStateOf(template.name) }
+            var category by rememberSaveable(id) { mutableStateOf(ExerciseCategory.of(template.category)) }
             var confirmDelete by rememberSaveable(id) { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { editingTemplateId = null },
@@ -529,6 +582,9 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
                     if (confirmDelete) Text("It disappears from the suggestions. Past logs keep their name and history.")
                     else Column {
                         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, shape = LoomFieldShape, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(12.dp))
+                        Text("Body part", style = MaterialTheme.typography.labelMedium)
+                        CategoryChips(category, includeAll = false) { category = it ?: ExerciseCategory.OTHER }
                         Spacer(Modifier.height(8.dp))
                         Text("Renaming also updates past logs and routines, so history and records follow.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -540,7 +596,11 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
                         }
                     } else {
                         DialogActions(onCancel = { editingTemplateId = null }, onDelete = { confirmDelete = true }) {
-                            DialogButton(onClick = { viewModel.renameTemplate(template, name); editingTemplateId = null }, enabled = name.isNotBlank()) { Text("Save") }
+                            DialogButton(onClick = {
+                                if (category != ExerciseCategory.of(template.category)) viewModel.setTemplateCategory(template, category)
+                                if (name.trim() != template.name) viewModel.renameTemplate(template.copy(category = category), name)
+                                editingTemplateId = null
+                            }, enabled = name.isNotBlank()) { Text("Save") }
                         }
                     }
                 }
@@ -548,6 +608,8 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
         }
     }
 
+    CategoryChips(filter, includeAll = true) { filter = it; expanded = true }
+    Spacer(Modifier.height(4.dp))
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
             value = field, onValueChange = { field = it; if (it.text != value) { onValueChange(it.text); expanded = true } },
@@ -555,22 +617,34 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
             singleLine = true, shape = LoomFieldShape,
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, true).fillMaxWidth()
         )
-        if (expanded && (filtered.isNotEmpty() || (query.isNotEmpty() && !exact))) {
-            ExposedDropdownMenu(expanded = true, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 240.dp)) {
-                filtered.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option.name) },
-                        onClick = { onPicked(option.name); expanded = false },
-                        trailingIcon = {
-                            IconButton(onClick = { expanded = false; editingTemplateId = option.id }) { Icon(Icons.Default.Edit, contentDescription = "Edit ${option.name}") }
-                        }
-                    )
-                }
+        if (expanded && (groups.isNotEmpty() || (query.isNotEmpty() && !exact))) {
+            ExposedDropdownMenu(expanded = true, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 320.dp)) {
                 if (query.isNotEmpty() && !exact) {
                     DropdownMenuItem(
-                        text = { Text("Add \"$query\" as a new exercise", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) },
-                        onClick = { viewModel.createExerciseTemplate(query); onPicked(query); expanded = false }
+                        text = { Text("Add \"$query\" as a new exercise" + (filter?.let { " ($it)" } ?: ""), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) },
+                        onClick = { viewModel.createExerciseTemplate(query, filter ?: ""); onPicked(query); expanded = false }
                     )
+                }
+                groups.forEach { (category, items) ->
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(exerciseCategoryIcon(category), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(category, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.semantics { heading() })
+                    }
+                    items.forEach { option ->
+                        Text(
+                            option.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth()
+                                .combinedClickable(
+                                    onClickLabel = "Choose",
+                                    onLongClickLabel = "Edit or delete",
+                                    onClick = { onPicked(option.name); expanded = false },
+                                    onLongClick = { expanded = false; editingTemplateId = option.id }
+                                )
+                                .padding(start = 42.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+                        )
+                    }
                 }
             }
         }
