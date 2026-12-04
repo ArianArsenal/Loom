@@ -273,16 +273,29 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
 
     suspend fun prepopulateTemplatesIfEmpty() {
         if (dao.getTemplateCount() == 0) {
-            val defaults = listOf(
-                "Bench Press", "Incline Bench Press", "Decline Bench Press", "Push-ups", "Dumbbell Flyes",
-                "Squat", "Front Squat", "Leg Press", "Lunges", "Calf Raises", "Leg Extensions", "Leg Curls",
-                "Deadlift", "Romanian Deadlift", "Pull-ups", "Lat Pulldown", "Barbell Row", "Seated Cable Row",
-                "Overhead Press", "Lateral Raises", "Front Raises", "Face Pulls",
-                "Dumbbell Curls", "Hammer Curls", "Preacher Curls",
-                "Tricep Pushdown", "Skull Crushers", "Overhead Tricep Extension",
-                "Crunches", "Plank", "Russian Twists", "Leg Raises"
+            com.example.loom.data.local.entity.ExerciseCategory.BUILT_IN.forEach { (name, category) -> dao.insertTemplate(ExerciseTemplate(name = name, category = category)) }
+        }
+    }
+
+    /** Adds built-in exercises the list doesn't have yet (any case); existing ones are left alone. */
+    suspend fun addMissingBuiltInExercises() {
+        val have = dao.getAllTemplates().first().mapTo(HashSet()) { it.name.lowercase() }
+        com.example.loom.data.local.entity.ExerciseCategory.BUILT_IN.forEach { (name, category) ->
+            if (name.lowercase() !in have) dao.insertTemplate(ExerciseTemplate(name = name, category = category))
+        }
+    }
+
+    /** Today's ticks of skincare routines that no longer exist (deleted before deletes cleared them). */
+    suspend fun dropOrphanSkincareTicks(existingRoutines: Set<String>) {
+        editRecord { r ->
+            val routines = decodeList<String>(r.completedSkincareRoutinesJson)
+            val orphans = routines.filter { it !in existingRoutines }
+            if (orphans.isEmpty()) return@editRecord r
+            val steps = decodeList<String>(r.completedSkincareStepsJson).filter { s -> orphans.any { s.startsWith(it + "_") } }
+            r.copy(
+                completedSkincareRoutinesJson = removeJsonIds(r.completedSkincareRoutinesJson, orphans),
+                completedSkincareStepsJson = removeJsonIds(r.completedSkincareStepsJson, steps)
             )
-            defaults.forEach { dao.insertTemplate(ExerciseTemplate(name = it, category = com.example.loom.data.local.entity.ExerciseCategory.defaultFor(it))) }
         }
     }
 

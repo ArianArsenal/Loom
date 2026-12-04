@@ -71,6 +71,7 @@ class UserPreferences @Inject constructor(private val context: Context) {
         val TASKS_KANBAN = booleanPreferencesKey("tasks_kanban")
         val HOME_CARD_ORDER = stringPreferencesKey("home_card_order")
         val HEALTH_CARD_ORDER = stringPreferencesKey("health_card_order")
+        val EXERCISE_LIBRARY_VERSION = intPreferencesKey("exercise_library_version")
     }
 
     val userNameFlow: Flow<String> = context.dataStore.data.map { it[USER_NAME] ?: "" }
@@ -349,6 +350,9 @@ class UserPreferences @Inject constructor(private val context: Context) {
     val healthCardOrderFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
         runCatching { kotlinx.serialization.json.Json.decodeFromString<List<String>>(prefs[HEALTH_CARD_ORDER] ?: "[]") }.getOrDefault(emptyList())
     }
+
+    suspend fun exerciseLibraryVersion(): Int = context.dataStore.data.first()[EXERCISE_LIBRARY_VERSION] ?: 1
+    suspend fun setExerciseLibraryVersion(v: Int) { context.dataStore.edit { it[EXERCISE_LIBRARY_VERSION] = v } }
 
     suspend fun saveHealthCardOrder(order: List<String>) {
         context.dataStore.edit { it[HEALTH_CARD_ORDER] = kotlinx.serialization.json.Json.encodeToString(order) }

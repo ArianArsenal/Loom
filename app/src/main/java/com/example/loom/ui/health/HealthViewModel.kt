@@ -190,8 +190,10 @@ class HealthViewModel @Inject constructor(
                 repository.getRecordsBetween(from, today),
                 repository.getExercisesBetween(from, today),
                 userPreferences.waterDailyGoalFlow,
-                supplementsRoster
-            ) { records, exercises, waterGoal, roster ->
+                supplementsRoster,
+                allSkincareRoutines
+            ) { records, exercises, waterGoal, roster, routines ->
+                val routineNames = routines.mapTo(HashSet()) { it.name }
                 val byDate = records.associateBy { it.dateId }
                 // Only workouts actually done count; planned routine rows don't
                 val workoutDays = exercises.filter { WorkoutSets.doneSets(it).isNotEmpty() }.mapTo(HashSet()) { it.dateId }
@@ -212,8 +214,10 @@ class HealthViewModel @Inject constructor(
                             else com.example.loom.data.repository.decodeList<String>(byDate[d.toString()]?.completedSupplementsJson).containsAll(scheduled)
                         }, from, today)
                     },
+                    // Today only counts routines that still exist; past days keep their history
                     skincare = StreakCalculator.compute({ d ->
-                        com.example.loom.data.repository.decodeList<String>(byDate[d.toString()]?.completedSkincareRoutinesJson).isNotEmpty()
+                        val done = com.example.loom.data.repository.decodeList<String>(byDate[d.toString()]?.completedSkincareRoutinesJson)
+                        if (d == today) done.any { it in routineNames } else done.isNotEmpty()
                     }, from, today),
                     workoutsLast7Days = (0..6).count { today.minusDays(it.toLong()).toString() in workoutDays }
                 )
@@ -331,7 +335,16 @@ class HealthViewModel @Inject constructor(
 
     init {
         com.example.loom.reminders.RestTimer.load(appContext)
-        viewModelScope.launch { repository.prepopulateSkincareProductsIfEmpty(); userPreferences.ensurePhaseStart() }
+        viewModelScope.launch {
+            repository.prepopulateSkincareProductsIfEmpty()
+            userPreferences.ensurePhaseStart()
+            // Once per exercise library version, so exercises the user deleted don't come back
+            if (userPreferences.exerciseLibraryVersion() < com.example.loom.data.local.entity.ExerciseCategory.LIBRARY_VERSION) {
+                repository.addMissingBuiltInExercises()
+                userPreferences.setExerciseLibraryVersion(com.example.loom.data.local.entity.ExerciseCategory.LIBRARY_VERSION)
+            }
+            repository.dropOrphanSkincareTicks(repository.getAllSkincareRoutines().first().mapTo(HashSet()) { it.name })
+        }
     }
 
     fun saveBioMetrics(weight: Float, height: Int, age: Int, gender: String, activity: String, goal: String, bodyFat: Float, dietType: String, phaseWeeks: Int, isCycling: Boolean) = viewModelScope.launch { userPreferences.saveBioMetrics(weight, height, age, gender, activity, goal, bodyFat, dietType, phaseWeeks, isCycling) }

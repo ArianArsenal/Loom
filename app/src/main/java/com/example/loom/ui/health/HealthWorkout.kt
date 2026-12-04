@@ -3,14 +3,6 @@ package com.example.loom.ui.health
 import com.example.loom.ui.home.components.loomChipColors
 import com.example.loom.data.local.entity.ExerciseCategory
 import androidx.compose.ui.semantics.heading
-import androidx.compose.material.icons.outlined.SportsMma
-import androidx.compose.material.icons.outlined.SportsGymnastics
-import androidx.compose.material.icons.outlined.SelfImprovement
-import androidx.compose.material.icons.outlined.Rowing
-import androidx.compose.material.icons.outlined.FitnessCenter
-import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
-import androidx.compose.material.icons.automirrored.outlined.DirectionsRun
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.animateContentSize
@@ -144,8 +136,6 @@ fun HealthWorkout(viewModel: HealthViewModel) {
     val todayExercises by viewModel.todayExercises.collectAsStateWithLifecycle()
     val allPresets by viewModel.allPresets.collectAsStateWithLifecycle()
     val messenger = LocalHealthMessenger.current
-    val templates by viewModel.exerciseTemplates.collectAsStateWithLifecycle()
-    val categoryByName = remember(templates) { templates.associate { it.name.lowercase() to ExerciseCategory.of(it.category) } }
 
     var showLogDialog by rememberSaveable { mutableStateOf(false) }
     var logTab by rememberSaveable { mutableIntStateOf(0) }
@@ -233,7 +223,6 @@ fun HealthWorkout(viewModel: HealthViewModel) {
                             ExerciseRow(
                                 exercise = exercise,
                                 viewModel = viewModel,
-                                category = categoryByName[exercise.exerciseName.lowercase()] ?: ExerciseCategory.OTHER,
                                 otherSetsLeft = todayExercises.filter { it.id != exercise.id }.sumOf { e -> WorkoutSets.of(e).count { !it.done } },
                                 onEdit = { editingExerciseId = exercise.id },
                                 onDelete = {
@@ -305,7 +294,7 @@ private fun RestTimerBar(viewModel: HealthViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, category: String, otherSetsLeft: Int, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, otherSetsLeft: Int, onEdit: () -> Unit, onDelete: () -> Unit) {
     val sets = remember(exercise.setLogJson, exercise.sets, exercise.reps, exercise.weight, exercise.weightListJson, exercise.isCompleted) { WorkoutSets.of(exercise) }
     var expanded by rememberSaveable(exercise.id) { mutableStateOf(false) }
     val prior by produceState<ExerciseStats?>(null, exercise.exerciseName) { value = viewModel.exerciseStats(exercise.exerciseName) }
@@ -345,8 +334,6 @@ private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, category
                 }
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(exerciseCategoryIcon(category), contentDescription = category, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
                         Text(
                             exercise.exerciseName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
@@ -521,28 +508,13 @@ private fun ExerciseFields(form: ExerciseForm, showErrors: Boolean) {
     }
 }
 
-/** Simple monochrome icon for a body part (see ExerciseCategory). */
-fun exerciseCategoryIcon(category: String): androidx.compose.ui.graphics.vector.ImageVector = when (ExerciseCategory.of(category)) {
-    ExerciseCategory.CHEST -> Icons.Outlined.FitnessCenter
-    ExerciseCategory.BACK -> Icons.Outlined.Rowing
-    ExerciseCategory.SHOULDERS -> Icons.Outlined.SportsGymnastics
-    ExerciseCategory.ARMS -> Icons.Outlined.SportsMma
-    ExerciseCategory.LEGS -> Icons.AutoMirrored.Outlined.DirectionsWalk
-    ExerciseCategory.CORE -> Icons.Outlined.SelfImprovement
-    ExerciseCategory.CARDIO -> Icons.AutoMirrored.Outlined.DirectionsRun
-    else -> Icons.Outlined.Category
-}
-
 /** Body-part chips: filter the list, or pick one in the edit dialog. */
 @Composable
 private fun CategoryChips(selected: String?, includeAll: Boolean, onSelect: (String?) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (includeAll) FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text("All") }, colors = loomChipColors())
         ExerciseCategory.ALL.forEach { c ->
-            FilterChip(
-                selected = selected == c, onClick = { onSelect(c) }, label = { Text(c) }, colors = loomChipColors(),
-                leadingIcon = { Icon(exerciseCategoryIcon(c), contentDescription = null, modifier = Modifier.size(18.dp)) }
-            )
+            FilterChip(selected = selected == c, onClick = { onSelect(c) }, label = { Text(c) }, colors = loomChipColors())
         }
     }
 }
@@ -626,11 +598,10 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
                     )
                 }
                 groups.forEach { (category, items) ->
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(exerciseCategoryIcon(category), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(category, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.semantics { heading() })
-                    }
+                    Text(
+                        category, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp).semantics { heading() }
+                    )
                     items.forEach { option ->
                         Text(
                             option.name,
@@ -642,7 +613,7 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
                                     onClick = { onPicked(option.name); expanded = false },
                                     onLongClick = { expanded = false; editingTemplateId = option.id }
                                 )
-                                .padding(start = 42.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+                                .padding(start = 28.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
                         )
                     }
                 }
