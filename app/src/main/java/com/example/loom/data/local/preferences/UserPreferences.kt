@@ -171,6 +171,15 @@ class UserPreferences @Inject constructor(private val context: Context) {
     }
     suspend fun saveSupplementCategories(json: String) { context.dataStore.edit { it[SUPPLEMENT_CATEGORIES] = json } }
 
+    /** Read-modify-write of the supplement list and categories in one step, so quick taps never lose a change. */
+    suspend fun editSupplements(transform: (roster: String, categories: String) -> Pair<String, String>) {
+        context.dataStore.edit { prefs ->
+            val (roster, categories) = transform(prefs[SUPPLEMENTS_ROSTER] ?: defaultSupplements, prefs[SUPPLEMENT_CATEGORIES] ?: defaultCategories)
+            prefs[SUPPLEMENTS_ROSTER] = roster
+            prefs[SUPPLEMENT_CATEGORIES] = categories
+        }
+    }
+
     suspend fun toggleHealthCardVisibility(cardName: String, isVisible: Boolean) {
         context.dataStore.edit { preferences ->
             val currentJson = preferences[HIDDEN_HEALTH_CARDS] ?: "[]"

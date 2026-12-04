@@ -50,10 +50,7 @@ fun SupplementItem.isScheduledOn(date: LocalDate): Boolean {
     return when (recurrenceType) {
         "DAILY" -> true
         "SPECIFIC_DAYS" -> recurrenceValue.contains(date.dayOfWeek.name.take(3), ignoreCase = true)
-        "INTERVAL" -> {
-            val interval = recurrenceValue.toIntOrNull()?.takeIf { it > 0 } ?: 1 // "0" would divide by zero
-            (date.toEpochDay() % interval) == 0L
-        }
+        "INTERVAL" -> SupplementInterval.isDue(recurrenceValue, date)
         else -> true
     }
 }
@@ -143,7 +140,8 @@ class HealthViewModel @Inject constructor(
     val todayScheduledSupplements: StateFlow<List<SupplementItem>> = combine(supplementsRoster, DateUtils.todayDateIdFlow) { roster, todayId ->
         // Logical today (respects the rollover hour) and re-evaluated when the day changes
         val today = LocalDate.parse(todayId)
-        roster.filter { it.isScheduledOn(today) }.sortedBy { it.timeOfUse }
+        // In the order they are taken through the day, not alphabetically
+        roster.filter { it.isScheduledOn(today) }.sortedWith(compareBy<SupplementItem> { supplementTimeRank(it.timeOfUse) }.thenBy { it.name.lowercase() })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
 
@@ -202,11 +200,15 @@ class HealthViewModel @Inject constructor(
                         val goal = r?.waterGoalMl?.takeIf { it > 0 } ?: waterGoal
                         goal > 0 && (r?.waterIntakeMl ?: 0) >= goal
                     }, from, today),
-                    supplements = StreakCalculator.compute({ d ->
-                        val scheduled = roster.filter { it.isScheduledOn(d) }.map { it.id }
-                        if (scheduled.isEmpty()) null
-                        else com.example.loom.data.repository.decodeList<String>(byDate[d.toString()]?.completedSupplementsJson).containsAll(scheduled)
-                    }, from, today),
+                    supplements = run {
+                        // Items never taken in this period (e.g. just added) don't rewrite past days
+                        val everTaken = records.flatMapTo(HashSet()) { com.example.loom.data.repository.decodeList<String>(it.completedSupplementsJson) }
+                        StreakCalculator.compute({ d ->
+                            val scheduled = roster.filter { it.isScheduledOn(d) }.map { it.id }.filter { d == today || it in everTaken }
+                            if (scheduled.isEmpty()) null
+                            else com.example.loom.data.repository.decodeList<String>(byDate[d.toString()]?.completedSupplementsJson).containsAll(scheduled)
+                        }, from, today)
+                    },
                     skincare = StreakCalculator.compute({ d ->
                         com.example.loom.data.repository.decodeList<String>(byDate[d.toString()]?.completedSkincareRoutinesJson).isNotEmpty()
                     }, from, today),
@@ -217,49 +219,53 @@ class HealthViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Streaks())
 
+    private fun decodeRoster(json: String): List<SupplementItem> = try { jsonParser.decodeFromString(json) } catch (_: Exception) { emptyList() }
+    private fun decodeCategories(json: String): List<String> = try { jsonParser.decodeFromString(json) } catch (_: Exception) { listOf("Supplement", "Medication", "Pre-workout") }
+    private fun editRoster(transform: (List<SupplementItem>) -> List<SupplementItem>) = viewModelScope.launch {
+        userPreferences.editSupplements { roster, categories -> Json.encodeToString(transform(decodeRoster(roster))) to categories }
+    }
+
     fun saveCategory(categoryName: String) = viewModelScope.launch {
-        val current = supplementCategories.value.toMutableList()
-        if (!current.contains(categoryName)) {
-            current.add(categoryName)
-            userPreferences.saveSupplementCategories(Json.encodeToString(current))
+        val clean = categoryName.trim()
+        userPreferences.editSupplements { roster, categories ->
+            val list = decodeCategories(categories)
+            roster to if (clean.isEmpty() || list.any { it.equals(clean, ignoreCase = true) }) categories else Json.encodeToString(list + clean)
         }
     }
 
+    /** Removes a category; its items move to "Other" instead of pointing at a category that no longer exists. */
     fun deleteCategory(categoryName: String) = viewModelScope.launch {
-        val current = supplementCategories.value.toMutableList()
-        current.remove(categoryName)
-        userPreferences.saveSupplementCategories(Json.encodeToString(current))
+        userPreferences.editSupplements { roster, categories ->
+            val items = decodeRoster(roster)
+            val moved = items.map { if (it.category == categoryName) it.copy(category = "Other") else it }
+            val list = decodeCategories(categories) - categoryName
+            val needsOther = moved.any { it.category == "Other" } && "Other" !in list
+            Json.encodeToString(moved) to Json.encodeToString(if (needsOther) list + "Other" else list)
+        }
     }
 
     fun toggleSupplement(id: String) = viewModelScope.launch {
         repository.editRecord { it.copy(completedSupplementsJson = toggleJsonId(it.completedSupplementsJson, id)) }
     }
 
-    // --- NEW: Toggle active state of a supplement ---
-    fun toggleSupplementActive(item: SupplementItem) = viewModelScope.launch {
-        val current = supplementsRoster.value.toMutableList()
-        val index = current.indexOfFirst { it.id == item.id }
-
-        if (index >= 0) {
-            current[index] = current[index].copy(isActive = !current[index].isActive)
-        } else {
-            current.add(item.copy(id = UUID.randomUUID().toString(), isActive = true))
-        }
-        userPreferences.saveSupplementsRoster(Json.encodeToString(current))
+    /** Turns an item of the stack on or off; a suggestion from the list is added as the user's own item. */
+    fun toggleSupplementActive(item: SupplementItem) = editRoster { list ->
+        val index = list.indexOfFirst { it.id == item.id }
+        if (index >= 0) list.toMutableList().also { it[index] = it[index].copy(isActive = !it[index].isActive) }
+        else list + item.copy(id = UUID.randomUUID().toString(), isActive = true)
     }
 
-    fun saveSupplementItem(item: SupplementItem) = viewModelScope.launch {
-        val current = supplementsRoster.value.toMutableList()
-        val index = current.indexOfFirst { it.id == item.id }
-        if (index >= 0) current[index] = item else current.add(item)
-        userPreferences.saveSupplementsRoster(Json.encodeToString(current))
+    fun saveSupplementItem(item: SupplementItem) = editRoster { list ->
+        val clean = item.copy(name = item.name.trim(), dosage = item.dosage.trim())
+        if (list.any { it.id == clean.id }) list.map { if (it.id == clean.id) clean else it } else list + clean
     }
 
     fun deleteSupplementItem(id: String) = viewModelScope.launch {
-        val current = supplementsRoster.value.filter { it.id != id }
-        userPreferences.saveSupplementsRoster(Json.encodeToString(current))
+        userPreferences.editSupplements { roster, categories -> Json.encodeToString(decodeRoster(roster).filter { it.id != id }) to categories }
         repository.editRecord { it.copy(completedSupplementsJson = removeJsonIds(it.completedSupplementsJson, listOf(id))) }
     }
+
+    fun restoreSupplementItem(item: SupplementItem) = editRoster { list -> if (list.any { it.id == item.id }) list else list + item }
 
     fun toggleCardVisibility(cardName: String, isVisible: Boolean) = viewModelScope.launch { userPreferences.toggleHealthCardVisibility(cardName, isVisible) }
     fun deleteDailyWeight() = viewModelScope.launch { repository.editRecord { it.copy(weightLogKg = 0f) } }
@@ -393,5 +399,58 @@ class HealthViewModel @Inject constructor(
         com.example.loom.reminders.ReminderScheduler.rescheduleAll(appContext, userPreferences)
     }
     fun logSleep(hours: Float, rating: Int) = viewModelScope.launch { repository.editRecord { it.copy(sleepHours = hours, sleepRating = rating) } }
-    fun logMeasurements(measurements: Map<String, Float>) = viewModelScope.launch { repository.editRecord { it.copy(measurementsJson = Json.encodeToString(measurements)) } }
+
+    // --- Body measurements: every day that has some, newest values shown with their change ---
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val measurementHistory: StateFlow<List<Pair<LocalDate, Map<String, Float>>>> = DateUtils.todayDateIdFlow
+        .flatMapLatest { t -> val today = LocalDate.parse(t); repository.getRecordsBetween(today.minusDays(730), today) }
+        .map { records ->
+            records.mapNotNull { r ->
+                val m = try { jsonParser.decodeFromString<Map<String, Float>>(r.measurementsJson.ifBlank { "{}" }) } catch (_: Exception) { emptyMap() }
+                if (m.isEmpty()) null else LocalDate.parse(r.dateId) to m
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Updates today's measurements: a value sets that field, null removes it (other fields stay). */
+    fun logMeasurements(values: Map<String, Float?>) = viewModelScope.launch {
+        repository.editRecord { r ->
+            val current = try { jsonParser.decodeFromString<Map<String, Float>>(r.measurementsJson.ifBlank { "{}" }) } catch (_: Exception) { emptyMap() }
+            val merged = current.toMutableMap().apply { values.forEach { (k, v) -> if (v == null) remove(k) else put(k, v) } }
+            r.copy(measurementsJson = Json.encodeToString(merged.toMap()))
+        }
+    }
+
+    // --- Fasting history ---
+    val fastingSessions: StateFlow<List<FastingSession>> = repository.getFastingSessions().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val fastingStreak: StateFlow<Streak> = combine(fastingSessions, DateUtils.todayDateIdFlow) { s, t -> FastingMath.streak(s, LocalDate.parse(t)) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Streak())
+
+    /** Ends the running fast and keeps it in the history. */
+    fun endFast() = viewModelScope.launch {
+        val start = userPreferences.fastingStartTimeFlow.first()
+        val goal = userPreferences.fastingGoalHoursFlow.first()
+        val now = System.currentTimeMillis()
+        if (start in 1 until now) repository.insertFastingSession(FastingSession(startMillis = start, endMillis = now, goalHours = goal))
+        userPreferences.setFastingState(false, 0L, goal)
+        com.example.loom.reminders.ReminderScheduler.rescheduleAll(appContext, userPreferences)
+    }
+
+    /** Stops the running fast without keeping it (started by mistake). */
+    fun discardFast() = toggleFasting(false, fastingGoalHours.value)
+
+    fun setFastingGoal(hours: Int) = viewModelScope.launch {
+        userPreferences.setFastingState(userPreferences.isFastingFlow.first(), userPreferences.fastingStartTimeFlow.first(), hours)
+        com.example.loom.reminders.ReminderScheduler.rescheduleAll(appContext, userPreferences)
+    }
+
+    /** Moves the start of the running fast (e.g. "I stopped eating at 20:00"); never into the future. */
+    fun setFastingStart(millis: Long) = viewModelScope.launch {
+        userPreferences.setFastingState(true, millis.coerceAtMost(System.currentTimeMillis()), userPreferences.fastingGoalHoursFlow.first())
+        com.example.loom.reminders.ReminderScheduler.rescheduleAll(appContext, userPreferences)
+    }
+
+    fun deleteFastingSession(session: FastingSession) = viewModelScope.launch { repository.deleteFastingSession(session) }
+    fun restoreFastingSession(session: FastingSession) = viewModelScope.launch { repository.insertFastingSession(session) }
 }
