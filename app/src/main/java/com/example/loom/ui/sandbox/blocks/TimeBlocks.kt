@@ -143,8 +143,8 @@ fun TimerBlockRenderer(
         Spacer(Modifier.height(12.dp))
 
         Row(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)).padding(4.dp)) {
-            TextButton(onClick = { isWorkMode = true; timeLeft = 25 * 60; isRunning = false }, modifier = Modifier.background(if (isWorkMode) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))) { Text("Work", color = if (isWorkMode) Color.White else Color.Gray) }
-            TextButton(onClick = { isWorkMode = false; timeLeft = 5 * 60; isRunning = false }, modifier = Modifier.background(if (!isWorkMode) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))) { Text("Break", color = if (!isWorkMode) Color.White else Color.Gray) }
+            TextButton(onClick = { isWorkMode = true; timeLeft = 25 * 60; isRunning = false }, modifier = Modifier.background(if (isWorkMode) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))) { Text("Work", color = if (isWorkMode) MaterialTheme.colorScheme.onPrimary else Color.Gray) }
+            TextButton(onClick = { isWorkMode = false; timeLeft = 5 * 60; isRunning = false }, modifier = Modifier.background(if (!isWorkMode) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))) { Text("Break", color = if (!isWorkMode) MaterialTheme.colorScheme.onPrimary else Color.Gray) }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -157,7 +157,7 @@ fun TimerBlockRenderer(
         Spacer(Modifier.height(16.dp))
 
         IconButton(onClick = { isRunning = !isRunning }, modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) {
-            Icon(if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/Pause", tint = Color.White)
+            Icon(if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow, if (isRunning) "Pause" else "Start", tint = MaterialTheme.colorScheme.onPrimary)
         }
 
         Spacer(modifier = Modifier.height(24.dp))

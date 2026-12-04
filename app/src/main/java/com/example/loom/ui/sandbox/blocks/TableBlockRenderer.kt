@@ -209,9 +209,13 @@ fun TableBlockRenderer(
         }
     }
 
-    if (cellOptionsTarget != null) {
-        val (r, c) = cellOptionsTarget!!
-        val currentCell = parseCell(block.tableData[r][c])
+    // The table can change under the open dialog (undo, a row removed): close it instead of crashing
+    val target = cellOptionsTarget
+    val targetCell = target?.let { (r, c) -> block.tableData.getOrNull(r)?.getOrNull(c) }
+    if (target != null && targetCell == null) cellOptionsTarget = null
+    if (target != null && targetCell != null) {
+        val (r, c) = target
+        val currentCell = parseCell(targetCell)
         var showColorWheel by remember { mutableStateOf(false) }
 
         AlertDialog(

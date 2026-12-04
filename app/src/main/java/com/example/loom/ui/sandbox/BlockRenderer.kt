@@ -63,7 +63,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -415,11 +418,13 @@ fun BlockRenderer(
                     BlockType.HEADING_3 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                     BlockType.HEADING_4 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                     BlockType.QUOTE -> MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onBackground, fontSize = 18.sp)
-                    BlockType.CALLOUT -> MaterialTheme.typography.bodyLarge.copy(color = Color(0xFF1B5E20))
+                    BlockType.CALLOUT -> MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
                     BlockType.TOGGLE -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                     BlockType.TODO -> MaterialTheme.typography.bodyLarge.copy(color = if (block.isChecked) Color.Gray else MaterialTheme.colorScheme.onBackground, textDecoration = if (block.isChecked) TextDecoration.LineThrough else null)
                     else -> MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onBackground)
-                }
+                }.copy(textDirection = TextDirection.Content)
+                // A Persian line puts its bullet, number, checkbox or quote bar on the right
+                val paragraphRtl = remember(textState.text) { isRtlText(textState.text) }
 
                 val calloutBaseColor = try {
                     if (block.secondaryContent.isNotEmpty()) Color(block.secondaryContent.toColorInt())
@@ -442,6 +447,7 @@ fun BlockRenderer(
                             .padding(vertical = if (block.type == BlockType.QUOTE || block.type == BlockType.CALLOUT) 4.dp else 0.dp)
                             .shadow(shadowElevation, shape, ambientColor = spotShadowColor, spotColor = spotShadowColor)
                     ) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides if (paragraphRtl) LayoutDirection.Rtl else LocalLayoutDirection.current) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .then(if (block.type == BlockType.QUOTE) Modifier.height(IntrinsicSize.Min) else Modifier)
@@ -463,7 +469,7 @@ fun BlockRenderer(
                                 BlockType.TODO -> {
                                     Icon(
                                         imageVector = if (block.isChecked) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                        contentDescription = null,
+                                        contentDescription = if (block.isChecked) "Done" else "Not done",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(22.dp).padding(end = 8.dp).clickable(enabled = !isReadOnly) { onUpdate(currentBlock.copy(isChecked = !currentBlock.isChecked)) }
                                     )
@@ -480,7 +486,7 @@ fun BlockRenderer(
                                 BlockType.TOGGLE -> {
                                     Icon(
                                         imageVector = if (block.isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
+                                        contentDescription = if (block.isExpanded) "Collapse" else "Expand",
                                         modifier = Modifier.size(24.dp).clickable { onUpdate(currentBlock.copy(isExpanded = !block.isExpanded)) }
                                     )
                                 }
@@ -511,6 +517,7 @@ fun BlockRenderer(
                                     Icon(Icons.Default.MoreVert, "Change Color", tint = calloutBaseColor)
                                 }
                             }
+                        }
                         }
                     }
 

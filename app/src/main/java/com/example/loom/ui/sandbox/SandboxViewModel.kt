@@ -35,6 +35,10 @@ class SandboxViewModel @Inject constructor(
     val isBiometricEnabled: StateFlow<Boolean> = userPreferences.biometricEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    val dates: StateFlow<SpacesDates> = kotlinx.coroutines.flow.combine(userPreferences.weekStartFlow, userPreferences.calendarSystemFlow) { start, system ->
+        SpacesDates(runCatching { java.time.DayOfWeek.valueOf(start) }.getOrDefault(java.time.DayOfWeek.SUNDAY), system == "Jalali")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SpacesDates())
+
     // Decoding every block's JSON is heavy: keep it off the main thread
     val allSpaces: StateFlow<List<SandboxSpace>> = sandboxDao.getActiveSpaces()
         .map { entities -> entities.map { it.toDomainModel() } }

@@ -69,6 +69,15 @@ private val trashDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
 
 private val globalGson = Gson()
 
+/** "Dec 4, 2026 • 9:55 pm", or with the Persian calendar "۱۳ آذر ۱۴۰۵ • 9:55 pm" (kept in its own right-to-left run). */
+private fun spaceDateLabel(millis: Long, jalali: Boolean, withTime: Boolean): String {
+    if (!jalali) return (if (withTime) hubDateFormatter else trashDateFormatter).get()?.format(Date(millis)) ?: ""
+    val date = java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    val j = com.example.loom.util.Jalali.fromGregorian(date)
+    val persian = "\u2067" + com.example.loom.util.Jalali.persianDigits("${j.day} ${com.example.loom.util.Jalali.monthNames[j.month - 1]} ${j.year}") + "\u2069"
+    return if (withTime) "$persian • ${com.example.loom.ui.home.components.formatClock(millis)}" else persian
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("DiscouragedApi", "KotlinConstantConditions")
 @Composable
@@ -94,6 +103,7 @@ fun SandboxHubScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val dates = LocalSpacesDates.current
 
     // Deleting for good always asks first; moving to the trash can be undone
     var confirmDeleteSpace by remember { mutableStateOf<SandboxSpace?>(null) }
@@ -291,10 +301,10 @@ fun SandboxHubScreen(
                                                     Icon(Icons.Default.Lock, "Private", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                                                     Spacer(Modifier.width(4.dp))
                                                 }
-                                                Text(space.title.ifBlank { "Untitled Space" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(space.title.ifBlank { "Untitled Space" }, style = MaterialTheme.typography.titleLarge.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
 
-                                            val dateStr = hubDateFormatter.get()?.format(Date(space.updatedAt)) ?: ""
+                                            val dateStr = spaceDateLabel(space.updatedAt, dates.jalali, withTime = true)
                                             Text("Last edited: $dateStr", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
 
                                             if (space.tags.isNotEmpty()) {
@@ -422,8 +432,8 @@ fun SandboxHubScreen(
                                         Spacer(modifier = Modifier.width(16.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(space.title.ifBlank { "Untitled Space" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            val dateStr = trashDateFormatter.get()?.format(Date(space.updatedAt)) ?: ""
-                                            Text("Deleted Space: $dateStr", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                                            val dateStr = spaceDateLabel(space.deletedAt.takeIf { it > 0 } ?: space.updatedAt, dates.jalali, withTime = false)
+                                            Text("Deleted: $dateStr", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
                                         }
 
                                         var showTrashMenu by remember { mutableStateOf(false) }

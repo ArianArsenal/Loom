@@ -124,6 +124,8 @@ fun SandboxMainScreen(
         }
     }
 
+    val dates by viewModel.dates.collectAsStateWithLifecycle()
+    androidx.compose.runtime.CompositionLocalProvider(LocalSpacesDates provides dates) {
     if (currentRoute == SandboxRoute.HUB) {
         // Full spaces (with blocks) are only needed for hub search/cloning, so only collected here
         val allSpaces by viewModel.allSpaces.collectAsStateWithLifecycle()
@@ -164,5 +166,6 @@ fun SandboxMainScreen(
                 spaceBackstack = emptyList()
             }
         }
+    }
     }
 }

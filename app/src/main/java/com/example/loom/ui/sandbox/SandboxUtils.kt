@@ -304,3 +304,19 @@ fun buildTree(domainBlocks: List<SandboxBlock>, rawEntities: List<SandboxBlockEn
 
     return build(parentId)
 }
+
+/** The app's date settings, for blocks that show dates (week start, Persian calendar). */
+data class SpacesDates(val weekStart: java.time.DayOfWeek = java.time.DayOfWeek.SUNDAY, val jalali: Boolean = false)
+
+val LocalSpacesDates = androidx.compose.runtime.staticCompositionLocalOf { SpacesDates() }
+
+/** True when the first letter with a direction is Persian/Arabic/Hebrew, so the paragraph reads right to left. */
+fun isRtlText(text: CharSequence): Boolean {
+    for (ch in text) {
+        when (Character.getDirectionality(ch)) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+        }
+    }
+    return false
+}

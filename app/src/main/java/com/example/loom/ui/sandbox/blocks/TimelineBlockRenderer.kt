@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -766,8 +767,12 @@ fun TimelineBlockRenderer(
                                 }
                             }
 
+                            // Parsed once per change, not on every frame
+                            val metas = remember(currentBlock.children) {
+                                currentBlock.children.associate { it.id to (try { Json.decodeFromString<TimelineCardMeta>(it.secondaryContent) } catch (_: Exception) { TimelineCardMeta() }) }
+                            }
                             currentBlock.children.forEach { childCard ->
-                                val meta = try { Json.decodeFromString<TimelineCardMeta>(childCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() }
+                                val meta = metas[childCard.id] ?: TimelineCardMeta()
                                 val cardStartTotalMin = meta.startTimeMin
                                 val visibleStartMin = settings.startHour * 60
 
@@ -787,7 +792,7 @@ fun TimelineBlockRenderer(
                                             .background(cardColor, RoundedCornerShape(8.dp))
                                             .clickable { activeCanvasCardId = childCard.id }
                                     ) {
-                                        Text(text = childCard.content.replace("\u200B", ""), style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(6.dp), maxLines = 1)
+                                        Text(text = childCard.content.replace("\u200B", ""), style = MaterialTheme.typography.labelSmall, color = if (cardColor.luminance() > 0.55f) Color.Black else Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(6.dp), maxLines = 1)
                                     }
                                 }
                             }

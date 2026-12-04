@@ -63,7 +63,9 @@ import androidx.core.graphics.toColorInt // --- FIX: Fast string parsing ---
 import com.example.loom.data.models.BlockType
 import com.example.loom.data.models.SandboxBlock
 import com.example.loom.data.models.SandboxSpace
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.InputStreamReader
 import java.util.UUID
 
@@ -160,12 +162,13 @@ fun NotionCanvasScreen(
     val latestSpace by rememberUpdatedState(space)
     LaunchedEffect(currentSpaceId) {
         snapshotFlow { listOf(title, spaceIcon, bannerUrl, isPrivate) to blocks.toList() }
-            .collect { (_, currentBlocks) ->
+            .collect { (header, currentBlocks) ->
                 val saved = latestSpace
                 if (saved.id != currentSpaceId) return@collect
-                val cleaned = cleanBlocksForDB(currentBlocks)
-                if (title != saved.title || spaceIcon != saved.icon || bannerUrl != saved.bannerUrl || isPrivate != saved.isPrivate || cleaned != saved.blocks) {
-                    onSave(saved.copy(title = title, icon = spaceIcon, bannerUrl = bannerUrl, isPrivate = isPrivate, updatedAt = System.currentTimeMillis(), blocks = cleaned))
+                val cleaned = withContext(Dispatchers.Default) { cleanBlocksForDB(currentBlocks).takeIf { it != saved.blocks } }
+                val (t, i, b, p) = header
+                if (t != saved.title || i != saved.icon || b != saved.bannerUrl || p != saved.isPrivate || cleaned != null) {
+                    onSave(saved.copy(title = t as String, icon = i as String, bannerUrl = b as String, isPrivate = p as Boolean, updatedAt = System.currentTimeMillis(), blocks = cleaned ?: saved.blocks))
                 }
             }
     }
@@ -365,7 +368,7 @@ fun NotionCanvasScreen(
                         .border(4.dp, MaterialTheme.colorScheme.background, RoundedCornerShape(24.dp))
                         .shadow(if (bannerUrl.isNotEmpty()) 8.dp else 0.dp, RoundedCornerShape(24.dp), spotColor = Color.Black.copy(alpha = 0.1f))
                         .clip(RoundedCornerShape(24.dp))
-                        .clickable { showIconPicker = true },
+                        .clickable(onClickLabel = "Change icon") { showIconPicker = true },
                     contentAlignment = Alignment.Center
                 ) {
                     AnimatedContent(targetState = isCustomIcon, label = "IconTransition") { custom ->
@@ -399,7 +402,7 @@ fun NotionCanvasScreen(
                 BasicTextField(
                     value = title,
                     onValueChange = { title = it },
-                    textStyle = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground, fontSize = 42.sp, letterSpacing = (-1).sp),
+                    textStyle = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground, fontSize = 42.sp, letterSpacing = (-1).sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     decorationBox = { innerTextField ->
                         Box {
@@ -885,6 +888,7 @@ fun SpaceIconPicker(
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = selectedIconName.isNotBlank(),
                     onClick = {
                         val hexColor = String.format("#%06X", (0xFFFFFF and selectedColor.toArgb()))
                         onIconSelected("$selectedIconName|$hexColor")

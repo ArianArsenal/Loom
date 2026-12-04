@@ -1,5 +1,6 @@
 package com.example.loom.ui.sandbox.blocks
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import android.content.Intent
 import android.media.MediaPlayer
@@ -186,6 +187,18 @@ fun VideoBlockRenderer(
             decorationBox = placeholderUI
         )
     }
+}
+
+/** Renders a PDF page sharp enough for the screen: at most twice its size and never wider than [maxWidthPx]. */
+private fun renderPdfPage(page: android.graphics.pdf.PdfRenderer.Page, maxWidthPx: Int): android.graphics.Bitmap {
+    val scale = minOf(2f, maxWidthPx.coerceAtLeast(1).toFloat() / page.width.coerceAtLeast(1))
+    val w = (page.width * scale).toInt().coerceAtLeast(1)
+    val h = (page.height * scale).toInt().coerceAtLeast(1)
+    val bitmap = createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(android.graphics.Color.WHITE)
+    val matrix = android.graphics.Matrix().apply { setScale(scale, scale) }
+    page.render(bitmap, null, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+    return bitmap
 }
 
 /** Recordings cut short by the block leaving the screen, waiting to be attached to their block. */
@@ -464,9 +477,7 @@ fun FileBlockRenderer(
                             if (renderer.pageCount > 0) {
                                 isPdf = true
                                 renderer.openPage(0).use { page ->
-                                    val bitmap = createBitmap(page.width * 2, page.height * 2, android.graphics.Bitmap.Config.ARGB_8888)
-                                    page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                    pdfBitmap = bitmap
+                                    pdfBitmap = renderPdfPage(page, context.resources.displayMetrics.widthPixels)
                                 }
                             }
                         }
@@ -570,8 +581,8 @@ fun FileBlockRenderer(
                             val descriptor = pfd
                             pdfRenderer = null
                             pageCount = 0
-                            // Close only after any in-flight page render has finished
-                            kotlinx.coroutines.runBlocking {
+                            // Close only after any in-flight page render has finished, without blocking the screen
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                                 renderLock.withLock {
                                     try { renderer?.close() } catch (_: Exception) {}
                                     try { descriptor?.close() } catch (_: Exception) {}
@@ -591,9 +602,7 @@ fun FileBlockRenderer(
                                             renderLock.withLock {
                                                 val renderer = pdfRenderer ?: return@withLock
                                                 renderer.openPage(index).use { page ->
-                                                    val bitmap = createBitmap(page.width * 2, page.height * 2, android.graphics.Bitmap.Config.ARGB_8888)
-                                                    page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                                    pageBitmap = bitmap
+                                                    pageBitmap = renderPdfPage(page, context.resources.displayMetrics.widthPixels)
                                                 }
                                             }
                                         } catch (_: Exception) {}

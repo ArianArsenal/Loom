@@ -81,7 +81,17 @@ fun CalendarBlockRenderer(
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { currentMonth = currentMonth.minusMonths(1) }) { Icon(Icons.Default.ChevronLeft, "Prev") }
-                Text("${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                val jalaliTitle = if (com.example.loom.ui.sandbox.LocalSpacesDates.current.jalali) {
+                    val a = com.example.loom.util.Jalali.fromGregorian(currentMonth.atDay(1))
+                    val b = com.example.loom.util.Jalali.fromGregorian(currentMonth.atEndOfMonth())
+                    val names = com.example.loom.util.Jalali.monthNames
+                    // Persian text in its own right-to-left run, so it keeps its order next to English
+                    "\u2067" + com.example.loom.util.Jalali.persianDigits(if (a.month == b.month) "${names[a.month - 1]} ${a.year}" else "${names[a.month - 1]}–${names[b.month - 1]} ${b.year}") + "\u2069"
+                } else null
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    if (jalaliTitle != null) Text(jalaliTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) { Icon(Icons.Default.ChevronRight, "Next") }
 
@@ -98,15 +108,19 @@ fun CalendarBlockRenderer(
                 }
             }
 
+            // Week starts and day names follow the app's date settings
+            val dates = com.example.loom.ui.sandbox.LocalSpacesDates.current
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").forEach {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = Color.Gray, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                (0L until 7L).map { dates.weekStart.plus(it) }.forEach { day ->
+                    val label = if (dates.jalali) persianWeekdayLetter(day) else day.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = Color.Gray, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 }
             }
             Spacer(Modifier.height(8.dp))
 
             val daysInMonth = currentMonth.lengthOfMonth()
-            val firstDayOfWeek = currentMonth.atDay(1).dayOfWeek.value
+            // Column (1-7) of the 1st, counted from the chosen first day of the week
+            val firstDayOfWeek = ((currentMonth.atDay(1).dayOfWeek.value - dates.weekStart.value + 7) % 7) + 1
 
             var dayCounter = 1
             for (row in 0..5) {
@@ -318,4 +332,14 @@ fun CalendarBlockRenderer(
             )
         }
     }
+}
+/** One-letter Persian weekday names (ش = Saturday ... ج = Friday). */
+private fun persianWeekdayLetter(day: java.time.DayOfWeek): String = when (day) {
+    java.time.DayOfWeek.SATURDAY -> "ش"
+    java.time.DayOfWeek.SUNDAY -> "ی"
+    java.time.DayOfWeek.MONDAY -> "د"
+    java.time.DayOfWeek.TUESDAY -> "س"
+    java.time.DayOfWeek.WEDNESDAY -> "چ"
+    java.time.DayOfWeek.THURSDAY -> "پ"
+    java.time.DayOfWeek.FRIDAY -> "ج"
 }
