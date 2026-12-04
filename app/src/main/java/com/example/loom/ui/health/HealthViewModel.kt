@@ -1,5 +1,7 @@
 package com.example.loom.ui.health
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.loom.data.local.dao.SandboxDao
@@ -14,11 +16,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -64,9 +63,10 @@ class HealthViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     private val repository: TrackerRepository,
     private val foodShortcuts: com.example.loom.data.food.FoodShortcuts,
+    private val foodLogger: com.example.loom.data.food.FoodLogger,
     private val userPreferences: UserPreferences,
     private val sandboxDao: SandboxDao
-) : ViewModel() {
+) : ViewModel(), com.example.loom.ui.food.MealLogging {
 
     // --- NEW: Lenient Parser so old JSON backups don't crash when adding new fields ---
     private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -190,7 +190,8 @@ class HealthViewModel @Inject constructor(
                 supplementsRoster
             ) { records, exercises, waterGoal, roster ->
                 val byDate = records.associateBy { it.dateId }
-                val workoutDays = exercises.mapTo(HashSet()) { it.dateId }
+                // Only workouts actually done count; planned routine rows don't
+                val workoutDays = exercises.filter { WorkoutSets.doneSets(it).isNotEmpty() }.mapTo(HashSet()) { it.dateId }
                 Streaks(
                     workout = StreakCalculator.compute({ d -> d.toString() in workoutDays }, from, today),
                     water = StreakCalculator.compute({ d -> (byDate[d.toString()]?.waterIntakeMl ?: 0) >= waterGoal && waterGoal > 0 }, from, today),
@@ -268,17 +269,27 @@ class HealthViewModel @Inject constructor(
     val completedSkincareRoutines: StateFlow<List<String>> = todayRecord.map { try { jsonParser.decodeFromString<List<String>>(it?.completedSkincareRoutinesJson ?: "[]") } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val completedSkincareSteps: StateFlow<List<String>> = todayRecord.map { try { jsonParser.decodeFromString<List<String>>(it?.completedSkincareStepsJson ?: "[]") } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // --- Log Meal (same dialog and logging as Home) ---
     private val _foodSearchQuery = MutableStateFlow("")
-    val foodSearchQuery: StateFlow<String> = _foodSearchQuery.asStateFlow()
-
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val searchedFoodItems: StateFlow<List<FoodItem>> = _foodSearchQuery.debounce(300.milliseconds).flatMapLatest { query -> if (query.isBlank()) foodShortcuts.quickFoods() else repository.searchFoodItems(query) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    override val foodSearch: StateFlow<Pair<String, List<FoodItem>>> = _foodSearchQuery.debounce(300.milliseconds)
+        .flatMapLatest { foodLogger.search(it) }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "" to emptyList())
+    private val _selectedFoodVariants = MutableStateFlow<List<FoodItem>>(emptyList())
+    override val selectedFoodVariants: StateFlow<List<FoodItem>> = _selectedFoodVariants.asStateFlow()
+    override fun updateFoodSearchQuery(query: String) { _foodSearchQuery.value = query }
+    override fun fetchFoodVariants(foodName: String) { viewModelScope.launch { _selectedFoodVariants.value = foodLogger.variants(foodName) } }
+    override fun clearFoodVariants() { _selectedFoodVariants.value = emptyList() }
+    override fun logFoodItem(food: FoodItem, servings: Float) { viewModelScope.launch { foodLogger.logFood(food, servings) } }
+    override fun logManualMeal(name: String, cals: Int, pro: Int, carbs: Int, fats: Int) { viewModelScope.launch { foodLogger.logManual(name, cals, pro, carbs, fats) } }
+    override fun addFoodItemToPantry(food: FoodItem) { viewModelScope.launch { foodLogger.addToPantry(food) } }
+    override fun deleteFoodFromPantry(food: FoodItem) { viewModelScope.launch { foodLogger.deleteFromPantry(food) } }
+    fun changeMealServings(log: ConsumedFoodLog, servings: Float) = viewModelScope.launch { foodLogger.changeServings(log, servings) }
+    fun restoreMeal(log: ConsumedFoodLog) = viewModelScope.launch { foodLogger.restore(log) }
 
-    fun updateFoodSearchQuery(query: String) { _foodSearchQuery.value = query }
-
-    val favoriteFoods: StateFlow<Set<String>> = foodShortcuts.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    override val favoriteFoods: StateFlow<Set<String>> = foodShortcuts.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val mealTemplates: StateFlow<List<com.example.loom.data.food.MealTemplate>> = foodShortcuts.templates.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    fun toggleFavoriteFood(name: String) = viewModelScope.launch { foodShortcuts.toggleFavorite(name) }
+    override fun toggleFavoriteFood(name: String) { viewModelScope.launch { foodShortcuts.toggleFavorite(name) } }
     fun copyYesterdaysMeals(onDone: (Int) -> Unit) = viewModelScope.launch {
         onDone(foodShortcuts.copyMeals(DateUtils.getLogicalToday().minusDays(1).toString()))
     }
@@ -286,7 +297,10 @@ class HealthViewModel @Inject constructor(
     fun applyMealTemplate(template: com.example.loom.data.food.MealTemplate) = viewModelScope.launch { foodShortcuts.applyTemplate(template) }
     fun deleteMealTemplate(name: String) = viewModelScope.launch { foodShortcuts.deleteTemplate(name) }
 
-    init { viewModelScope.launch { repository.prepopulateSkincareProductsIfEmpty(); userPreferences.ensurePhaseStart() } }
+    init {
+        com.example.loom.reminders.RestTimer.load(appContext)
+        viewModelScope.launch { repository.prepopulateSkincareProductsIfEmpty(); userPreferences.ensurePhaseStart() }
+    }
 
     fun saveBioMetrics(weight: Float, height: Int, age: Int, gender: String, activity: String, goal: String, bodyFat: Float, dietType: String, phaseWeeks: Int, isCycling: Boolean) = viewModelScope.launch { userPreferences.saveBioMetrics(weight, height, age, gender, activity, goal, bodyFat, dietType, phaseWeeks, isCycling) }
     fun logDailyWeight(weightKg: Float) = viewModelScope.launch {
@@ -296,21 +310,56 @@ class HealthViewModel @Inject constructor(
     fun saveDefaultWaterIncrement(ml: Int) = viewModelScope.launch { userPreferences.saveDefaultWaterIncrement(ml) }
     fun selectDefaultContainer(container: WaterContainer) = viewModelScope.launch { userPreferences.saveDefaultContainer(container.id, container.volumeMl) }
     val defaultContainerId: StateFlow<String> = userPreferences.defaultContainerIdFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
-    fun addFoodItem(food: FoodItem) = viewModelScope.launch { repository.insertFoodItem(food.copy(isUserCreated = true)) }
-    fun deleteFoodItem(food: FoodItem) = viewModelScope.launch { repository.deleteFoodItem(food) }
-    fun logFoodItem(food: FoodItem, servings: Float) = viewModelScope.launch { val totalCals = (food.calories * servings).roundToInt(); val totalPro = (food.protein * servings).roundToInt(); val totalCarbs = (food.carbs * servings).roundToInt(); val totalFats = (food.fats * servings).roundToInt(); val currentTime = System.currentTimeMillis(); val log = ConsumedFoodLog(id = UUID.randomUUID().toString(), foodName = food.name, emoji = getMealEmojiForTime(currentTime), servings = servings, servingUnit = food.servingUnit, calories = totalCals, protein = totalPro, carbs = totalCarbs, fats = totalFats, timestamp = currentTime); repository.addConsumedFood(log) }
     fun removeConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch { repository.removeConsumedFood(log.id) }
-    suspend fun exerciseStats(name: String): ExerciseStats = ExerciseStats.from(repository.getExerciseHistory(name))
+    /** History and records from before today, so "Last" never shows the entry just logged. */
+    suspend fun exerciseStats(name: String): ExerciseStats {
+        val today = DateUtils.getTodayDateId()
+        return ExerciseStats.from(repository.getExerciseHistory(name.trim()).filter { it.dateId < today })
+    }
     fun createExerciseTemplate(name: String) = viewModelScope.launch { repository.insertTemplateIfNotExists(name) }
-    fun addExercise(name: String, sets: Int, reps: Int, weight: Float, weightListJson: String = "[]", isTimeBased: Boolean, duration: Int, presetName: String? = null) = viewModelScope.launch { repository.insertExercise(name, sets, reps, weight, weightListJson, isTimeBased, duration, presetName); repository.insertTemplateIfNotExists(name) }
-    fun updateExercise(exercise: Exercise) = viewModelScope.launch { repository.updateExercise(exercise) }
-    fun toggleExerciseCompletion(exercise: Exercise) = viewModelScope.launch { repository.updateExercise(exercise.copy(isCompleted = !exercise.isCompleted)) }
+    fun addExercise(name: String, isTimeBased: Boolean, sets: List<SetLog>) = viewModelScope.launch {
+        val clean = name.trim()
+        val base = Exercise(dateId = DateUtils.getTodayDateId(), exerciseName = clean, isTimeBased = isTimeBased)
+        repository.restoreExercise(WorkoutSets.apply(base, sets))
+        repository.insertTemplateIfNotExists(clean)
+    }
+    fun updateExercise(exercise: Exercise) = viewModelScope.launch { repository.updateExercise(exercise.copy(exerciseName = exercise.exerciseName.trim())); repository.insertTemplateIfNotExists(exercise.exerciseName) }
+    fun updateSets(exercise: Exercise, sets: List<SetLog>) = viewModelScope.launch { repository.updateExercise(WorkoutSets.apply(exercise, sets)) }
+    /** The round check: ticks every set (or clears them all). */
+    fun toggleExerciseCompletion(exercise: Exercise) = viewModelScope.launch {
+        val done = !exercise.isCompleted
+        repository.updateExercise(WorkoutSets.apply(exercise, WorkoutSets.of(exercise).map { it.copy(done = done) }))
+    }
     fun deleteExercise(exercise: Exercise) = viewModelScope.launch { repository.deleteExercise(exercise) }
-    fun savePreset(id: Int, name: String, exercises: List<PresetExercise>) = viewModelScope.launch { repository.insertPreset(WorkoutPreset(id = id, presetName = name, exercises = exercises)); exercises.forEach { repository.insertTemplateIfNotExists(it.name) } }
+    fun restoreExercises(exercises: List<Exercise>) = viewModelScope.launch { exercises.forEach { repository.restoreExercise(it) } }
+    /** Saves a routine; [onSaved] gets its id so later saves update it instead of adding a copy. */
+    fun savePreset(id: Int, name: String, exercises: List<PresetExercise>, onSaved: (Int) -> Unit = {}) = viewModelScope.launch {
+        val clean = exercises.map { it.copy(name = it.name.trim()) }
+        val newId = repository.insertPreset(WorkoutPreset(id = id, presetName = name.trim(), exercises = clean))
+        clean.forEach { repository.insertTemplateIfNotExists(it.name) }
+        onSaved(if (id != 0) id else newId)
+    }
     fun deletePreset(preset: WorkoutPreset) = viewModelScope.launch { repository.deletePreset(preset) }
-    fun logPresetExercises(presetName: String, exercises: List<PresetExercise>) = viewModelScope.launch { exercises.forEach { repository.insertExercise(it.name, it.sets, it.reps, it.weight, it.weightListJson, it.isTimeBased, it.durationInSeconds, presetName) } }
-    fun updateTemplate(template: ExerciseTemplate) = viewModelScope.launch { repository.updateTemplate(template) }
+    fun restorePreset(preset: WorkoutPreset) = viewModelScope.launch { repository.insertPreset(preset) }
+    /** Logs a routine as one session: its exercises stay together even if the routine is done twice a day. */
+    fun logPresetExercises(presetName: String, exercises: List<PresetExercise>) = viewModelScope.launch {
+        val session = UUID.randomUUID().toString()
+        exercises.forEach { p ->
+            val sets = WorkoutSets.plan(p.sets, p.reps, p.weight, com.example.loom.data.repository.decodeList(p.weightListJson), p.isTimeBased, p.durationInSeconds)
+            val base = Exercise(dateId = DateUtils.getTodayDateId(), exerciseName = p.name.trim(), isTimeBased = p.isTimeBased, presetName = presetName.trim(), sessionId = session)
+            repository.restoreExercise(WorkoutSets.apply(base, sets))
+        }
+    }
+    fun renameTemplate(template: ExerciseTemplate, newName: String) = viewModelScope.launch { repository.renameTemplate(template, newName) }
     fun deleteTemplate(template: ExerciseTemplate) = viewModelScope.launch { repository.deleteTemplate(template) }
+
+    // --- Rest timer between sets ---
+    val restEndsAt: StateFlow<Long> = com.example.loom.reminders.RestTimer.endsAt
+    var restSeconds by androidx.compose.runtime.mutableIntStateOf(com.example.loom.reminders.RestTimer.seconds(appContext))
+        private set
+    fun startRest() = com.example.loom.reminders.RestTimer.start(appContext, restSeconds)
+    fun stopRest() = com.example.loom.reminders.RestTimer.stop(appContext)
+    fun chooseRestSeconds(seconds: Int) { restSeconds = seconds; com.example.loom.reminders.RestTimer.setSeconds(appContext, seconds) }
     fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.insertSkincareRoutine(routine) }
     fun deleteSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.deleteSkincareRoutine(routine) }
     fun addSkincareProduct(name: String) = viewModelScope.launch { repository.insertSkincareProduct(SkincareProduct(name = name)) }
@@ -318,7 +367,6 @@ class HealthViewModel @Inject constructor(
     fun logSkincareRoutine(routineName: String) = viewModelScope.launch { repository.editRecord { it.copy(completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, listOf(routineName))) } }
     fun removeLoggedSkincareRoutine(routineName: String, products: List<String>) = viewModelScope.launch { repository.editRecord { it.copy(completedSkincareRoutinesJson = removeJsonIds(it.completedSkincareRoutinesJson, listOf(routineName)), completedSkincareStepsJson = removeJsonIds(it.completedSkincareStepsJson, products.map { p -> "${routineName}_$p" })) } }
     fun toggleAllSkincareSteps(routineName: String, products: List<String>, isCompleted: Boolean) = viewModelScope.launch { val stepIds = products.map { p -> "${routineName}_$p" }; repository.editRecord { it.copy(completedSkincareStepsJson = if (isCompleted) addJsonIds(it.completedSkincareStepsJson, stepIds) else removeJsonIds(it.completedSkincareStepsJson, stepIds)) } }
-    private fun getMealEmojiForTime(timestamp: Long): String { val hour = Calendar.getInstance().apply { timeInMillis = timestamp }.get(Calendar.HOUR_OF_DAY); return when (hour) { in 5..9 -> "🍳"; in 10..12 -> "🍎"; in 13..15 -> "🍛"; in 16..19 -> "☕"; in 20..23 -> "🍲"; else -> "🌙" } }
     fun toggleFasting(start: Boolean, goalHours: Int) = viewModelScope.launch {
         if (start) userPreferences.setFastingState(true, System.currentTimeMillis(), goalHours) else userPreferences.setFastingState(false, 0L, goalHours)
         com.example.loom.reminders.ReminderScheduler.rescheduleAll(appContext, userPreferences)

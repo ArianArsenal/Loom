@@ -45,10 +45,16 @@ val timelineDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
     }
 }
 
-// --- FIX: Serves as the single source of truth for the entire Health package ---
-fun Float.formatWeight(): String {
-    return if (this % 1f == 0f) this.toInt().toString() else this.toString()
-}
+/** "62.5", "60" — never "60.0" or float noise like "62.49999". */
+fun Float.formatWeight(): String = String.format(Locale.US, "%.2f", this).trimEnd('0').trimEnd('.')
+
+/**
+ * Lets any Health card show a short message, optionally with Undo, in the screen's snackbar.
+ * [show] (message, undo) — undo null means a plain message.
+ */
+class HealthMessenger(val show: (String, (() -> Unit)?) -> Unit)
+
+val LocalHealthMessenger = androidx.compose.runtime.staticCompositionLocalOf { HealthMessenger { _, _ -> } }
 
 @Composable
 fun GaplessProgressBar(

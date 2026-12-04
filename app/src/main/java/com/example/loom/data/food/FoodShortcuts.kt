@@ -65,9 +65,10 @@ class FoodShortcuts @Inject constructor(
 
     suspend fun saveTemplate(name: String, fromDateId: String = DateUtils.getTodayDateId()): Boolean {
         val logs = decodeList<ConsumedFoodLog>(dao.getDailyRecordSync(fromDateId)?.consumedFoodsJson)
-        if (logs.isEmpty() || name.isBlank()) return false
-        val current = templates.first().filter { it.name != name }
-        prefs.saveMealTemplates(Json.encodeToString(current + MealTemplate(name.trim(), logs)))
+        val clean = name.trim()
+        if (logs.isEmpty() || clean.isEmpty()) return false
+        val current = templates.first().filter { !it.name.equals(clean, ignoreCase = true) }
+        prefs.saveMealTemplates(Json.encodeToString(current + MealTemplate(clean, logs)))
         return true
     }
 

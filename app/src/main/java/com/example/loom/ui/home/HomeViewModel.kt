@@ -95,7 +95,8 @@ data class LoomBackup(
     val templatePrefs: List<com.example.loom.data.backup.PrefBackup>? = null,
     val reminderPrefs: List<com.example.loom.data.backup.PrefBackup>? = null,
     val habits: List<com.example.loom.data.local.entity.Habit> = emptyList(),
-    val habitChecks: List<com.example.loom.data.local.entity.HabitCheck> = emptyList()
+    val habitChecks: List<com.example.loom.data.local.entity.HabitCheck> = emptyList(),
+    val fastingSessions: List<com.example.loom.data.local.entity.FastingSession> = emptyList()
 )
 
 @HiltViewModel
@@ -106,8 +107,9 @@ class HomeViewModel @Inject constructor(
     private val sandboxDao: SandboxDao,
     private val backupManager: com.example.loom.data.backup.BackupManager,
     private val habitDao: com.example.loom.data.local.dao.HabitDao,
-    private val foodShortcuts: com.example.loom.data.food.FoodShortcuts
-) : ViewModel() {
+    private val foodShortcuts: com.example.loom.data.food.FoodShortcuts,
+    private val foodLogger: com.example.loom.data.food.FoodLogger
+) : ViewModel(), com.example.loom.ui.food.MealLogging {
 
     // --- User Name State ---
     val userName: StateFlow<String> = userPreferences.userNameFlow
@@ -239,38 +241,21 @@ class HomeViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 3000)
 
     private val _selectedFoodVariants = MutableStateFlow<List<FoodItem>>(emptyList())
-    val selectedFoodVariants: StateFlow<List<FoodItem>> = _selectedFoodVariants.asStateFlow()
+    override val selectedFoodVariants: StateFlow<List<FoodItem>> = _selectedFoodVariants.asStateFlow()
 
-    fun fetchFoodVariants(foodName: String) = viewModelScope.launch(Dispatchers.IO) {
-        _selectedFoodVariants.value = trackerDao.getFoodVariantsSync(foodName)
-    }
-
-    fun clearFoodVariants() {
-        _selectedFoodVariants.value = emptyList()
-    }
+    override fun fetchFoodVariants(foodName: String) { viewModelScope.launch(Dispatchers.IO) { _selectedFoodVariants.value = foodLogger.variants(foodName) } }
+    override fun clearFoodVariants() { _selectedFoodVariants.value = emptyList() }
 
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val searchedFoodItems: StateFlow<List<FoodItem>> = _foodSearchQuery
+    override val foodSearch: StateFlow<Pair<String, List<FoodItem>>> = _foodSearchQuery
         .debounce(300.milliseconds)
-        .flatMapLatest { query ->
-            if (query.isBlank()) {
-                foodShortcuts.quickFoods()
-            } else {
-                trackerDao.searchFoodItemsGrouped(query)
-            }
-        }
-        .flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    /** Search results together with the query they answer, so "No foods found" never shows for a query still loading. */
-    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val foodSearch: StateFlow<Pair<String, List<FoodItem>>> = _foodSearchQuery
-        .debounce(300.milliseconds)
-        .flatMapLatest { query ->
-            (if (query.isBlank()) foodShortcuts.quickFoods() else trackerDao.searchFoodItemsGrouped(query)).map { query to it }
-        }
+        .flatMapLatest { foodLogger.search(it) }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "" to emptyList())
+
+    override val favoriteFoods: StateFlow<Set<String>> = foodShortcuts.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    override fun toggleFavoriteFood(name: String) { viewModelScope.launch { foodShortcuts.toggleFavorite(name) } }
+    override fun deleteFoodFromPantry(food: FoodItem) { viewModelScope.launch(Dispatchers.IO) { foodLogger.deleteFromPantry(food) } }
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -392,6 +377,7 @@ class HomeViewModel @Inject constructor(
                 trackerDao.wipeTasks()
                 trackerDao.wipeTaskSections()
                 trackerDao.wipeExercises()
+                trackerDao.wipeFastingSessions()
                 trackerDao.wipeWorkoutPresets()
                 trackerDao.wipeExerciseTemplates()
                 trackerDao.wipeDiaryNotes()
@@ -446,32 +432,13 @@ class HomeViewModel @Inject constructor(
     fun addWater() = viewModelScope.launch(Dispatchers.IO) { repository.addWater(userPreferences.defaultWaterIncrementFlow.first()) }
     fun removeWater() = viewModelScope.launch(Dispatchers.IO) { repository.removeWater(userPreferences.defaultWaterIncrementFlow.first()) }
 
-    fun updateFoodSearchQuery(query: String) {
+    override fun updateFoodSearchQuery(query: String) {
         _foodSearchQuery.value = query
     }
 
-    fun addFoodItemToPantry(food: FoodItem) = viewModelScope.launch(Dispatchers.IO) {
-        repository.insertFoodItem(food.copy(isUserCreated = true))
-    }
+    override fun addFoodItemToPantry(food: FoodItem) { viewModelScope.launch(Dispatchers.IO) { foodLogger.addToPantry(food) } }
 
-    fun logFoodItem(food: FoodItem, servings: Float) = viewModelScope.launch(Dispatchers.IO) {
-        val totalCals = (food.calories * servings).roundToInt()
-        val totalPro = (food.protein * servings).roundToInt()
-        val totalCarbs = (food.carbs * servings).roundToInt()
-        val totalFats = (food.fats * servings).roundToInt()
-        val currentTime = System.currentTimeMillis()
-
-        val log = ConsumedFoodLog(
-            id = UUID.randomUUID().toString(),
-            foodName = food.name,
-            emoji = getMealEmojiForTime(currentTime),
-            servings = servings,
-            servingUnit = food.servingUnit,
-            calories = totalCals, protein = totalPro, carbs = totalCarbs, fats = totalFats,
-            timestamp = currentTime
-        )
-        repository.addConsumedFood(log)
-    }
+    override fun logFoodItem(food: FoodItem, servings: Float) { viewModelScope.launch(Dispatchers.IO) { foodLogger.logFood(food, servings) } }
 
     // Ticking a step also logs the routine for today, so Health and the Today card agree
     fun toggleSkincareStep(routineName: String, productName: String) = viewModelScope.launch(Dispatchers.IO) {
@@ -575,30 +542,7 @@ class HomeViewModel @Inject constructor(
     fun addNoteTag(name: String, colorHex: String) = viewModelScope.launch(Dispatchers.IO) { repository.insertNoteTag(name, colorHex) }
     fun deleteNoteTag(tag: NoteTag) = viewModelScope.launch(Dispatchers.IO) { repository.deleteNoteTag(tag) }
 
-    private fun getMealEmojiForTime(timestamp: Long): String {
-        val hour = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).hour
-        return when (hour) {
-            in 5..9 -> "🍳"
-            in 10..12 -> "🍎"
-            in 13..15 -> "🍛"
-            in 16..19 -> "☕"
-            in 20..23 -> "🍲"
-            else -> "🌙"
-        }
-    }
-
-    fun logManualMeal(name: String, cals: Int, pro: Int, carbs: Int, fats: Int) = viewModelScope.launch(Dispatchers.IO) {
-        val log = ConsumedFoodLog(
-            id = UUID.randomUUID().toString(),
-            foodName = name.ifBlank { "Manual Entry" },
-            emoji = "✍️",
-            servings = 1f,
-            servingUnit = "serving",
-            calories = cals, protein = pro, carbs = carbs, fats = fats,
-            timestamp = System.currentTimeMillis()
-        )
-        repository.addConsumedFood(log)
-    }
+    override fun logManualMeal(name: String, cals: Int, pro: Int, carbs: Int, fats: Int) { viewModelScope.launch(Dispatchers.IO) { foodLogger.logManual(name, cals, pro, carbs, fats) } }
 
     fun removeConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch(Dispatchers.IO) {
         repository.removeConsumedFood(log.id)

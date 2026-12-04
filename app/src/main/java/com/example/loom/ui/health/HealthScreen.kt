@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.loom.ui.home.PinnedCardWidget
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,7 +133,20 @@ fun HealthScreen(viewModel: HealthViewModel) {
         }
     }
 
-    Scaffold(containerColor = MaterialTheme.colorScheme.background) { paddingValues ->
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val messenger = remember {
+        HealthMessenger { message, undo ->
+            scope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val result = snackbarHostState.showSnackbar(message, actionLabel = if (undo != null) "Undo" else null, duration = if (undo != null) SnackbarDuration.Long else SnackbarDuration.Short)
+                if (result == SnackbarResult.ActionPerformed) undo?.invoke()
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalHealthMessenger provides messenger) {
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { com.example.loom.ui.home.components.LoomSnackbarHost(snackbarHostState) }) { paddingValues ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(paddingValues).padding(horizontal = 20.dp),
             contentPadding = PaddingValues(vertical = 24.dp)
@@ -238,4 +252,5 @@ fun HealthScreen(viewModel: HealthViewModel) {
             }
         }
     }
+}
 }

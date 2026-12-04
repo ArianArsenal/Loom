@@ -106,8 +106,23 @@ data class Exercise(
     val isTimeBased: Boolean = false,
     val durationInSeconds: Int = 0,
     val presetName: String? = null,
-    val isCompleted: Boolean = false
+    val isCompleted: Boolean = false,
+    // v36: one entry per set ({reps, weight, seconds, done}); "[]" = older row, read from sets/reps/weights
+    val setLogJson: String = "[]",
+    // v36: groups the exercises logged together from one routine, so two sessions on a day stay apart
+    val sessionId: String? = null
 )
+
+/** One finished (or abandoned) fast. */
+@Entity(tableName = "fasting_sessions", indices = [Index("endMillis")])
+data class FastingSession(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val startMillis: Long,
+    val endMillis: Long,
+    val goalHours: Int
+) {
+    val reachedGoal: Boolean get() = endMillis - startMillis >= goalHours * 3_600_000L
+}
 
 @Serializable
 data class PresetExercise(

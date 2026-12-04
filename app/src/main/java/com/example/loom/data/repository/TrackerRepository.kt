@@ -5,6 +5,7 @@ import com.example.loom.data.local.entity.DailyRecord
 import com.example.loom.data.local.entity.DiaryNote
 import com.example.loom.data.local.entity.Exercise
 import com.example.loom.data.local.entity.ExerciseTemplate
+import com.example.loom.data.local.entity.FastingSession
 import com.example.loom.data.local.entity.FoodItem
 import com.example.loom.data.local.entity.NoteTag
 import com.example.loom.data.local.entity.SkincareProduct
@@ -19,6 +20,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -134,6 +136,21 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
         }
     }
 
+    /** Swaps a logged meal for [updated] (same id), keeping the day's totals in step. */
+    suspend fun replaceConsumedFood(updated: ConsumedFoodLog, dateId: String = DateUtils.getTodayDateId()) {
+        editRecord(dateId) { record ->
+            val logs = decodeList<ConsumedFoodLog>(record.consumedFoodsJson)
+            val old = logs.find { it.id == updated.id } ?: return@editRecord record
+            record.copy(
+                calories = (record.calories - old.calories + updated.calories).coerceAtLeast(0),
+                protein = (record.protein - old.protein + updated.protein).coerceAtLeast(0),
+                carbs = (record.carbs - old.carbs + updated.carbs).coerceAtLeast(0),
+                fats = (record.fats - old.fats + updated.fats).coerceAtLeast(0),
+                consumedFoodsJson = Json.encodeToString(logs.map { if (it.id == updated.id) updated else it })
+            )
+        }
+    }
+
     suspend fun removeConsumedFood(logId: String, dateId: String = DateUtils.getTodayDateId()) {
         editRecord(dateId) { record ->
             val logs = decodeList<ConsumedFoodLog>(record.consumedFoodsJson)
@@ -212,7 +229,7 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
         name: String, sets: Int, reps: Int, weight: Float,
         weightListJson: String = "[]", isTimeBased: Boolean, duration: Int,
         presetName: String? = null, targetDateId: String = DateUtils.getTodayDateId(),
-        isCompleted: Boolean = false
+        isCompleted: Boolean = false, setLogJson: String = "[]", sessionId: String? = null
     ) {
         dao.insertExercise(
             Exercise(
@@ -225,17 +242,23 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
                 isTimeBased = isTimeBased,
                 durationInSeconds = duration,
                 presetName = presetName,
-                isCompleted = isCompleted
+                isCompleted = isCompleted,
+                setLogJson = setLogJson,
+                sessionId = sessionId
             )
         )
     }
+
+    /** Puts a deleted exercise back exactly as it was (Undo). */
+    suspend fun restoreExercise(exercise: Exercise) = dao.insertExercise(exercise)
 
     suspend fun deleteExercise(exercise: Exercise) = dao.deleteExercise(exercise)
     suspend fun updateExercise(exercise: Exercise) { dao.updateExercise(exercise) }
 
     // --- Presets ---
     fun getAllPresets(): Flow<List<WorkoutPreset>> = dao.getAllPresets()
-    suspend fun insertPreset(preset: WorkoutPreset) = dao.insertPreset(preset)
+    /** Saves a routine and returns its id (new routines get one from the database). */
+    suspend fun insertPreset(preset: WorkoutPreset): Int = dao.insertPreset(preset).toInt()
     suspend fun deletePreset(preset: WorkoutPreset) = dao.deletePreset(preset)
 
     // --- Exercise Templates ---
@@ -257,9 +280,28 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     }
 
     suspend fun insertTemplateIfNotExists(name: String) {
-        val existing = dao.getTemplateByName(name)
-        if (existing == null) dao.insertTemplate(ExerciseTemplate(name = name))
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        if (dao.getTemplateByName(clean) == null) dao.insertTemplate(ExerciseTemplate(name = clean))
     }
+
+    /** Renames an exercise everywhere: the list, past logs (so history and records follow) and routines. */
+    suspend fun renameTemplate(template: ExerciseTemplate, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty() || clean == template.name) return
+        dao.insertTemplate(template.copy(name = clean))
+        dao.renameExercises(template.name, clean)
+        dao.getAllPresets().first().forEach { preset ->
+            if (preset.exercises.any { it.name.equals(template.name, ignoreCase = true) }) {
+                dao.insertPreset(preset.copy(exercises = preset.exercises.map { if (it.name.equals(template.name, ignoreCase = true)) it.copy(name = clean) else it }))
+            }
+        }
+    }
+
+    // --- Fasting history ---
+    fun getFastingSessions(): Flow<List<FastingSession>> = dao.getFastingSessions()
+    suspend fun insertFastingSession(session: FastingSession) = dao.insertFastingSession(session)
+    suspend fun deleteFastingSession(session: FastingSession) = dao.deleteFastingSession(session)
 
     suspend fun updateTemplate(template: ExerciseTemplate) = dao.insertTemplate(template)
     suspend fun deleteTemplate(template: ExerciseTemplate) = dao.deleteTemplate(template)

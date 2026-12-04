@@ -9,6 +9,7 @@ import androidx.room.Update
 import com.example.loom.data.local.entity.DailyRecord
 import com.example.loom.data.local.entity.DiaryNote
 import com.example.loom.data.local.entity.Exercise
+import com.example.loom.data.local.entity.FastingSession
 import com.example.loom.data.local.entity.ExerciseTemplate
 import com.example.loom.data.local.entity.FoodItem
 import com.example.loom.data.local.entity.NoteTag
@@ -67,6 +68,18 @@ interface TrackerDao {
 
     @Query("SELECT * FROM exercises WHERE exerciseName = :name COLLATE NOCASE ORDER BY dateId DESC, id DESC")
     suspend fun getExerciseHistory(name: String): List<Exercise>
+
+    @Query("UPDATE exercises SET exerciseName = :newName WHERE exerciseName = :oldName COLLATE NOCASE")
+    suspend fun renameExercises(oldName: String, newName: String)
+
+    // --- Fasting history ---
+    @Query("SELECT * FROM fasting_sessions ORDER BY endMillis DESC")
+    fun getFastingSessions(): Flow<List<FastingSession>>
+    @Query("SELECT * FROM fasting_sessions") suspend fun getAllFastingSessionsOnce(): List<FastingSession>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertFastingSession(session: FastingSession)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertFastingSessions(sessions: List<FastingSession>)
+    @Delete suspend fun deleteFastingSession(session: FastingSession)
+    @Query("DELETE FROM fasting_sessions") suspend fun wipeFastingSessions()
 
     @Query("""
         SELECT food_items.* FROM food_items JOIN food_items_fts ON food_items.rowid = food_items_fts.rowid
@@ -134,7 +147,7 @@ interface TrackerDao {
     fun getAllPresets(): Flow<List<WorkoutPreset>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertPreset(preset: WorkoutPreset)
+    suspend fun insertPreset(preset: WorkoutPreset): Long
 
     @Delete
     suspend fun deletePreset(preset: WorkoutPreset)
@@ -146,7 +159,7 @@ interface TrackerDao {
     @Query("SELECT COUNT(*) FROM exercise_templates")
     suspend fun getTemplateCount(): Int
 
-    @Query("SELECT * FROM exercise_templates WHERE name = :name LIMIT 1")
+    @Query("SELECT * FROM exercise_templates WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun getTemplateByName(name: String): ExerciseTemplate?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

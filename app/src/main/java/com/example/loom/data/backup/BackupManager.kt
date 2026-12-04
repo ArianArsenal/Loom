@@ -87,6 +87,7 @@ class BackupManager @Inject constructor(
             foodItems = trackerDao.getUserCreatedFoodItems().first(),
             habits = habitDao.getAllHabitsOnce(),
             habitChecks = habitDao.getAllChecksOnce(),
+            fastingSessions = trackerDao.getAllFastingSessionsOnce(),
             notionSpaces = spaces,
             targetCalories = userPreferences.targetCaloriesFlow.first(),
             targetProtein = userPreferences.targetProteinFlow.first(),
@@ -199,6 +200,7 @@ class BackupManager @Inject constructor(
         val habits = backup.habits.orEmpty().filterNotNull()
         val habitIds = habits.mapTo(HashSet()) { it.id }
         val habitChecks = backup.habitChecks.orEmpty().filterNotNull().filter { it.habitId in habitIds }
+        val fastingSessions = backup.fastingSessions.orEmpty().filterNotNull()
         // Older versions saved a chain of empty placeholder blocks inside every block; drop it on import
         val spaces = backup.notionSpaces.orEmpty().filterNotNull().map { it.toDomainModel() }
             .map { it.copy(blocks = com.example.loom.ui.sandbox.cleanBlocksForDB(it.blocks)) }
@@ -225,6 +227,7 @@ class BackupManager @Inject constructor(
             sandboxDao.wipeAllSpaces()
             habitDao.wipeChecks()
             habitDao.wipeHabits()
+            trackerDao.wipeFastingSessions()
 
             trackerDao.insertDailyRecords(dailyRecords)
             trackerDao.insertTasks(tasks)
@@ -239,6 +242,7 @@ class BackupManager @Inject constructor(
             trackerDao.insertFoodItems(foodItems)
             habitDao.insertHabits(habits)
             habitDao.insertChecks(habitChecks)
+            trackerDao.insertFastingSessions(fastingSessions)
 
             spaces.forEach { space ->
                 val blockEntities = com.example.loom.ui.sandbox.flattenTree(space.blocks, space.id)
