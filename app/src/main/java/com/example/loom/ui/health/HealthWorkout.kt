@@ -622,8 +622,9 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
     }
 }
 
+/** Exercise / Routines dialog; [dateId] logs to another day (Calendar), null = today. */
 @Composable
-private fun LogWorkoutDialog(viewModel: HealthViewModel, initialTab: Int, initialRoutineId: Int?, onDismiss: () -> Unit) {
+internal fun LogWorkoutDialog(viewModel: HealthViewModel, initialTab: Int, initialRoutineId: Int?, onDismiss: () -> Unit, dateId: String? = null) {
     var tab by rememberSaveable { mutableIntStateOf(initialTab) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(
@@ -636,7 +637,7 @@ private fun LogWorkoutDialog(viewModel: HealthViewModel, initialTab: Int, initia
                     Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Routines") })
                 }
                 Box(Modifier.padding(20.dp)) {
-                    if (tab == 0) LogExerciseTab(viewModel, onDismiss) else RoutineTab(viewModel, initialRoutineId, onDismiss)
+                    if (tab == 0) LogExerciseTab(viewModel, dateId, onDismiss) else RoutineTab(viewModel, initialRoutineId, dateId, onDismiss)
                 }
             }
         }
@@ -644,7 +645,7 @@ private fun LogWorkoutDialog(viewModel: HealthViewModel, initialTab: Int, initia
 }
 
 @Composable
-private fun LogExerciseTab(viewModel: HealthViewModel, onDone: () -> Unit) {
+private fun LogExerciseTab(viewModel: HealthViewModel, dateId: String?, onDone: () -> Unit) {
     val form = rememberSaveable(saver = ExerciseForm.saver) { ExerciseForm() }
     var showErrors by rememberSaveable { mutableStateOf(false) }
     var stats by remember { mutableStateOf<ExerciseStats?>(null) }
@@ -685,14 +686,14 @@ private fun LogExerciseTab(viewModel: HealthViewModel, onDone: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         DialogActions(onCancel = onDone) {
             DialogButton(onClick = {
-                if (form.isValid) { viewModel.addExercise(form.name, form.isTimeBased, form.toSets()); onDone() } else showErrors = true
+                if (form.isValid) { viewModel.addExercise(form.name, form.isTimeBased, form.toSets(), dateId); onDone() } else showErrors = true
             }, enabled = form.name.isNotBlank()) { Text("Log") }
         }
     }
 }
 
 @Composable
-private fun RoutineTab(viewModel: HealthViewModel, initialRoutineId: Int?, onDone: () -> Unit) {
+private fun RoutineTab(viewModel: HealthViewModel, initialRoutineId: Int?, dateId: String?, onDone: () -> Unit) {
     val presets by viewModel.allPresets.collectAsStateWithLifecycle()
     val messenger = LocalHealthMessenger.current
     var routineId by rememberSaveable { mutableIntStateOf(initialRoutineId ?: 0) }
@@ -717,7 +718,7 @@ private fun RoutineTab(viewModel: HealthViewModel, initialRoutineId: Int?, onDon
     }
     fun startNew() { routineId = 0; loadedId = null; routineName = ""; entriesJson = "[]"; saved = true }
     fun save(then: () -> Unit = {}) = viewModel.savePreset(routineId, routineName, entries) { id -> routineId = id; loadedId = id; saved = true; then() }
-    fun log() { viewModel.logPresetExercises(routineName.ifBlank { "Workout" }, entries); onDone() }
+    fun log() { viewModel.logPresetExercises(routineName.ifBlank { "Workout" }, entries, dateId); onDone() }
 
     editingIndex?.let { idx ->
         val entry = entries.getOrNull(idx)

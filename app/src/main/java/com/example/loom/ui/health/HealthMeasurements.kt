@@ -81,9 +81,9 @@ fun BodyMeasurementsCard(viewModel: HealthViewModel) {
     }
 }
 
-/** Today's values; empty fields show the latest value as a hint. Clearing a field removes it for today. */
+/** The day's values; empty fields show the latest value as a hint. Clearing a field removes it for that day. */
 @Composable
-private fun MeasurementsDialog(today: Map<String, Float>, latest: List<MeasurementLatest>, onSave: (Map<String, Float?>) -> Unit, onDismiss: () -> Unit) {
+internal fun MeasurementsDialog(today: Map<String, Float>, latest: List<MeasurementLatest>, onSave: (Map<String, Float?>) -> Unit, onDismiss: () -> Unit, title: String = "Today's measurements") {
     val fields = MeasurementMath.FIELDS
     val texts = fields.map { field -> rememberSaveable(field) { mutableStateOf(today[field]?.formatWeight() ?: "") } }
     fun valid(field: String, text: String): Boolean {
@@ -94,7 +94,7 @@ private fun MeasurementsDialog(today: Map<String, Float>, latest: List<Measureme
     val allValid = fields.indices.all { valid(fields[it], texts[it].value) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { DialogTitle("Today's measurements") },
+        title = { DialogTitle(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Fill in what you measured. Leave the rest empty.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

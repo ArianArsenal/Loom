@@ -69,6 +69,9 @@ interface TrackerDao {
     @Query("SELECT * FROM exercises WHERE exerciseName = :name COLLATE NOCASE ORDER BY dateId DESC, id DESC")
     suspend fun getExerciseHistory(name: String): List<Exercise>
 
+    @Query("SELECT * FROM exercises WHERE isCompleted = 1")
+    suspend fun getCompletedExercises(): List<Exercise>
+
     @Query("UPDATE exercises SET exerciseName = :newName WHERE exerciseName = :oldName COLLATE NOCASE")
     suspend fun renameExercises(oldName: String, newName: String)
 

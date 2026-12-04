@@ -344,6 +344,7 @@ class HealthViewModel @Inject constructor(
                 userPreferences.setExerciseLibraryVersion(com.example.loom.data.local.entity.ExerciseCategory.LIBRARY_VERSION)
             }
             repository.dropOrphanSkincareTicks(repository.getAllSkincareRoutines().first().mapTo(HashSet()) { it.name })
+            repository.repairCompletedExercises()
         }
     }
 
@@ -363,10 +364,12 @@ class HealthViewModel @Inject constructor(
     }
     fun createExerciseTemplate(name: String, category: String = "") = viewModelScope.launch { repository.insertTemplateIfNotExists(name, category) }
     fun setTemplateCategory(template: ExerciseTemplate, category: String) = viewModelScope.launch { repository.updateTemplate(template.copy(category = category)) }
-    fun addExercise(name: String, isTimeBased: Boolean, sets: List<SetLog>) = viewModelScope.launch {
+    /** [dateId] null = today. A workout logged for an earlier day was done, so its sets are ticked. */
+    fun addExercise(name: String, isTimeBased: Boolean, sets: List<SetLog>, dateId: String? = null) = viewModelScope.launch {
         val clean = name.trim()
-        val base = Exercise(dateId = DateUtils.getTodayDateId(), exerciseName = clean, isTimeBased = isTimeBased)
-        repository.restoreExercise(WorkoutSets.apply(base, sets))
+        val day = dateId ?: DateUtils.getTodayDateId()
+        val base = Exercise(dateId = day, exerciseName = clean, isTimeBased = isTimeBased)
+        repository.restoreExercise(WorkoutSets.apply(base, if (isPastDay(day)) sets.map { it.copy(done = true) } else sets))
         repository.insertTemplateIfNotExists(clean)
     }
     fun updateExercise(exercise: Exercise) = viewModelScope.launch { repository.updateExercise(exercise.copy(exerciseName = exercise.exerciseName.trim())); repository.insertTemplateIfNotExists(exercise.exerciseName) }
@@ -388,14 +391,17 @@ class HealthViewModel @Inject constructor(
     fun deletePreset(preset: WorkoutPreset) = viewModelScope.launch { repository.deletePreset(preset) }
     fun restorePreset(preset: WorkoutPreset) = viewModelScope.launch { repository.insertPreset(preset) }
     /** Logs a routine as one session: its exercises stay together even if the routine is done twice a day. */
-    fun logPresetExercises(presetName: String, exercises: List<PresetExercise>) = viewModelScope.launch {
+    fun logPresetExercises(presetName: String, exercises: List<PresetExercise>, dateId: String? = null) = viewModelScope.launch {
         val session = UUID.randomUUID().toString()
+        val day = dateId ?: DateUtils.getTodayDateId()
         exercises.forEach { p ->
-            val sets = WorkoutSets.plan(p.sets, p.reps, p.weight, com.example.loom.data.repository.decodeList(p.weightListJson), p.isTimeBased, p.durationInSeconds)
-            val base = Exercise(dateId = DateUtils.getTodayDateId(), exerciseName = p.name.trim(), isTimeBased = p.isTimeBased, presetName = presetName.trim(), sessionId = session)
+            val planned = WorkoutSets.plan(p.sets, p.reps, p.weight, com.example.loom.data.repository.decodeList(p.weightListJson), p.isTimeBased, p.durationInSeconds)
+            val sets = if (isPastDay(day)) planned.map { it.copy(done = true) } else planned
+            val base = Exercise(dateId = day, exerciseName = p.name.trim(), isTimeBased = p.isTimeBased, presetName = presetName.trim(), sessionId = session)
             repository.restoreExercise(WorkoutSets.apply(base, sets))
         }
     }
+    private fun isPastDay(dateId: String) = dateId < DateUtils.getTodayDateId()
     fun renameTemplate(template: ExerciseTemplate, newName: String) = viewModelScope.launch { repository.renameTemplate(template, newName) }
     fun deleteTemplate(template: ExerciseTemplate) = viewModelScope.launch { repository.deleteTemplate(template) }
 
@@ -440,9 +446,9 @@ class HealthViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** Updates today's measurements: a value sets that field, null removes it (other fields stay). */
-    fun logMeasurements(values: Map<String, Float?>) = viewModelScope.launch {
-        repository.editRecord { r ->
+    /** Updates a day's measurements (today when [dateId] is null): a value sets that field, null removes it. */
+    fun logMeasurements(values: Map<String, Float?>, dateId: String? = null) = viewModelScope.launch {
+        repository.editRecord(dateId ?: DateUtils.getTodayDateId()) { r ->
             val current = try { jsonParser.decodeFromString<Map<String, Float>>(r.measurementsJson.ifBlank { "{}" }) } catch (_: Exception) { emptyMap() }
             val merged = current.toMutableMap().apply { values.forEach { (k, v) -> if (v == null) remove(k) else put(k, v) } }
             r.copy(measurementsJson = Json.encodeToString(merged.toMap()))

@@ -1,24 +1,24 @@
 package com.example.loom.ui.calendar
 
-import kotlin.math.roundToInt
 import com.example.loom.ui.health.isScheduledOn
 import com.example.loom.util.TextPatterns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.loom.data.local.entity.*
 import com.example.loom.data.local.preferences.UserPreferences
 import com.example.loom.data.repository.TrackerRepository
-import com.example.loom.data.repository.addJsonIds
-import com.example.loom.data.repository.removeJsonIds
 import com.example.loom.data.repository.toggleJsonId
 import com.example.loom.ui.health.SupplementItem
+import com.example.loom.ui.health.WorkoutSets
+import com.example.loom.util.DateUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview // --- FIX: Added FlowPreview import ---
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
 import java.time.LocalDate
@@ -46,6 +46,7 @@ data class MonthlyAnalytics(
 @HiltViewModel
 class CalendarViewModel @Inject constructor(
     private val foodShortcuts: com.example.loom.data.food.FoodShortcuts,
+    private val foodLogger: com.example.loom.data.food.FoodLogger,
     private val repository: TrackerRepository,
     private val userPreferences: UserPreferences
 ) : ViewModel() {
@@ -60,8 +61,13 @@ class CalendarViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, java.time.DayOfWeek.SUNDAY)
 
     val visibleMonth: StateFlow<VisibleMonth> = combine(monthOffset, calendarSystem) { offset, system ->
-        VisibleMonth.of(LocalDate.now(), offset, system == "Jalali")
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, VisibleMonth.of(LocalDate.now(), 0, false))
+        VisibleMonth.of(DateUtils.getLogicalToday(), offset, system == "Jalali")
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, VisibleMonth.of(DateUtils.getLogicalToday(), 0, false))
+
+    /** Moves the grid to the month that contains [date] (a day opened from Home, or week view paging). */
+    fun showMonthOf(date: LocalDate) {
+        monthOffset.value = VisibleMonth.offsetOf(DateUtils.getLogicalToday(), date, calendarSystem.value == "Jalali")
+    }
 
     private val _selectedDateId = MutableStateFlow<String?>(null)
     val selectedDateId: StateFlow<String?> = _selectedDateId.asStateFlow()
@@ -91,7 +97,7 @@ class CalendarViewModel @Inject constructor(
     ) { roster, dateId ->
         if (dateId == null) return@combine emptyList()
         val date = LocalDate.parse(dateId)
-        roster.filter { it.isScheduledOn(date) }.sortedBy { it.timeOfUse }
+        roster.filter { it.isScheduledOn(date) }.sortedWith(compareBy<SupplementItem> { com.example.loom.ui.health.supplementTimeRank(it.timeOfUse) }.thenBy { it.name.lowercase() })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -127,7 +133,7 @@ class CalendarViewModel @Inject constructor(
                     bump(record.dateId, listOf(hasMacros || hasFood, record.waterIntakeMl > 0, record.diaryEntry.isNotBlank(), hasRoutine || hasSteps, hasSupplements).count { it })
                 }
 
-                exercises.map { it.dateId }.distinct().forEach { bump(it) }
+                exercises.filter { WorkoutSets.doneSets(it).isNotEmpty() }.map { it.dateId }.distinct().forEach { bump(it) }
 
                 tasks.forEach { task ->
                     if (task.isCompleted) {
@@ -165,7 +171,7 @@ class CalendarViewModel @Inject constructor(
                 val calDays = records.filter { it.calories > 0 }
                 val avgCals = if (calDays.isNotEmpty()) calDays.map { it.calories }.average().toInt() else 0
 
-                val workoutDays = exercises.map { it.dateId }.distinct().count()
+                val workoutDays = exercises.filter { WorkoutSets.doneSets(it).isNotEmpty() }.map { it.dateId }.distinct().count()
 
                 val monthTasks = allTasks.filter {
                     inMonth(it.targetDate) ||
@@ -199,9 +205,9 @@ class CalendarViewModel @Inject constructor(
                 repository.getExercisesForDate(dateId)
             ) { record, allTasks, exercises ->
 
-                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val dateMillis = sdf.parse(dateId)?.time ?: 0L
-                val endOfDay = dateMillis + 86400000L
+                val rollover = userPreferences.dayRolloverHourFlow.first()
+                val dateMillis = LocalDate.parse(dateId).atTime(rollover, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                val endOfDay = LocalDate.parse(dateId).plusDays(1).atTime(rollover, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
 
                 val tasksForDay = allTasks.filter { task ->
                     if (task.isCompleted) {
@@ -243,32 +249,25 @@ class CalendarViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun updateFoodSearchQuery(query: String) { _foodSearchQuery.value = query }
-    fun addFoodItem(food: FoodItem) = viewModelScope.launch { repository.insertFoodItem(food.copy(isUserCreated = true)) }
-    fun deleteFoodItem(food: FoodItem) = viewModelScope.launch { repository.deleteFoodItem(food) }
+    fun addFoodItem(food: FoodItem) = viewModelScope.launch { foodLogger.addToPantry(food) }
+    fun deleteFoodItem(food: FoodItem) = viewModelScope.launch { foodLogger.deleteFromPantry(food) }
+
+    /** Dialog subjects kept here so they survive rotation (FoodItem isn't saveable). */
+    var foodToLog by androidx.compose.runtime.mutableStateOf<FoodItem?>(null)
+    var foodToDelete by androidx.compose.runtime.mutableStateOf<FoodItem?>(null)
+
+    private fun day(): String? = _selectedDateId.value
 
     fun logFoodItemToPast(food: FoodItem, servings: Float) = viewModelScope.launch {
-        val dateId = _selectedDateId.value ?: return@launch
-        val totalCals = (food.calories * servings).roundToInt()
-        val totalPro = (food.protein * servings).roundToInt()
-        val totalCarbs = (food.carbs * servings).roundToInt()
-        val totalFats = (food.fats * servings).roundToInt()
-        // Stamp the meal on the selected day (at the current time of day), not "now"
-        val currentTime = LocalDate.parse(dateId).atTime(java.time.LocalTime.now()).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-
-        val hour = java.util.Calendar.getInstance().apply { timeInMillis = currentTime }.get(java.util.Calendar.HOUR_OF_DAY)
-        val emoji = when (hour) { in 5..9 -> "🍳"; in 10..12 -> "🍎"; in 13..15 -> "🍛"; in 16..19 -> "☕"; in 20..23 -> "🍲"; else -> "🌙" }
-
-        val log = ConsumedFoodLog(
-            id = java.util.UUID.randomUUID().toString(),
-            foodName = food.name, emoji = emoji, servings = servings, servingUnit = food.servingUnit,
-            calories = totalCals, protein = totalPro, carbs = totalCarbs, fats = totalFats, timestamp = currentTime
-        )
-        repository.addConsumedFood(log, dateId)
+        foodLogger.logFood(food, servings, day() ?: return@launch)
     }
 
-    fun removeConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch {
-        val dateId = _selectedDateId.value ?: return@launch
-        repository.removeConsumedFood(log.id, dateId)
+    fun removeConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch { foodLogger.remove(log, day() ?: return@launch) }
+    fun restoreConsumedFoodLog(log: ConsumedFoodLog, dateId: String) = viewModelScope.launch { foodLogger.restore(log, dateId) }
+
+    /** Hand-edited totals; the meal list gets an "Adjustment" entry so it still adds up. */
+    fun setPastTotals(cals: Int, pro: Int, carbs: Int, fats: Int) = viewModelScope.launch {
+        foodLogger.setTotals(com.example.loom.data.food.MacroAdjustment.Totals(cals, pro, carbs, fats), day() ?: return@launch)
     }
 
     // --- WEIGHT & SLEEP ---
@@ -285,6 +284,10 @@ class CalendarViewModel @Inject constructor(
         repository.editRecord(dateId) { it.copy(weightLogKg = 0f) }
     }
 
+    /** Undo of a delete: only the day's value comes back (the profile kept its weight). */
+    fun restoreDailyWeight(kg: Float, dateId: String) = viewModelScope.launch { repository.editRecord(dateId) { it.copy(weightLogKg = kg) } }
+    fun restoreSleep(hours: Float, rating: Int, dateId: String) = viewModelScope.launch { repository.editRecord(dateId) { it.copy(sleepHours = hours, sleepRating = rating) } }
+
     fun logSleep(hours: Float, rating: Int) = viewModelScope.launch {
         val dateId = _selectedDateId.value ?: return@launch
         repository.editRecord(dateId) { it.copy(sleepHours = hours, sleepRating = rating) }
@@ -295,116 +298,69 @@ class CalendarViewModel @Inject constructor(
         repository.editRecord(dateId) { it.copy(sleepHours = 0f, sleepRating = 0) }
     }
 
-    // --- SUPPLEMENTS ---
-    fun saveCategory(categoryName: String) = viewModelScope.launch {
-        val current = supplementCategories.value.toMutableList()
-        if (!current.contains(categoryName)) {
-            current.add(categoryName)
-            userPreferences.saveSupplementCategories(Json.encodeToString(current))
-        }
-    }
-
-    fun deleteCategory(categoryName: String) = viewModelScope.launch {
-        val current = supplementCategories.value.toMutableList()
-        current.remove(categoryName)
-        userPreferences.saveSupplementCategories(Json.encodeToString(current))
-    }
-
-    fun saveSupplementItem(item: SupplementItem) = viewModelScope.launch {
-        val current = supplementsRoster.value.toMutableList()
-        val index = current.indexOfFirst { it.id == item.id }
-        if (index >= 0) current[index] = item else current.add(item)
-        userPreferences.saveSupplementsRoster(Json.encodeToString(current))
-    }
-
-    fun deleteSupplementItem(id: String) = viewModelScope.launch {
-        val current = supplementsRoster.value.filter { it.id != id }
-        userPreferences.saveSupplementsRoster(Json.encodeToString(current))
-
-        val dateId = _selectedDateId.value ?: return@launch
-        repository.editRecord(dateId) { it.copy(completedSupplementsJson = removeJsonIds(it.completedSupplementsJson, listOf(id))) }
-    }
-
+    // --- SUPPLEMENTS (roster edits: HealthViewModel, so both screens write the same way) ---
     fun toggleSupplement(id: String) = viewModelScope.launch {
         val dateId = _selectedDateId.value ?: return@launch
         repository.editRecord(dateId) { it.copy(completedSupplementsJson = toggleJsonId(it.completedSupplementsJson, id)) }
     }
 
-    // --- SKINCARE ---
-    fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.saveSkincareRoutine(routine) }
+    // --- SKINCARE (same rules as Home and Health, on the selected day) ---
+    /** Saves a routine; [onSaved] gets its id so saving again updates it instead of adding a copy. */
+    fun saveSkincareRoutine(routine: SkincareRoutine, previous: SkincareRoutine?, renamedProducts: Map<String, String>, onSaved: (Int) -> Unit = {}) = viewModelScope.launch {
+        com.example.loom.data.repository.skincareProducts(routine.productsJson).forEach { repository.ensureSkincareProduct(it) }
+        val id = repository.saveSkincareRoutine(routine, previous, renamedProducts)
+        onSaved(id)
+    }
     fun deleteSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.deleteSkincareRoutine(routine) }
-    fun addSkincareProduct(name: String) = viewModelScope.launch { repository.insertSkincareProduct(SkincareProduct(name = name)) }
+    suspend fun skincareProduct(name: String): SkincareProduct = repository.ensureSkincareProduct(SkincareProduct(name = name))
+    fun updateLibraryProduct(oldName: String, updated: SkincareProduct) = viewModelScope.launch { repository.updateSkincareProductByName(oldName, updated) }
 
-    fun logSkincareRoutine(routineName: String) = viewModelScope.launch {
-        val dateId = _selectedDateId.value ?: return@launch
-        repository.editRecord(dateId) { it.copy(completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, listOf(routineName))) }
+    fun setSkincareRoutineDone(routine: SkincareRoutine, done: Boolean) = viewModelScope.launch {
+        val dateId = day() ?: return@launch
+        repository.setSkincareRoutineDone(routine.name, com.example.loom.data.repository.skincareProductNames(routine.productsJson), done, dateId)
     }
 
-    fun toggleSkincareStep(routineName: String, productName: String) = viewModelScope.launch {
-        val dateId = _selectedDateId.value ?: return@launch
-        repository.editRecord(dateId) { it.copy(completedSkincareStepsJson = toggleJsonId(it.completedSkincareStepsJson, "${routineName}_${productName}")) }
+    fun toggleSkincareStep(routine: SkincareRoutine, productName: String) = viewModelScope.launch {
+        val dateId = day() ?: return@launch
+        repository.toggleSkincareStep(routine.name, productName, com.example.loom.data.repository.skincareProductNames(routine.productsJson), dateId)
     }
 
-    fun removeLoggedSkincareRoutine(routineName: String, products: List<String>) = viewModelScope.launch {
-        val dateId = _selectedDateId.value ?: return@launch
-        repository.editRecord(dateId) {
-            it.copy(
-                completedSkincareRoutinesJson = removeJsonIds(it.completedSkincareRoutinesJson, listOf(routineName)),
-                completedSkincareStepsJson = removeJsonIds(it.completedSkincareStepsJson, products.map { p -> "${routineName}_$p" })
-            )
-        }
-    }
-
-    // --- WORKOUTS ---
+    // --- WORKOUTS (logging uses Health's dialog with this day's date) ---
+    /** The round check: ticks every set (or clears them all), as in Health. */
     fun toggleExerciseCompletion(exercise: Exercise) = viewModelScope.launch {
-        repository.updateExercise(exercise.copy(isCompleted = !exercise.isCompleted))
+        val done = !exercise.isCompleted
+        repository.updateExercise(WorkoutSets.apply(exercise, WorkoutSets.of(exercise).map { it.copy(done = done) }))
     }
 
-    fun updatePastMacros(cals: Int, pro: Int, carbs: Int, fats: Int) {
-        val dateId = _selectedDateId.value ?: return
-        viewModelScope.launch { repository.setNutrition(cals, pro, carbs, fats, targetDateId = dateId) }
+    fun deletePastExercise(exercise: Exercise) = viewModelScope.launch { repository.deleteExercise(exercise) }
+    fun restorePastExercise(exercise: Exercise) = viewModelScope.launch { repository.restoreExercise(exercise) }
+
+    // --- WATER: the default container, logged on the selected day ---
+    private val waterContainers = userPreferences.customWaterContainersFlow
+        .map { try { Json.decodeFromString<List<WaterContainer>>(it) } catch (_: Exception) { emptyList() } }
+    val waterStep: StateFlow<Int> = combine(waterContainers, userPreferences.defaultContainerIdFlow, userPreferences.defaultWaterIncrementFlow) { list, id, ml ->
+        list.firstOrNull { it.id == id }?.volumeMl ?: ml
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 250)
+
+    fun addPastWater() = viewModelScope.launch {
+        val dateId = day() ?: return@launch
+        val container = waterContainers.first().firstOrNull { it.id == userPreferences.defaultContainerIdFlow.first() }
+        val log = WaterLog(
+            id = java.util.UUID.randomUUID().toString(),
+            containerName = container?.name ?: "Glass", emoji = container?.iconEmoji ?: "LocalDrink",
+            amountMl = container?.volumeMl ?: userPreferences.defaultWaterIncrementFlow.first(),
+            hydrationFactor = container?.hydrationFactor ?: 1f,
+            timestamp = com.example.loom.data.food.FoodLogger.stamp(dateId)
+        )
+        repository.editWaterLogs(dateId) { it + log }
     }
 
-    fun addPastWater(amountMl: Int = 250) {
-        val dateId = _selectedDateId.value ?: return
-        viewModelScope.launch { repository.addWater(amountMl, targetDateId = dateId) }
-    }
-
-    fun removePastWater(amountMl: Int = 250) {
-        val dateId = _selectedDateId.value ?: return
-        viewModelScope.launch { repository.removeWater(amountMl, targetDateId = dateId) }
-    }
-
-    fun deletePastExercise(exercise: Exercise) {
-        viewModelScope.launch { repository.deleteExercise(exercise) }
-    }
-
-    fun createExerciseTemplate(name: String) = viewModelScope.launch {
-        repository.insertTemplateIfNotExists(name)
-    }
-
-    fun addPastExercise(name: String, sets: Int, reps: Int, weight: Float, weightListJson: String = "[]", isTimeBased: Boolean, duration: Int) {
-        val dateId = _selectedDateId.value ?: return
-        viewModelScope.launch {
-            repository.insertExercise(
-                name = name, sets = sets, reps = reps, weight = weight, weightListJson = weightListJson,
-                isTimeBased = isTimeBased, duration = duration, targetDateId = dateId
-            )
-            repository.insertTemplateIfNotExists(name)
-        }
-    }
-
-    fun logPresetExercisesToPast(presetName: String, exercises: List<PresetExercise>) {
-        val dateId = _selectedDateId.value ?: return
-        viewModelScope.launch {
-            exercises.forEach {
-                repository.insertExercise(
-                    name = it.name, sets = it.sets, reps = it.reps, weight = it.weight,
-                    weightListJson = it.weightListJson, isTimeBased = it.isTimeBased,
-                    duration = it.durationInSeconds, presetName = presetName, targetDateId = dateId
-                )
-            }
-        }
+    /** Removes the day's last drink; water added without a log entry goes down by one step. */
+    fun removePastWater() = viewModelScope.launch {
+        val dateId = day() ?: return@launch
+        val record = repository.getDailyRecordFlow(dateId).first()
+        if (com.example.loom.data.repository.decodeList<WaterLog>(record?.waterLogsJson).isNotEmpty()) repository.editWaterLogs(dateId) { it.dropLast(1) }
+        else repository.removeWater(waterStep.value, dateId)
     }
 }
 
@@ -416,6 +372,14 @@ data class VisibleMonth(val from: LocalDate, val to: LocalDate, val title: Strin
         else date.dayOfMonth.toString()
 
     companion object {
+        /** How many months [date] is from [today]'s month, in the active calendar system. */
+        fun offsetOf(today: LocalDate, date: LocalDate, jalali: Boolean): Int {
+            if (!jalali) return (YearMonth.from(date).let { it.year * 12 + it.monthValue } - YearMonth.from(today).let { it.year * 12 + it.monthValue })
+            val a = com.example.loom.util.Jalali.fromGregorian(today)
+            val b = com.example.loom.util.Jalali.fromGregorian(date)
+            return (b.year * 12 + b.month) - (a.year * 12 + a.month)
+        }
+
         fun of(today: LocalDate, offset: Int, jalali: Boolean): VisibleMonth {
             if (!jalali) {
                 val ym = YearMonth.from(today).plusMonths(offset.toLong())

@@ -262,6 +262,17 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     suspend fun deleteExercise(exercise: Exercise) = dao.deleteExercise(exercise)
     suspend fun updateExercise(exercise: Exercise) { dao.updateExercise(exercise) }
 
+    /**
+     * Rows Calendar once marked done without ticking their sets: tick the sets, so stats and streaks
+     * count them like everywhere else. Changes nothing when the sets already agree.
+     */
+    suspend fun repairCompletedExercises() {
+        dao.getCompletedExercises().forEach { e ->
+            val sets = com.example.loom.ui.health.WorkoutSets.of(e)
+            if (sets.isNotEmpty() && !sets.all { it.done }) dao.updateExercise(com.example.loom.ui.health.WorkoutSets.apply(e, sets.map { it.copy(done = true) }))
+        }
+    }
+
     // --- Presets ---
     fun getAllPresets(): Flow<List<WorkoutPreset>> = dao.getAllPresets()
     /** Saves a routine and returns its id (new routines get one from the database). */
@@ -374,7 +385,27 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
                 )
             }
         }
+        if (previous != null) renameSkincareHistory(previous, clean, renamedProducts)
         return if (clean.id != 0) clean.id else newId
+    }
+
+    /** Earlier days keep their ticks under the new routine and product names (nothing is removed there). */
+    private suspend fun renameSkincareHistory(previous: SkincareRoutine, routine: SkincareRoutine, renamedProducts: Map<String, String>) {
+        val renamed = previous.name != routine.name || renamedProducts.isNotEmpty()
+        if (!renamed) return
+        val today = DateUtils.getTodayDateId()
+        val prefix = previous.name + "_"
+        dao.getRecordsBetween("0000-01-01", today).first()
+            .filter { it.dateId != today && (previous.name in decodeList<String>(it.completedSkincareRoutinesJson) || decodeList<String>(it.completedSkincareStepsJson).any { s -> s.startsWith(prefix) }) }
+            .forEach { old ->
+                editRecord(old.dateId) { r ->
+                    val routines = decodeList<String>(r.completedSkincareRoutinesJson).map { if (it == previous.name) routine.name else it }.distinct()
+                    val steps = decodeList<String>(r.completedSkincareStepsJson).map { s ->
+                        if (!s.startsWith(prefix)) s else { val product = s.removePrefix(prefix); stepId(routine.name, renamedProducts[product] ?: product) }
+                    }.distinct()
+                    r.copy(completedSkincareRoutinesJson = Json.encodeToString(routines), completedSkincareStepsJson = Json.encodeToString(steps))
+                }
+            }
     }
 
     /** Deletes a routine and the ticks it has today, so it no longer counts for the streak. */
