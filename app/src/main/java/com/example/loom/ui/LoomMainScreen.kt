@@ -158,7 +158,17 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
             composable(BottomNavItem.Health.route) {
                 isBottomBarVisible = true
                 val healthViewModel: HealthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
-                HealthScreen(viewModel = healthViewModel)
+                HealthScreen(
+                    viewModel = healthViewModel,
+                    onNavigateToSpace = { spaceId ->
+                        pendingSpaceId = spaceId
+                        navController.navigate(BottomNavItem.Spaces.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
             }
 
             composable(BottomNavItem.Calendar.route) {

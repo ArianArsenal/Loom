@@ -1,5 +1,6 @@
 package com.example.loom.data.local.preferences
 
+import kotlin.math.roundToInt
 import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,6 +28,7 @@ class UserPreferences @Inject constructor(private val context: Context) {
         val DIET_TYPE = stringPreferencesKey("bio_diet_type")
         val PHASE_START_TIME = longPreferencesKey("bio_phase_start")
         val PHASE_WEEKS = intPreferencesKey("bio_phase_weeks")
+        val PHASE_START_WEIGHT = floatPreferencesKey("bio_phase_start_weight")
         val CALORIE_CYCLING = booleanPreferencesKey("bio_calorie_cycling")
 
         val TARGET_CALORIES = intPreferencesKey("target_calories")
@@ -68,6 +70,7 @@ class UserPreferences @Inject constructor(private val context: Context) {
         val MEAL_TEMPLATES = stringPreferencesKey("meal_templates")
         val TASKS_KANBAN = booleanPreferencesKey("tasks_kanban")
         val HOME_CARD_ORDER = stringPreferencesKey("home_card_order")
+        val HEALTH_CARD_ORDER = stringPreferencesKey("health_card_order")
     }
 
     val userNameFlow: Flow<String> = context.dataStore.data.map { it[USER_NAME] ?: "" }
@@ -111,6 +114,8 @@ class UserPreferences @Inject constructor(private val context: Context) {
     val dietTypeFlow: Flow<String> = context.dataStore.data.map { it[DIET_TYPE] ?: "Balanced" }
     val phaseStartTimeFlow: Flow<Long> = context.dataStore.data.map { it[PHASE_START_TIME] ?: System.currentTimeMillis() }
     val phaseWeeksFlow: Flow<Int> = context.dataStore.data.map { it[PHASE_WEEKS] ?: 12 }
+    /** Weight when the current phase began (0 = unknown); "change" on the Body & Goals card is measured from it. */
+    val phaseStartWeightFlow: Flow<Float> = context.dataStore.data.map { it[PHASE_START_WEIGHT] ?: 0f }
     val calorieCyclingFlow: Flow<Boolean> = context.dataStore.data.map { it[CALORIE_CYCLING] ?: false }
 
     val targetCaloriesFlow: Flow<Int> = context.dataStore.data.map { it[TARGET_CALORIES] ?: 2800 }
@@ -201,27 +206,16 @@ class UserPreferences @Inject constructor(private val context: Context) {
 
     suspend fun saveAppTheme(theme: String) { context.dataStore.edit { it[APP_THEME] = theme } }
 
-    suspend fun saveBioMetrics(
-        weight: Float, height: Int, age: Int, gender: String, activity: String, goal: String,
-        bodyFat: Float, dietType: String, phaseWeeks: Int, isCycling: Boolean
-    ) {
-        context.dataStore.edit { preferences ->
-            preferences[WEIGHT] = weight
-            preferences[HEIGHT] = height
-            preferences[AGE] = age
-            preferences[GENDER] = gender
-            preferences[ACTIVITY_LEVEL] = activity
-            preferences[FITNESS_GOAL] = goal
-            preferences[BODY_FAT] = bodyFat
-            preferences[DIET_TYPE] = dietType
-            preferences[CALORIE_CYCLING] = isCycling
-
-            val currentWeeks = preferences[PHASE_WEEKS] ?: 12
-            if (currentWeeks != phaseWeeks) {
-                preferences[PHASE_WEEKS] = phaseWeeks
-                preferences[PHASE_START_TIME] = System.currentTimeMillis()
-            }
-
+    /** Calorie and macro targets from the stored profile; run after any profile or weight change. */
+    private fun androidx.datastore.preferences.core.MutablePreferences.recalculateTargets() {
+            val weight = this[WEIGHT] ?: 70f
+            val height = this[HEIGHT] ?: 175
+            val age = this[AGE] ?: 21
+            val gender = this[GENDER] ?: "Male"
+            val activity = this[ACTIVITY_LEVEL] ?: "Moderate"
+            val goal = this[FITNESS_GOAL] ?: "Maintain"
+            val bodyFat = this[BODY_FAT] ?: 0f
+            val dietType = this[DIET_TYPE] ?: "Balanced"
             val bmr = if (bodyFat > 0f) {
                 val leanMass = weight * (1f - (bodyFat / 100f))
                 370f + (21.6f * leanMass)
@@ -266,13 +260,42 @@ class UserPreferences @Inject constructor(private val context: Context) {
                 }
             }
 
-            preferences[TARGET_CALORIES] = cals
-            preferences[TARGET_PROTEIN] = protein
-            preferences[TARGET_FATS] = fats
-            preferences[TARGET_CARBS] = carbs
+            this[TARGET_CALORIES] = cals
+            this[TARGET_PROTEIN] = protein
+            this[TARGET_FATS] = fats
+            this[TARGET_CARBS] = carbs
 
-            val isAutoWater = preferences[AUTO_WATER_GOAL] ?: true
-            if (isAutoWater) preferences[WATER_DAILY_GOAL] = (weight * 35).toInt()
+            if (this[AUTO_WATER_GOAL] ?: true) this[WATER_DAILY_GOAL] = (((weight * 35f) / 50f).roundToInt() * 50)
+    }
+
+    suspend fun saveBioMetrics(
+        weight: Float, height: Int, age: Int, gender: String, activity: String, goal: String,
+        bodyFat: Float, dietType: String, phaseWeeks: Int, isCycling: Boolean
+    ) {
+        context.dataStore.edit { preferences ->
+            val previousWeight = preferences[WEIGHT]
+            preferences[WEIGHT] = weight
+            preferences[HEIGHT] = height
+            preferences[AGE] = age
+            preferences[GENDER] = gender
+            preferences[ACTIVITY_LEVEL] = activity
+            preferences[BODY_FAT] = bodyFat
+            preferences[DIET_TYPE] = dietType
+            preferences[CALORIE_CYCLING] = isCycling
+
+            val currentWeeks = preferences[PHASE_WEEKS] ?: 12
+            val goalChanged = preferences[FITNESS_GOAL] != null && preferences[FITNESS_GOAL] != goal
+            if (currentWeeks != phaseWeeks || goalChanged) {
+                preferences[PHASE_WEEKS] = phaseWeeks
+                preferences[PHASE_START_TIME] = System.currentTimeMillis()
+                preferences[PHASE_START_WEIGHT] = weight
+            } else if (preferences[PHASE_START_WEIGHT] == null) {
+                // Older installs never stored it: start measuring change from the weight they had
+                preferences[PHASE_START_WEIGHT] = previousWeight ?: weight
+            }
+            preferences[FITNESS_GOAL] = goal
+
+            preferences.recalculateTargets()
         }
     }
 
@@ -294,10 +317,12 @@ class UserPreferences @Inject constructor(private val context: Context) {
     }
 
     /** A weight logged today becomes the profile weight (and drives the automatic water goal). */
+    /** A logged weight becomes the profile weight; targets follow it. */
     suspend fun updateProfileWeight(weight: Float) {
         context.dataStore.edit { prefs ->
+            if (prefs[PHASE_START_WEIGHT] == null) prefs[PHASE_START_WEIGHT] = prefs[WEIGHT] ?: weight
             prefs[WEIGHT] = weight
-            if (prefs[AUTO_WATER_GOAL] ?: true) prefs[WATER_DAILY_GOAL] = (weight * 35).toInt()
+            prefs.recalculateTargets()
         }
     }
 
@@ -319,6 +344,19 @@ class UserPreferences @Inject constructor(private val context: Context) {
     suspend fun setDynamicColor(on: Boolean) { context.dataStore.edit { it[DYNAMIC_COLOR] = on } }
     val homeCardOrderFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
         runCatching { kotlinx.serialization.json.Json.decodeFromString<List<String>>(prefs[HOME_CARD_ORDER] ?: "[]") }.getOrDefault(emptyList())
+    }
+
+    val healthCardOrderFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        runCatching { kotlinx.serialization.json.Json.decodeFromString<List<String>>(prefs[HEALTH_CARD_ORDER] ?: "[]") }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveHealthCardOrder(order: List<String>) {
+        context.dataStore.edit { it[HEALTH_CARD_ORDER] = kotlinx.serialization.json.Json.encodeToString(order) }
+    }
+
+    /** Replaces the hidden Health cards (stable ids). */
+    suspend fun saveHiddenHealthCards(hidden: Set<String>) {
+        context.dataStore.edit { it[HIDDEN_HEALTH_CARDS] = kotlinx.serialization.json.Json.encodeToString(hidden) }
     }
 
     /** Saves the Home card order and forgets hidden flags of Space cards that are no longer pinned. */

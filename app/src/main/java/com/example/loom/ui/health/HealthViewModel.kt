@@ -68,7 +68,9 @@ class HealthViewModel @Inject constructor(
     // --- NEW: Lenient Parser so old JSON backups don't crash when adding new fields ---
     private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    val hiddenHealthCards: StateFlow<Set<String>> = userPreferences.hiddenHealthCardsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    /** null while loading, so hidden cards never flash in and out on start. Old title-based entries are read as ids. */
+    val hiddenHealthCards: StateFlow<Set<String>?> = userPreferences.hiddenHealthCardsFlow.map<Set<String>, Set<String>?> { HealthCardOrder.migrateHidden(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val isFasting: StateFlow<Boolean> = userPreferences.isFastingFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     val fastingStartTime: StateFlow<Long> = userPreferences.fastingStartTimeFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
     val fastingGoalHours: StateFlow<Int> = userPreferences.fastingGoalHoursFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 16)
@@ -122,6 +124,7 @@ class HealthViewModel @Inject constructor(
     val dietType: StateFlow<String> = userPreferences.dietTypeFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Balanced")
     val phaseStartTime: StateFlow<Long> = userPreferences.phaseStartTimeFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), System.currentTimeMillis())
     val phaseWeeks: StateFlow<Int> = userPreferences.phaseWeeksFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 12)
+    val phaseStartWeight: StateFlow<Float> = userPreferences.phaseStartWeightFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0f)
     val calorieCycling: StateFlow<Boolean> = userPreferences.calorieCyclingFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val supplementCategories: StateFlow<List<String>> = userPreferences.supplementCategoriesFlow
@@ -267,8 +270,18 @@ class HealthViewModel @Inject constructor(
 
     fun restoreSupplementItem(item: SupplementItem) = editRoster { list -> if (list.any { it.id == item.id }) list else list + item }
 
-    fun toggleCardVisibility(cardName: String, isVisible: Boolean) = viewModelScope.launch { userPreferences.toggleHealthCardVisibility(cardName, isVisible) }
+    fun toggleCardVisibility(id: String, isVisible: Boolean) = viewModelScope.launch {
+        val current = HealthCardOrder.migrateHidden(userPreferences.hiddenHealthCardsFlow.first())
+        userPreferences.saveHiddenHealthCards(if (isVisible) current - id else current + id)
+    }
+
+    val healthCardOrder: StateFlow<List<String>> = combine(userPreferences.healthCardOrderFlow, pinnedHealthCards) { saved, pinned ->
+        HealthCardOrder.resolve(saved, pinned.map { "space_${it.second.id}" })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HealthCardOrder.BUILT_IN)
+    fun saveHealthCardOrder(order: List<String>) = viewModelScope.launch { userPreferences.saveHealthCardOrder(order) }
     fun deleteDailyWeight() = viewModelScope.launch { repository.editRecord { it.copy(weightLogKg = 0f) } }
+    /** Undo of [deleteDailyWeight]: puts the value back on the day only (the profile already has it). */
+    fun restoreDailyWeight(kg: Float) = viewModelScope.launch { repository.editRecord { it.copy(weightLogKg = kg) } }
 
     val customWaterContainers: StateFlow<List<WaterContainer>> = userPreferences.customWaterContainersFlow.map { try { jsonParser.decodeFromString<List<WaterContainer>>(it) } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val waterLogs: StateFlow<List<WaterLog>> = todayRecord.map { try { jsonParser.decodeFromString<List<WaterLog>>(it?.waterLogsJson ?: "[]") } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

@@ -239,105 +239,18 @@ fun HomeScreen(
     }
 
     if (showDashboardConfig) {
-        // Working copy while dragging; saved when the finger lifts
-        var working by remember(cardOrder) { mutableStateOf(cardOrder) }
-        var draggingId by remember { mutableStateOf<String?>(null) }
-        var dragOffset by remember { mutableFloatStateOf(0f) }
-        var rowHeight by remember { mutableIntStateOf(1) }
-        ModalBottomSheet(
-            onDismissRequest = { showDashboardConfig = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp
-        ) {
-            LazyColumn(modifier = Modifier.padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
-                item {
-                    Text(
-                        "Customize Home",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        "Show or hide cards, and drag the handle to reorder them.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
-
-                items(working, key = { "sheet_$it" }) { id ->
-                    val isVisible = id !in hiddenHomeCards
-                    val label = if (id.startsWith("pinned_")) {
-                        "Space card: " + (pinnedCards.find { "pinned_${it.second.id}" == id }?.second?.content?.ifBlank { null } ?: "Untitled")
-                    } else HomeCardOrder.title(id)
-                    val dragging = id == draggingId
-                    val moveBy: (Int) -> Boolean = { by ->
-                        val next = HomeCardOrder.move(working, id, by)
-                        if (next != working) { working = next; viewModel.saveHomeCardOrder(next) }
-                        true
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .onSizeChanged { rowHeight = it.height }
-                            .then(
-                                if (dragging) Modifier.zIndex(1f).graphicsLayer {
-                                    translationY = dragOffset
-                                    shadowElevation = 8.dp.toPx()
-                                    scaleX = 1.02f; scaleY = 1.02f
-                                    shape = RoundedCornerShape(12.dp); clip = true
-                                } else Modifier.animateItem()
-                            )
-                            .background(if (dragging) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent, RoundedCornerShape(12.dp)),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f)
-                                .toggleable(value = isVisible, role = Role.Switch, onValueChange = { viewModel.toggleHomeCardVisibility(id, it) })
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Switch(checked = isVisible, onCheckedChange = null)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = if (isVisible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        // Hold and drag the handle; TalkBack users get "Move up / Move down" actions instead
-                        Icon(
-                            Icons.Default.DragHandle,
-                            contentDescription = "Reorder $label",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(48.dp).padding(12.dp)
-                                .semantics {
-                                    customActions = listOf(
-                                        CustomAccessibilityAction("Move up") { moveBy(-1) },
-                                        CustomAccessibilityAction("Move down") { moveBy(1) }
-                                    )
-                                }
-                                .pointerInput(id) {
-                                    detectDragGestures(
-                                        onDragStart = { draggingId = id; dragOffset = 0f },
-                                        onDrag = { change, amount ->
-                                            change.consume()
-                                            dragOffset += amount.y
-                                            val half = rowHeight / 2f
-                                            val index = working.indexOf(id)
-                                            if (dragOffset > half && index < working.lastIndex) {
-                                                working = HomeCardOrder.move(working, id, 1); dragOffset -= rowHeight
-                                            } else if (dragOffset < -half && index > 0) {
-                                                working = HomeCardOrder.move(working, id, -1); dragOffset += rowHeight
-                                            }
-                                        },
-                                        onDragEnd = { draggingId = null; dragOffset = 0f; viewModel.saveHomeCardOrder(working) },
-                                        onDragCancel = { draggingId = null; dragOffset = 0f; viewModel.saveHomeCardOrder(working) }
-                                    )
-                                }
-                        )
-                    }
-                }
-            }
-        }
+        com.example.loom.ui.home.components.CardOrderSheet(
+            title = "Customize Home",
+            order = cardOrder,
+            hidden = hiddenHomeCards,
+            label = { id ->
+                if (id.startsWith("pinned_")) "Space card: " + (pinnedCards.find { "pinned_${it.second.id}" == id }?.second?.content?.ifBlank { null } ?: "Untitled")
+                else HomeCardOrder.title(id)
+            },
+            onToggle = { id, visible -> viewModel.toggleHomeCardVisibility(id, visible) },
+            onSaveOrder = { viewModel.saveHomeCardOrder(it) },
+            onDismiss = { showDashboardConfig = false }
+        )
     }
 
     if (showNutritionDialog) {
