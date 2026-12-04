@@ -223,7 +223,9 @@ suspend fun copyMediaToLocal(context: Context, uri: Uri): String? = withContext(
             ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         val extension = displayName?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() && it.length <= 5 }
             ?: android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(context.contentResolver.getType(uri))
-        val fileName = "media_${UUID.randomUUID()}" + (extension?.let { ".$it" } ?: "")
+        // The original name rides along after "__" so files and recordings show it instead of an id
+        val original = displayName?.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")?.take(80)?.takeIf { it.isNotBlank() }
+        val fileName = "media_${UUID.randomUUID()}" + (original?.let { "__$it" } ?: extension?.let { ".$it" } ?: "")
         val file = File(context.filesDir, fileName)
         val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
         input.use { inp -> FileOutputStream(file).use { out -> inp.copyTo(out) } }
@@ -319,4 +321,13 @@ fun isRtlText(text: CharSequence): Boolean {
         }
     }
     return false
+}
+
+
+/** Name to show for a copied media file: the original name when it was kept, else [fallback]. */
+fun mediaDisplayName(segment: String?, fallback: String): String = when {
+    segment == null -> fallback
+    segment.startsWith("media_") && segment.contains("__") -> segment.substringAfter("__")
+    segment.startsWith("media_") -> fallback
+    else -> segment
 }

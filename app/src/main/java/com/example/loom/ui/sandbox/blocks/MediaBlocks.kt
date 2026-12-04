@@ -77,6 +77,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import coil.compose.AsyncImage
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.loom.data.models.SandboxBlock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -91,9 +94,11 @@ fun ImageBlockRenderer(
     modifier: Modifier,
     placeholderUI: @Composable (@Composable () -> Unit) -> Unit,
     mediaLauncher: ManagedActivityResultLauncher<String, Uri?>,
-    onDeleteBlock: (String, Boolean) -> Unit
+    onDeleteBlock: (String, Boolean) -> Unit,
+    onUpdate: (SandboxBlock) -> Unit = {}
 ) {
     var showBlockMenu by remember { mutableStateOf(false) }
+    var fullScreen by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -103,7 +108,12 @@ fun ImageBlockRenderer(
             Box {
                 IconButton(onClick = { showBlockMenu = true }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.MoreVert, "Options") }
                 DropdownMenu(expanded = showBlockMenu, onDismissRequest = { showBlockMenu = false }, modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
-                    DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { onDeleteBlock("", true) })
+                    if (block.url.isNotEmpty()) {
+                        DropdownMenuItem(text = { Text("View full screen") }, onClick = { showBlockMenu = false; fullScreen = true })
+                        DropdownMenuItem(text = { Text("Replace image") }, onClick = { showBlockMenu = false; mediaLauncher.launch("image/*") })
+                        DropdownMenuItem(text = { Text("Remove image") }, onClick = { showBlockMenu = false; onUpdate(block.copy(url = "")) })
+                    }
+                    DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { showBlockMenu = false; onDeleteBlock("", true) })
                 }
             }
         }
@@ -113,10 +123,34 @@ fun ImageBlockRenderer(
         } else {
             AsyncImage(
                 model = block.url,
-                contentDescription = null,
+                contentDescription = textState.text.replace("\u200B", "").ifBlank { "Image" },
                 contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(8.dp))
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "View full screen") { fullScreen = true }
             )
+        }
+
+        if (fullScreen) {
+            // Pinch to zoom, drag to move, tap the X or Back to close
+            androidx.compose.ui.window.Dialog(onDismissRequest = { fullScreen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                var scale by remember { mutableFloatStateOf(1f) }
+                var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                    AsyncImage(
+                        model = block.url, contentDescription = "Image", contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    scale = (scale * zoom).coerceIn(1f, 5f)
+                                    offset = if (scale == 1f) androidx.compose.ui.geometry.Offset.Zero else offset + pan
+                                }
+                            }
+                            .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
+                    )
+                    IconButton(onClick = { fullScreen = false }, modifier = Modifier.align(Alignment.TopEnd).padding(top = 32.dp, end = 8.dp)) {
+                        Icon(Icons.Default.Close, "Close", tint = Color.White)
+                    }
+                }
+            }
         }
 
         BasicTextField(
@@ -233,7 +267,7 @@ fun AudioBlockRenderer(
                         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (cursor.moveToFirst() && nameIndex != -1) name = cursor.getString(nameIndex)
                     }
-                } else name = uri.lastPathSegment ?: "Audio Recording"
+                } else name = com.example.loom.ui.sandbox.mediaDisplayName(uri.lastPathSegment, "Audio Recording")
             } catch (_: Exception) {}
         }
         name
@@ -460,7 +494,7 @@ fun FileBlockRenderer(
                         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (cursor.moveToFirst() && nameIndex != -1) name = cursor.getString(nameIndex)
                     }
-                } else name = uri.lastPathSegment ?: "Attached File"
+                } else name = com.example.loom.ui.sandbox.mediaDisplayName(uri.lastPathSegment, "Attached File")
             } catch (_: Exception) {}
         }
         name

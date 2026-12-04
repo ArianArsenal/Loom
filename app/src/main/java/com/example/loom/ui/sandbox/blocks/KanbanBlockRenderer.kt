@@ -24,6 +24,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -79,14 +88,48 @@ fun KanbanBlockRenderer(
 
         val columns = remember(block.kanbanColumns) { block.kanbanColumns.ifEmpty { listOf(KanbanColumn(title = "To Do"), KanbanColumn(title = "In Progress"), KanbanColumn(title = "Done")) } }
 
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Hold a card, then drag it to another column or place (the arrows still work too)
+        val boardScroll = rememberScrollState()
+        val columnBounds = remember { mutableStateMapOf<String, Rect>() }
+        val cardBounds = remember { mutableStateMapOf<String, Rect>() }
+        var boardBounds by remember { mutableStateOf(Rect.Zero) }
+        var dragCardId by remember { mutableStateOf<String?>(null) }
+        var dragOffset by remember { mutableStateOf(Offset.Zero) }
+        val latestColumns by rememberUpdatedState(columns)
+        val latestBlock by rememberUpdatedState(block)
+        val edgePx = with(LocalDensity.current) { 40.dp.toPx() }
+        fun dragCenter(): Offset? = dragCardId?.let { id -> cardBounds[id]?.center?.plus(dragOffset) }
+        val dropColumnId = dragCenter()?.let { c -> columnBounds.entries.firstOrNull { c.x >= it.value.left && c.x <= it.value.right }?.key }
+        fun drop() {
+            val id = dragCardId ?: return
+            val center = dragCenter()
+            dragCardId = null
+            dragOffset = Offset.Zero
+            center ?: return
+            val cols = latestColumns
+            val targetId = columnBounds.entries.firstOrNull { center.x >= it.value.left && center.x <= it.value.right }?.key ?: return
+            val card = cols.flatMap { it.cards }.find { it.id == id } ?: return
+            val target = cols.find { it.id == targetId } ?: return
+            val others = target.cards.filter { it.id != id }
+            val index = others.count { (cardBounds[it.id]?.center?.y ?: Float.MAX_VALUE) < center.y }
+            val moved = cols.map { c ->
+                val without = c.cards.filter { it.id != id }
+                if (c.id == targetId) c.copy(cards = without.toMutableList().apply { add(index.coerceIn(0, without.size), card) }) else c.copy(cards = without)
+            }
+            if (moved != cols) onUpdate(latestBlock.copy(kanbanColumns = moved))
+        }
+
+        Row(modifier = Modifier.fillMaxWidth().onGloballyPositioned { boardBounds = it.boundsInRoot() }.horizontalScroll(boardScroll).height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             columns.forEachIndexed { colIndex, col ->
+                val isDropTarget = dragCardId != null && dropColumnId == col.id
                 Column(
                     modifier = Modifier
+                        .zIndex(if (col.cards.any { it.id == dragCardId }) 1f else 0f)
+                        .onGloballyPositioned { columnBounds[col.id] = it.boundsInRoot() }
                         .width(280.dp)
                         .fillMaxHeight()
                         .defaultMinSize(minHeight = 150.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDropTarget) 0.6f else 0.2f), RoundedCornerShape(12.dp))
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
                         .padding(12.dp)
                 ) {
@@ -109,8 +152,34 @@ fun KanbanBlockRenderer(
 
                     col.cards.forEachIndexed { cardIndex, card ->
                         val priorityColor = when (card.priority) { 1 -> Color(0xFF4CAF50); 2 -> Color(0xFF8BC34A); 3 -> Color(0xFFFFEB3B); 4 -> Color(0xFFFF9800); 5 -> Color(0xFFF44336); else -> Color.Gray }
+                        val dragging = dragCardId == card.id
                         ElevatedCard(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).combinedClickable(enabled = !isReadOnly, onClick = { editingCardId = card.id }, onLongClick = { editingCardId = card.id }),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                                .onGloballyPositioned { cardBounds[card.id] = it.boundsInRoot() }
+                                .zIndex(if (dragging) 1f else 0f)
+                                .graphicsLayer {
+                                    if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; scaleX = 1.03f; scaleY = 1.03f; shadowElevation = 12f }
+                                }
+                                .then(if (isReadOnly) Modifier else Modifier.pointerInput(card.id) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { dragCardId = card.id; dragOffset = Offset.Zero },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragOffset += amount
+                                            // Near the board's edge: scroll it, keeping the card under the finger
+                                            val x = (cardBounds[card.id]?.center?.x ?: 0f) + dragOffset.x
+                                            val step = when {
+                                                x > boardBounds.right - edgePx -> 24f
+                                                x < boardBounds.left + edgePx -> -24f
+                                                else -> 0f
+                                            }
+                                            if (step != 0f) dragOffset += Offset(boardScroll.dispatchRawDelta(step), 0f)
+                                        },
+                                        onDragEnd = { drop() },
+                                        onDragCancel = { dragCardId = null; dragOffset = Offset.Zero }
+                                    )
+                                })
+                                .clickable(enabled = !isReadOnly, onClickLabel = "Edit card") { editingCardId = card.id },
                             colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
                             shape = RoundedCornerShape(12.dp)
                         ) {

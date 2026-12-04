@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.example.loom.ui.sandbox.blocks
 
 import kotlinx.coroutines.launch
@@ -61,8 +63,58 @@ data class DatabaseSchema(
         DatabaseProperty(name = "Name", type = PropertyType.TEXT),
         DatabaseProperty(name = "Tags", type = PropertyType.MULTI_SELECT)
     ),
-    val calculations: Map<Int, String> = emptyMap()
+    val calculations: Map<Int, String> = emptyMap(),
+    /** Column to sort by (-1 = as entered) and whether it's descending. */
+    val sortColumn: Int = -1,
+    val sortDesc: Boolean = false,
+    /** Column to filter (-1 = none) and the text it must contain. */
+    val filterColumn: Int = -1,
+    val filterText: String = ""
 )
+
+/** Default STATUS choices, used until the column has its own. */
+val DEFAULT_STATUSES = linkedMapOf("Not Started" to "#9E9E9E", "In Progress" to "#2196F3", "Done" to "#4CAF50")
+
+/** Row indexes in display order (original indexes, so edits land on the right row). */
+internal fun databaseRowOrder(schema: DatabaseSchema, rows: List<List<String>>): List<Int> {
+    var order = rows.indices.toList()
+    val f = schema.filterColumn
+    if (f in schema.properties.indices && schema.filterText.isNotBlank()) {
+        val needle = com.example.loom.ui.notes.JournalMerge.normalize(schema.filterText.trim())
+        order = order.filter { com.example.loom.ui.notes.JournalMerge.normalize(rows[it].getOrNull(f).orEmpty()).contains(needle) }
+    }
+    val c = schema.sortColumn
+    if (c in schema.properties.indices) {
+        val type = schema.properties[c].type
+        val dateFormat = java.text.SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+        val key: (Int) -> Comparable<*>? = { i ->
+            val v = rows[i].getOrNull(c).orEmpty()
+            when {
+                v.isBlank() -> null
+                type == PropertyType.NUMBER || type == PropertyType.PROGRESS -> com.example.loom.util.NumberInput.number(v)
+                type == PropertyType.DATE -> runCatching { dateFormat.parse(v)?.time }.getOrNull() ?: v.lowercase()
+                type == PropertyType.CHECKBOX -> if (v == "true") 1 else 0
+                else -> v.lowercase()
+            }
+        }
+        // Empty cells always go last
+        val cmp = Comparator<Int> { a, b ->
+            val ka = key(a); val kb = key(b)
+            when {
+                ka == null && kb == null -> 0
+                ka == null -> 1
+                kb == null -> -1
+                else -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val r = if (ka::class == kb::class) (ka as Comparable<Any>).compareTo(kb) else ka.toString().compareTo(kb.toString())
+                    if (schema.sortDesc) -r else r
+                }
+            }
+        }
+        order = order.sortedWith(cmp)
+    }
+    return order
+}
 
 fun getSchema(block: SandboxBlock): DatabaseSchema {
     return try {
@@ -83,14 +135,69 @@ fun DatabaseBlockRenderer(
     val schema = remember(block.secondaryContent) { getSchema(block) }
     var showTableOptions by remember { mutableStateOf(false) }
 
-    val rows = block.tableData.ifEmpty { listOf(List(schema.properties.size) { "" }) }
+    val rows = block.tableData
+    val displayOrder = remember(schema, rows) { databaseRowOrder(schema, rows) }
+    fun saveSchema(s: DatabaseSchema) = onUpdate(block.copy(secondaryContent = Json.encodeToString(s)))
     val colWidths = if (block.colWidths.size == schema.properties.size) block.colWidths else List(schema.properties.size) { 150f }
 
     val totalWidthDp = (colWidths.sum() + 150f).dp
     val cellBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
 
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            // Sort and filter (saved with the database)
+            var showSort by remember { mutableStateOf(false) }
+            var showFilter by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { showSort = true }) {
+                    Icon(Icons.Default.SwapVert, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    val sortName = schema.properties.getOrNull(schema.sortColumn)?.name
+                    Text(if (sortName == null) "Sort" else "$sortName ${if (schema.sortDesc) "↓" else "↑"}", style = MaterialTheme.typography.labelMedium)
+                }
+                DropdownMenu(expanded = showSort, onDismissRequest = { showSort = false }) {
+                    DropdownMenuItem(text = { Text("As entered") }, onClick = { showSort = false; saveSchema(schema.copy(sortColumn = -1)) })
+                    schema.properties.forEachIndexed { i, p ->
+                        DropdownMenuItem(text = { Text("${p.name} ↑") }, onClick = { showSort = false; saveSchema(schema.copy(sortColumn = i, sortDesc = false)) })
+                        DropdownMenuItem(text = { Text("${p.name} ↓") }, onClick = { showSort = false; saveSchema(schema.copy(sortColumn = i, sortDesc = true)) })
+                    }
+                }
+            }
+            TextButton(onClick = { showFilter = true }) {
+                Icon(Icons.Default.FilterList, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                val active = schema.filterColumn in schema.properties.indices && schema.filterText.isNotBlank()
+                Text(if (active) "${schema.properties[schema.filterColumn].name}: ${schema.filterText}" else "Filter", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+            }
+            if (showFilter) {
+                var column by remember { mutableIntStateOf(schema.filterColumn.takeIf { it in schema.properties.indices } ?: 0) }
+                var text by remember { mutableStateOf(schema.filterText) }
+                AlertDialog(
+                    onDismissRequest = { showFilter = false },
+                    title = { com.example.loom.ui.home.components.DialogTitle("Filter rows") },
+                    text = {
+                        Column {
+                            Text("Show rows where", style = MaterialTheme.typography.labelMedium)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                schema.properties.forEachIndexed { i, p ->
+                                    FilterChip(selected = column == i, onClick = { column = i }, label = { Text(p.name) }, colors = com.example.loom.ui.home.components.loomChipColors())
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(text, { text = it }, label = { Text("contains") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = com.example.loom.ui.home.components.LoomFieldShape)
+                        }
+                    },
+                    confirmButton = {
+                        com.example.loom.ui.home.components.DialogActions(
+                            onCancel = { showFilter = false },
+                            onDelete = if (schema.filterText.isNotBlank()) ({ showFilter = false; saveSchema(schema.copy(filterColumn = -1, filterText = "")) }) else null,
+                            deleteText = "Clear"
+                        ) {
+                            com.example.loom.ui.home.components.DialogButton(onClick = { showFilter = false; saveSchema(schema.copy(filterColumn = column, filterText = text.trim())) }) { Text("Apply") }
+                        }
+                    }
+                )
+            }
             Box {
                 IconButton(onClick = { showTableOptions = true }, modifier = Modifier.size(24.dp)) {
                     Icon(Icons.Default.MoreHoriz, "Database Options", tint = Color.Gray)
@@ -136,6 +243,7 @@ fun DatabaseBlockRenderer(
                             if (showPropMenu) {
                                 PropertyEditDialog(
                                     property = prop,
+                                    columnNames = schema.properties.map { it.name },
                                     canDelete = schema.properties.size > 1,
                                     onDismiss = { showPropMenu = false },
                                     onUpdateProp = { updatedProp ->
@@ -144,6 +252,7 @@ fun DatabaseBlockRenderer(
                                         onUpdate(block.copy(secondaryContent = Json.encodeToString(schema.copy(properties = newProps))))
                                     },
                                     onDeleteProp = {
+                                        fun shift(col: Int) = when { col == pIndex -> -1; col > pIndex -> col - 1; else -> col }
                                         val newProps = schema.properties.toMutableList().apply { removeAt(pIndex) }
                                         // Rows converted from a Table can be shorter than the schema
                                         val newWidths = colWidths.toMutableList().apply { if (pIndex < size) removeAt(pIndex) }
@@ -151,7 +260,7 @@ fun DatabaseBlockRenderer(
                                         // Calculations are keyed by column index: drop the deleted one, shift later ones left
                                         val newCalcs = schema.calculations.filterKeys { it != pIndex }.mapKeys { (k, _) -> if (k > pIndex) k - 1 else k }
                                         onUpdate(block.copy(
-                                            secondaryContent = Json.encodeToString(schema.copy(properties = newProps, calculations = newCalcs)),
+                                            secondaryContent = Json.encodeToString(schema.copy(properties = newProps, calculations = newCalcs, sortColumn = shift(schema.sortColumn), filterColumn = shift(schema.filterColumn))),
                                             colWidths = newWidths,
                                             tableData = newRows
                                         ))
@@ -193,8 +302,15 @@ fun DatabaseBlockRenderer(
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
                 )
 
-                // --- DATA ROWS ---
-                rows.forEachIndexed { rIndex, rowData ->
+                // --- DATA ROWS --- (in sort/filter order; edits use the row's own index)
+                if (rows.isEmpty()) {
+                    Text("No rows yet", color = Color.Gray, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                } else if (displayOrder.isEmpty()) {
+                    Text("No rows match the filter", color = Color.Gray, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                }
+                displayOrder.forEach { rIndex ->
+                    val rowData = rows[rIndex]
+                    key(rIndex) {
                     Row(modifier = Modifier.height(IntrinsicSize.Max)) {
                         rowData.forEachIndexed { cIndex, cellValue ->
                             val prop = schema.properties.getOrNull(cIndex) ?: return@forEachIndexed
@@ -215,6 +331,7 @@ fun DatabaseBlockRenderer(
                                     value = cellValue,
                                     property = prop,
                                     rowValues = rowData,
+                                    columnNames = schema.properties.map { it.name },
                                     allSpaces = allSpaces,
                                     onNavigateToSpace = onNavigateToSpace,
                                     onValueChange = { newVal ->
@@ -241,6 +358,7 @@ fun DatabaseBlockRenderer(
                             ) { Icon(Icons.Default.Close, "Delete row", tint = Color.Gray, modifier = Modifier.size(16.dp)) }
                         }
                     }
+                    }
                 }
 
                 // --- CALCULATION FOOTER ---
@@ -260,7 +378,11 @@ fun DatabaseBlockRenderer(
                                 contentAlignment = Alignment.CenterEnd
                             ) {
                                 if (calcType != null) {
-                                    val numbers = rows.mapNotNull { it.getOrNull(cIndex)?.toFloatOrNull() }
+                                    val names = schema.properties.map { it.name }
+                                    val numbers = displayOrder.map { rows[it] }.mapNotNull { row ->
+                                        if (prop.type == PropertyType.FORMULA) formulaValue(prop, row, names)?.toFloat()
+                                        else row.getOrNull(cIndex)?.let { com.example.loom.util.NumberInput.number(it) }
+                                    }
                                     val result = when (calcType) {
                                         "SUM" -> numbers.sum()
                                         "AVG" -> if (numbers.isNotEmpty()) numbers.average().toFloat() else 0f
@@ -268,7 +390,7 @@ fun DatabaseBlockRenderer(
                                         "MAX" -> numbers.maxOrNull() ?: 0f
                                         else -> 0f
                                     }
-                                    val formattedRes = if (result % 1f == 0f) result.toInt().toString() else result.toString()
+                                    val formattedRes = formatNumber(result.toDouble())
 
                                     var showCalcMenu by remember { mutableStateOf(false) }
                                     Box {
@@ -324,11 +446,24 @@ fun DatabaseBlockRenderer(
     }
 }
 
-// ... PropertyEditDialog and getPropertyIcon remain identical ...
+/** A formula column's value for one row: its written formula, or the old "add up the row" for older columns. */
+internal fun formulaValue(prop: DatabaseProperty, row: List<String>, columnNames: List<String>): Double? {
+    val formula = prop.options[DatabaseFormula.KEY].orEmpty()
+    if (formula.isBlank()) return DatabaseFormula.legacySum(row)
+    val columns = columnNames.withIndex().associate { (i, n) -> n to row.getOrNull(i).orEmpty() }
+    return DatabaseFormula.evaluate(formula, columns)
+}
+
+internal fun formatNumber(v: Double): String =
+    if (v % 1.0 == 0.0 && kotlin.math.abs(v) < 1e15) v.toLong().toString() else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 @Composable
-fun PropertyEditDialog(property: DatabaseProperty, canDelete: Boolean, onDismiss: () -> Unit, onUpdateProp: (DatabaseProperty) -> Unit, onDeleteProp: () -> Unit) {
+fun PropertyEditDialog(property: DatabaseProperty, canDelete: Boolean, onDismiss: () -> Unit, onUpdateProp: (DatabaseProperty) -> Unit, onDeleteProp: () -> Unit, columnNames: List<String> = emptyList()) {
     var editName by remember { mutableStateOf(property.name) }
     var editType by remember { mutableStateOf(property.type) }
+    // Changes stay in the dialog until Save (Cancel used to keep added tags)
+    var editOptions by remember { mutableStateOf(property.options) }
+    var editFormula by remember { mutableStateOf(property.options[DatabaseFormula.KEY].orEmpty()) }
+    val choiceOptions = editOptions.filterKeys { it != DatabaseFormula.KEY }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -354,12 +489,29 @@ fun PropertyEditDialog(property: DatabaseProperty, canDelete: Boolean, onDismiss
                     }
                 }
 
-                if (editType == PropertyType.SELECT || editType == PropertyType.MULTI_SELECT) {
+                if (editType == PropertyType.FORMULA) {
                     Spacer(Modifier.height(16.dp))
-                    Text("Options", style = MaterialTheme.typography.labelMedium, color = Color.Gray)
+                    OutlinedTextField(
+                        value = editFormula, onValueChange = { editFormula = it }, label = { Text("Formula") },
+                        placeholder = { Text("e.g. {Price} * {Qty}") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        shape = com.example.loom.ui.home.components.LoomFieldShape,
+                        supportingText = { Text("Use + − × ÷ and brackets; tap a column to add it. Empty adds up the row's numbers.") }
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        columnNames.filter { it != property.name }.forEach { n ->
+                            AssistChip(onClick = { editFormula += "{$n}" }, label = { Text(n) })
+                        }
+                    }
+                }
+
+                LaunchedEffect(editType) { if (editType == PropertyType.STATUS && editOptions.keys.none { it != DatabaseFormula.KEY }) editOptions = editOptions + DEFAULT_STATUSES }
+
+                if (editType == PropertyType.SELECT || editType == PropertyType.MULTI_SELECT || editType == PropertyType.STATUS) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(if (editType == PropertyType.STATUS) "Statuses" else "Options", style = MaterialTheme.typography.labelMedium, color = Color.Gray)
                     Spacer(Modifier.height(8.dp))
 
-                    property.options.forEach { (optName, optColor) ->
+                    choiceOptions.forEach { (optName, optColor) ->
                         val col = try { Color(optColor.toColorInt()) } catch(_: Exception){Color.Gray}
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
                             Surface(color = col.copy(alpha=0.2f), shape = RoundedCornerShape(4.dp)) {
@@ -367,9 +519,8 @@ fun PropertyEditDialog(property: DatabaseProperty, canDelete: Boolean, onDismiss
                             }
                             Spacer(Modifier.weight(1f))
                             IconButton(onClick = {
-                                val newOpts = property.options.toMutableMap().apply { remove(optName) }
-                                onUpdateProp(property.copy(options = newOpts))
-                            }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, null, tint = MaterialTheme.colorScheme.error) }
+                                editOptions = editOptions - optName
+                            }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, "Remove $optName", tint = MaterialTheme.colorScheme.error) }
                         }
                     }
 
@@ -391,31 +542,27 @@ fun PropertyEditDialog(property: DatabaseProperty, canDelete: Boolean, onDismiss
                         }
                         Spacer(Modifier.height(8.dp))
                         Button(onClick = {
-                            if (newOptName.isNotBlank() && !property.options.containsKey(newOptName)) {
+                            val name = newOptName.trim()
+                            if (name.isNotBlank() && name != DatabaseFormula.KEY && !editOptions.containsKey(name)) {
                                 val hex = String.format("#%06X", (0xFFFFFF and Color.hsv(hue, 0.9f, 0.9f).toArgb()))
-                                val newOpts = property.options.toMutableMap().apply { put(newOptName, hex) }
-                                onUpdateProp(property.copy(options = newOpts))
+                                editOptions = editOptions + (name to hex)
                                 newOptName = ""
                             }
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Add Tag") }
+                        }, modifier = Modifier.fillMaxWidth()) { Text(if (editType == PropertyType.STATUS) "Add Status" else "Add Tag") }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onUpdateProp(property.copy(name = editName, type = editType))
-                onDismiss()
-            }) { Text("Save") }
-        },
-        dismissButton = {
-            if (canDelete) {
-                TextButton(onClick = {
-                    onDeleteProp()
+            com.example.loom.ui.home.components.DialogActions(
+                onCancel = onDismiss,
+                onDelete = if (canDelete) ({ onDeleteProp(); onDismiss() }) else null
+            ) {
+                com.example.loom.ui.home.components.DialogButton(enabled = editName.isNotBlank(), onClick = {
+                    val options = if (editType == PropertyType.FORMULA) choiceOptions + (DatabaseFormula.KEY to editFormula.trim()) else choiceOptions
+                    onUpdateProp(property.copy(name = editName.trim(), type = editType, options = options))
                     onDismiss()
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            } else {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                }) { Text("Save") }
             }
         }
     )
@@ -444,6 +591,7 @@ fun DatabaseCell(
     value: String,
     property: DatabaseProperty,
     rowValues: List<String>,
+    columnNames: List<String> = emptyList(),
     allSpaces: List<SandboxSpace>,
     onNavigateToSpace: (String) -> Unit,
     onValueChange: (String) -> Unit
@@ -561,7 +709,9 @@ fun DatabaseCell(
         }
         PropertyType.STATUS -> {
             var expanded by remember { mutableStateOf(false) }
-            val statuses = listOf("Not Started" to Color.Gray, "In Progress" to Color(0xFF2196F3), "Done" to Color(0xFF4CAF50))
+            val statuses = property.options.filterKeys { it != DatabaseFormula.KEY }.ifEmpty { DEFAULT_STATUSES }.map { (name, hex) ->
+                name to (try { Color(hex.toColorInt()) } catch (_: Exception) { Color.Gray })
+            }
             val currentStatus = statuses.find { it.first == value } ?: statuses[0]
 
             Box {
@@ -583,15 +733,37 @@ fun DatabaseCell(
             }
         }
         PropertyType.PROGRESS -> {
-            val progVal = value.toFloatOrNull() ?: 0f
-            Box(modifier = Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                Box(modifier = Modifier.fillMaxWidth(progVal.coerceIn(0f, 1f)).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+            // 0..1 stored; tap to set it
+            val progVal = (com.example.loom.util.NumberInput.number(value) ?: 0f).coerceIn(0f, 1f)
+            var editing by remember { mutableStateOf(false) }
+            Row(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Change progress") { editing = true }, verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.weight(1f).height(16.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                    Box(modifier = Modifier.fillMaxWidth(progVal).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text("${(progVal * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            }
+            if (editing) {
+                var draft by remember { mutableFloatStateOf(progVal) }
+                AlertDialog(
+                    onDismissRequest = { editing = false },
+                    title = { com.example.loom.ui.home.components.DialogTitle("Progress: ${(draft * 100).toInt()}%") },
+                    text = { Slider(value = draft, onValueChange = { draft = it }, steps = 19) },
+                    confirmButton = {
+                        com.example.loom.ui.home.components.DialogActions(onCancel = { editing = false }) {
+                            com.example.loom.ui.home.components.DialogButton(onClick = { onValueChange(formatNumber(draft.toDouble())); editing = false }) { Text("Save") }
+                        }
+                    }
+                )
             }
         }
         PropertyType.FORMULA -> {
-            val sum = rowValues.mapNotNull { it.toFloatOrNull() }.sum()
-            val displaySum = if (sum % 1f == 0f) sum.toInt().toString() else sum.toString()
-            Text("Σ $displaySum", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            val result = formulaValue(property, rowValues, columnNames)
+            val written = property.options[DatabaseFormula.KEY].orEmpty().isNotBlank()
+            Text(
+                when { result == null -> "Error"; written -> formatNumber(result); else -> "Σ ${formatNumber(result)}" },
+                color = if (result == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold
+            )
         }
         PropertyType.URL -> {
             BasicTextField(
