@@ -44,7 +44,8 @@ private val TIME_SLOTS = listOf(
     TimeSlot("skinAm", "AM", { it.skincareAmHour to it.skincareAmMinute }) { s, h, m -> s.copy(skincareAmHour = h, skincareAmMinute = m) },
     TimeSlot("skinPm", "PM", { it.skincarePmHour to it.skincarePmMinute }) { s, h, m -> s.copy(skincarePmHour = h, skincarePmMinute = m) },
     TimeSlot("tasks", null, { it.tasksHour to it.tasksMinute }) { s, h, m -> s.copy(tasksHour = h, tasksMinute = m) },
-    TimeSlot("habits", null, { it.habitsHour to it.habitsMinute }) { s, h, m -> s.copy(habitsHour = h, habitsMinute = m) }
+    TimeSlot("habits", null, { it.habitsHour to it.habitsMinute }) { s, h, m -> s.copy(habitsHour = h, habitsMinute = m) },
+    TimeSlot("birthdays", null, { it.birthdaysHour to it.birthdaysMinute }) { s, h, m -> s.copy(birthdaysHour = h, birthdaysMinute = m) }
 ).associateBy { it.key }
 
 /** Settings card for configurable reminders. [onChanged] re-arms the alarms after each edit. */
@@ -121,6 +122,8 @@ fun ReminderSettingsSection(reloadKey: Int, onChanged: () -> Unit, onTest: ((Rem
             onTest = onTest?.let { { it(ReminderKind.TASKS) } }) { Time("tasks") }
         ReminderRow("Habits", "Evening nudge if habits are still unticked", settings.habitsEnabled, { on -> update { it.copy(habitsEnabled = on) } },
             onTest = onTest?.let { { it(ReminderKind.HABITS) } }) { Time("habits") }
+        ReminderRow("Birthdays", "On the day, and earlier when set for a person", settings.birthdaysEnabled, { on -> update { it.copy(birthdaysEnabled = on) } },
+            onTest = onTest?.let { { it(ReminderKind.BIRTHDAYS) } }) { Time("birthdays") }
         ReminderRow("Fasting", "When your fasting goal is reached", settings.fastingEnabled, { on -> update { it.copy(fastingEnabled = on) } },
             onTest = onTest?.let { { it(ReminderKind.FASTING) } }, divider = false)
     }

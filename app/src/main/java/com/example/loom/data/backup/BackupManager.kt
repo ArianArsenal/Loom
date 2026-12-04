@@ -58,7 +58,8 @@ class BackupManager @Inject constructor(
     private val trackerDao: TrackerDao,
     private val sandboxDao: SandboxDao,
     private val userPreferences: UserPreferences,
-    private val habitDao: com.example.loom.data.local.dao.HabitDao
+    private val habitDao: com.example.loom.data.local.dao.HabitDao,
+    private val birthdayDao: com.example.loom.data.local.dao.BirthdayDao
 ) {
     suspend fun createBackup(): LoomBackup {
         // Include trashed spaces too: import wipes the whole spaces table
@@ -88,6 +89,7 @@ class BackupManager @Inject constructor(
             habits = habitDao.getAllHabitsOnce(),
             habitChecks = habitDao.getAllChecksOnce(),
             fastingSessions = trackerDao.getAllFastingSessionsOnce(),
+            birthdays = birthdayDao.getAllOnce(),
             notionSpaces = spaces,
             targetCalories = userPreferences.targetCaloriesFlow.first(),
             targetProtein = userPreferences.targetProteinFlow.first(),
@@ -201,11 +203,12 @@ class BackupManager @Inject constructor(
         val habitIds = habits.mapTo(HashSet()) { it.id }
         val habitChecks = backup.habitChecks.orEmpty().filterNotNull().filter { it.habitId in habitIds }
         val fastingSessions = backup.fastingSessions.orEmpty().filterNotNull()
+        val birthdays = backup.birthdays.orEmpty().filterNotNull()
         // Older versions saved a chain of empty placeholder blocks inside every block; drop it on import
         val spaces = backup.notionSpaces.orEmpty().filterNotNull().map { it.toDomainModel() }
             .map { it.copy(blocks = com.example.loom.ui.sandbox.cleanBlocksForDB(it.blocks)) }
 
-        val totalItems = habits.size + dailyRecords.size + tasks.size + exercises.size + diaryNotes.size + spaces.size +
+        val totalItems = habits.size + birthdays.size + dailyRecords.size + tasks.size + exercises.size + diaryNotes.size + spaces.size +
             presets.size + skincareRoutines.size + foodItems.size
         require(totalItems > 0 || !backup.preferences.isNullOrEmpty()) { "Backup contains no data" }
 
@@ -228,6 +231,7 @@ class BackupManager @Inject constructor(
             habitDao.wipeChecks()
             habitDao.wipeHabits()
             trackerDao.wipeFastingSessions()
+            birthdayDao.wipe()
 
             trackerDao.insertDailyRecords(dailyRecords)
             trackerDao.insertTasks(tasks)
@@ -243,6 +247,7 @@ class BackupManager @Inject constructor(
             habitDao.insertHabits(habits)
             habitDao.insertChecks(habitChecks)
             trackerDao.insertFastingSessions(fastingSessions)
+            birthdayDao.insertAll(birthdays)
 
             spaces.forEach { space ->
                 val blockEntities = com.example.loom.ui.sandbox.flattenTree(space.blocks, space.id)

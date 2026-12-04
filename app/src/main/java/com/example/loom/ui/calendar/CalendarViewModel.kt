@@ -45,6 +45,8 @@ data class MonthlyAnalytics(
 
 @HiltViewModel
 class CalendarViewModel @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
+    private val birthdayDao: com.example.loom.data.local.dao.BirthdayDao,
     private val foodShortcuts: com.example.loom.data.food.FoodShortcuts,
     private val foodLogger: com.example.loom.data.food.FoodLogger,
     private val repository: TrackerRepository,
@@ -183,6 +185,46 @@ class CalendarViewModel @Inject constructor(
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MonthlyAnalytics())
+
+    // --- BIRTHDAYS ---
+    val birthdays: StateFlow<List<Birthday>> = birthdayDao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Everyone, soonest birthday first (counted from the logical today). */
+    val upcomingBirthdays: StateFlow<List<com.example.loom.data.birthdays.UpcomingBirthday>> = combine(birthdays, DateUtils.todayDateIdFlow) { list, t ->
+        com.example.loom.data.birthdays.BirthdayMath.sorted(list, LocalDate.parse(t))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Birthdays on each day of the visible month, for the small cake on the day circles. */
+    val birthdaysInMonth: StateFlow<Map<LocalDate, List<Birthday>>> = combine(birthdays, visibleMonth) { list, month ->
+        com.example.loom.data.birthdays.BirthdayMath.occurrencesBetween(list, month.from.minusDays(7), month.to.plusDays(7))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    fun saveBirthday(b: Birthday) = viewModelScope.launch { birthdayDao.upsert(b.copy(name = b.name.trim(), note = b.note.trim())) }
+    fun deleteBirthday(b: Birthday) = viewModelScope.launch { birthdayDao.delete(b) }
+    fun restoreBirthday(b: Birthday) = viewModelScope.launch { birthdayDao.upsert(b) }
+    fun addBirthdays(list: List<Birthday>) = viewModelScope.launch { list.forEach { birthdayDao.upsert(it) } }
+
+    /** Contacts that have a birthday saved (needs READ_CONTACTS; empty when it can't be read). */
+    suspend fun contactBirthdays(): List<Birthday> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val event = android.provider.ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE
+        val result = mutableListOf<Birthday>()
+        runCatching {
+            appContext.contentResolver.query(
+                android.provider.ContactsContract.Data.CONTENT_URI,
+                arrayOf(android.provider.ContactsContract.Data.DISPLAY_NAME, android.provider.ContactsContract.CommonDataKinds.Event.START_DATE),
+                "${android.provider.ContactsContract.Data.MIMETYPE} = ? AND ${android.provider.ContactsContract.CommonDataKinds.Event.TYPE} = ?",
+                arrayOf(event, android.provider.ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY.toString()),
+                null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0)?.trim().orEmpty()
+                    val parsed = c.getString(1)?.let { com.example.loom.data.birthdays.BirthdayMath.parseContactDate(it) } ?: continue
+                    if (name.isNotEmpty()) result += Birthday(name = name, month = parsed.first, day = parsed.second, year = parsed.third)
+                }
+            }
+        }
+        result.distinctBy { it.name.lowercase() }.sortedBy { it.name.lowercase() }
+    }
 
     fun nextMonth() { monthOffset.value += 1 }
     fun previousMonth() { monthOffset.value -= 1 }

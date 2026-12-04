@@ -40,6 +40,7 @@ class ReminderReceiver : BroadcastReceiver() {
         fun trackerDao(): TrackerDao
         fun userPreferences(): UserPreferences
         fun habitDao(): com.example.loom.data.local.dao.HabitDao
+        fun birthdayDao(): com.example.loom.data.local.dao.BirthdayDao
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -156,10 +157,25 @@ class ReminderReceiver : BroadcastReceiver() {
                 notify(context, kind, R.drawable.checklist, "${left.size} habit${if (left.size == 1) "" else "s"} left today",
                     left.take(6).joinToString("\n") { "${it.emoji} ${it.name}" })
             }
+
+            ReminderKind.BIRTHDAYS -> {
+                val today = DateUtils.getLogicalToday()
+                val lines = com.example.loom.data.birthdays.BirthdayMath.sorted(deps.birthdayDao().getAllOnce(), today).mapNotNull { u ->
+                    when {
+                        u.daysLeft == 0 -> "🎂 ${u.birthday.name}" + (u.turns?.let { " turns $it" } ?: "") + " today"
+                        u.birthday.remindDaysBefore > 0 && u.daysLeft == u.birthday.remindDaysBefore ->
+                            "🎁 ${u.birthday.name}'s birthday is " + com.example.loom.data.birthdays.BirthdayMath.daysLeftLabel(u.daysLeft).lowercase()
+                        else -> null
+                    }
+                }
+                if (lines.isEmpty()) return
+                notify(context, kind, R.drawable.cake, if (lines.size == 1) lines.first() else "Birthdays", lines.joinToString("\n"))
+            }
         }
     }
 
     private fun iconFor(kind: ReminderKind) = when (kind) {
+        ReminderKind.BIRTHDAYS -> R.drawable.cake
         ReminderKind.WATER -> R.drawable.bottle
         ReminderKind.SUPPLEMENTS -> R.drawable.pills
         ReminderKind.SKINCARE -> R.drawable.dropper

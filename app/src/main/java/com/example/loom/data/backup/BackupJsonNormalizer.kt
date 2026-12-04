@@ -52,7 +52,8 @@ object BackupJsonNormalizer {
             ListSpec("foodItems", defaultsOf(FoodItem(name = "", servingUnit = "", calories = 0f, protein = 0f, carbs = 0f, fats = 0f)), listOf("name")),
             ListSpec("habits", defaultsOf(com.example.loom.data.local.entity.Habit(name = "")), listOf("id", "name")),
             ListSpec("habitChecks", JsonObject(), listOf("habitId", "dateId")),
-            ListSpec("fastingSessions", JsonObject(), listOf("startMillis", "endMillis", "goalHours"))
+            ListSpec("fastingSessions", JsonObject(), listOf("startMillis", "endMillis", "goalHours")),
+            ListSpec("birthdays", defaultsOf(com.example.loom.data.local.entity.Birthday(name = "", month = 1, day = 1)), listOf("name", "month", "day"))
         )
     }
 

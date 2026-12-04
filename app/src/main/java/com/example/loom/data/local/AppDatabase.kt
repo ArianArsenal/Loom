@@ -32,10 +32,11 @@ import com.example.loom.data.local.entity.SandboxBlockEntity
         com.example.loom.data.local.entity.Habit::class,
         com.example.loom.data.local.entity.HabitCheck::class,
         com.example.loom.data.local.entity.FastingSession::class,
+        com.example.loom.data.local.entity.Birthday::class,
         NotionSpaceEntity::class,
         SandboxBlockEntity::class
     ],
-    version = 37,
+    version = 38,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -43,6 +44,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract val trackerDao: TrackerDao
     abstract val sandboxDao: SandboxDao
     abstract val habitDao: com.example.loom.data.local.dao.HabitDao
+    abstract val birthdayDao: com.example.loom.data.local.dao.BirthdayDao
 
     companion object {
         // Existing Migrations
@@ -319,6 +321,12 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_37_38 = object : Migration(37, 38) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `birthdays` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `calendar` TEXT NOT NULL, `month` INTEGER NOT NULL, `day` INTEGER NOT NULL, `year` INTEGER, `note` TEXT NOT NULL, `remindDaysBefore` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+            }
+        }
+
         private val FOOD_FTS_TRIGGERS = listOf(
             "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_food_items_fts_BEFORE_UPDATE BEFORE UPDATE ON `food_items` BEGIN DELETE FROM `food_items_fts` WHERE `docid`=OLD.`rowid`; END",
             "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_food_items_fts_BEFORE_DELETE BEFORE DELETE ON `food_items` BEGIN DELETE FROM `food_items_fts` WHERE `docid`=OLD.`rowid`; END",
@@ -373,7 +381,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
             MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31,
-            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37
+            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38
         )
     }
 }

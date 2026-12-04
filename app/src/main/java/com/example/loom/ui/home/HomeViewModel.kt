@@ -96,7 +96,8 @@ data class LoomBackup(
     val reminderPrefs: List<com.example.loom.data.backup.PrefBackup>? = null,
     val habits: List<com.example.loom.data.local.entity.Habit> = emptyList(),
     val habitChecks: List<com.example.loom.data.local.entity.HabitCheck> = emptyList(),
-    val fastingSessions: List<com.example.loom.data.local.entity.FastingSession> = emptyList()
+    val fastingSessions: List<com.example.loom.data.local.entity.FastingSession> = emptyList(),
+    val birthdays: List<com.example.loom.data.local.entity.Birthday> = emptyList()
 )
 
 @HiltViewModel
@@ -107,6 +108,7 @@ class HomeViewModel @Inject constructor(
     private val sandboxDao: SandboxDao,
     private val backupManager: com.example.loom.data.backup.BackupManager,
     private val habitDao: com.example.loom.data.local.dao.HabitDao,
+    private val birthdayDao: com.example.loom.data.local.dao.BirthdayDao,
     private val foodShortcuts: com.example.loom.data.food.FoodShortcuts,
     private val foodLogger: com.example.loom.data.food.FoodLogger
 ) : ViewModel(), com.example.loom.ui.food.MealLogging {
@@ -388,6 +390,7 @@ class HomeViewModel @Inject constructor(
                 sandboxDao.wipeAllSpaces()
                 habitDao.wipeChecks()
                 habitDao.wipeHabits()
+                birthdayDao.wipe()
 
                 // "Wipe database and preferences" must also clear bio data, supplements, name and PIN
                 userPreferences.clearAll()

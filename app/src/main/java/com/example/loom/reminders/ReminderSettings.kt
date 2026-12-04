@@ -45,6 +45,10 @@ data class ReminderSettings(
     val habitsHour: Int = 20,
     val habitsMinute: Int = 0,
 
+    val birthdaysEnabled: Boolean = true,
+    val birthdaysHour: Int = 9,
+    val birthdaysMinute: Int = 0,
+
     val recapEnabled: Boolean = true,
     val recapHour: Int = 21,
     val recapMinute: Int = 0
@@ -119,6 +123,9 @@ data class ReminderSettings(
                 habitsEnabled = p.getBoolean("habitsEnabled", d.habitsEnabled),
                 habitsHour = p.getInt("habitsHour", d.habitsHour),
                 habitsMinute = p.getInt("habitsMinute", d.habitsMinute),
+                birthdaysEnabled = p.getBoolean("birthdaysEnabled", d.birthdaysEnabled),
+                birthdaysHour = p.getInt("birthdaysHour", d.birthdaysHour),
+                birthdaysMinute = p.getInt("birthdaysMinute", d.birthdaysMinute),
                 recapEnabled = p.getBoolean("recapEnabled", d.recapEnabled),
                 recapHour = p.getInt("recapHour", d.recapHour),
                 recapMinute = p.getInt("recapMinute", d.recapMinute)
@@ -154,6 +161,9 @@ data class ReminderSettings(
                 putBoolean("habitsEnabled", s.habitsEnabled)
                 putInt("habitsHour", s.habitsHour)
                 putInt("habitsMinute", s.habitsMinute)
+                putBoolean("birthdaysEnabled", s.birthdaysEnabled)
+                putInt("birthdaysHour", s.birthdaysHour)
+                putInt("birthdaysMinute", s.birthdaysMinute)
                 putBoolean("recapEnabled", s.recapEnabled)
                 putInt("recapHour", s.recapHour)
                 putInt("recapMinute", s.recapMinute)

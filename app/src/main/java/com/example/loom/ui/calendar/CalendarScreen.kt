@@ -85,6 +85,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material.icons.outlined.Straighten
+import androidx.compose.material.icons.outlined.Cake
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -302,6 +303,11 @@ fun CalendarScreen(
             onOpenDateHandled()
         }
     }
+
+    val upcomingBirthdays by viewModel.upcomingBirthdays.collectAsStateWithLifecycle()
+    val birthdaysInMonth by viewModel.birthdaysInMonth.collectAsStateWithLifecycle()
+    var showBirthdays by rememberSaveable { mutableStateOf(false) }
+    if (showBirthdays) BirthdaysSheet(viewModel, onDismiss = { showBirthdays = false })
 
     val measurementHistory by health.measurementHistory.collectAsStateWithLifecycle()
     if (showMeasurementsDialog) {
@@ -1113,6 +1119,17 @@ fun CalendarScreen(
                 }
             }
 
+            val birthdayToday = upcomingBirthdays.firstOrNull()?.daysLeft == 0
+            IconButton(
+                onClick = { showBirthdays = true },
+                modifier = Modifier.align(Alignment.CenterStart).semantics { contentDescription = if (birthdayToday) "Birthdays, one is today" else "Birthdays" }
+            ) {
+                Box {
+                    Icon(Icons.Outlined.Cake, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    if (birthdayToday) Box(Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error))
+                }
+            }
+
             IconButton(
                 onClick = { isMonthView = !isMonthView },
                 modifier = Modifier.align(Alignment.CenterEnd)
@@ -1175,7 +1192,7 @@ fun CalendarScreen(
                                     }
                                 )
                                 .clickable(onClickLabel = "Open day") { pick(date) }
-                                .semantics { contentDescription = dayDescription(date, jalali, hasData); selected = isSelected },
+                                .semantics { contentDescription = dayDescription(date, jalali, hasData) + (birthdaysInMonth[date]?.let { b -> ", birthday: " + b.joinToString { it.name } } ?: ""); selected = isSelected },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1183,6 +1200,13 @@ fun CalendarScreen(
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 fontWeight = if (isSelected || hasData) FontWeight.Bold else FontWeight.Normal
                             )
+                            if (birthdaysInMonth[date] != null) {
+                                Icon(
+                                    Icons.Outlined.Cake, contentDescription = null,
+                                    tint = (if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(12.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1212,7 +1236,7 @@ fun CalendarScreen(
                                     }
                                 )
                                 .clickable(onClickLabel = "Open day") { pick(date) }
-                                .semantics { contentDescription = dayDescription(date, jalali, hasData); selected = isSelected },
+                                .semantics { contentDescription = dayDescription(date, jalali, hasData) + (birthdaysInMonth[date]?.let { b -> ", birthday: " + b.joinToString { it.name } } ?: ""); selected = isSelected },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1220,6 +1244,13 @@ fun CalendarScreen(
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 fontWeight = if (isSelected || hasData) FontWeight.Bold else FontWeight.Normal
                             )
+                            if (birthdaysInMonth[date] != null) {
+                                Icon(
+                                    Icons.Outlined.Cake, contentDescription = null,
+                                    tint = (if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(12.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1271,6 +1302,13 @@ fun CalendarScreen(
                             IconButton(onClick = { viewModel.clearSelectedDate(); dayCardClosed = true }, modifier = Modifier.size(24.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Close day", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+
+                        birthdaysInMonth[selectedDate]?.let { people ->
+                            Text(
+                                people.joinToString(" · ") { b -> "🎂 ${b.name}" + (com.example.loom.data.birthdays.BirthdayMath.turns(b, selectedDate)?.let { " turns $it" } ?: "") },
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
