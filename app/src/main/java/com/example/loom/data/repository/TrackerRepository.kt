@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -72,11 +73,17 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     /** Detailed hydration log (Health tab): intake is recomputed from the logs and their hydration factors. */
     suspend fun editWaterLogs(dateId: String = DateUtils.getTodayDateId(), transform: (List<WaterLog>) -> List<WaterLog>) {
         editRecord(dateId) { record ->
-            val logs = transform(decodeList<WaterLog>(record.waterLogsJson))
-            val netHydration = logs.sumOf { (it.amountMl * it.hydrationFactor).toDouble() }
-            record.copy(waterLogsJson = Json.encodeToString(logs), waterIntakeMl = netHydration.toInt())
+            val before = decodeList<WaterLog>(record.waterLogsJson)
+            // Water added without a log entry (older versions) is kept, not wiped by the recount
+            val untracked = (record.waterIntakeMl - netMl(before)).coerceAtLeast(0)
+            val logs = transform(before)
+            record.copy(waterLogsJson = Json.encodeToString(logs), waterIntakeMl = untracked + netMl(logs))
         }
     }
+
+    private fun netMl(logs: List<WaterLog>): Int = logs.sumOf { (it.amountMl * it.hydrationFactor).toDouble() }.roundToInt()
+
+    suspend fun stampWaterGoal(goal: Int) = dao.stampWaterGoal(goal, DateUtils.getTodayDateId())
 
     // Keep this for backward compatibility and Home tab Quick Add
     suspend fun addWater(amountMl: Int, targetDateId: String = DateUtils.getTodayDateId()) {
@@ -327,8 +334,74 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     // --- Skincare Engine ---
     fun getAllSkincareRoutines(): Flow<List<SkincareRoutine>> = dao.getAllSkincareRoutines()
     fun getPinnedSkincareRoutines(): Flow<List<SkincareRoutine>> = dao.getPinnedSkincareRoutines()
-    suspend fun insertSkincareRoutine(routine: SkincareRoutine) = dao.insertSkincareRoutine(routine)
-    suspend fun deleteSkincareRoutine(routine: SkincareRoutine) = dao.deleteSkincareRoutine(routine)
+    /**
+     * Saves a routine and returns its id. When it replaces [previous], today's ticks move to the new
+     * routine name and to renamed products ([renamedProducts] maps old to new product names).
+     */
+    suspend fun saveSkincareRoutine(routine: SkincareRoutine, previous: SkincareRoutine? = null, renamedProducts: Map<String, String> = emptyMap()): Int {
+        val clean = routine.copy(name = routine.name.trim())
+        val newId = dao.insertSkincareRoutine(clean).toInt()
+        if (previous != null) {
+            val newProducts = skincareProductNames(clean.productsJson).toSet()
+            editRecord { r ->
+                val done = decodeList<String>(r.completedSkincareStepsJson).toSet()
+                val oldIds = skincareProductNames(previous.productsJson).map { stepId(previous.name, it) }
+                val carried = skincareProductNames(previous.productsJson)
+                    .filter { stepId(previous.name, it) in done }
+                    .map { renamedProducts[it] ?: it }
+                    .filter { it in newProducts }
+                    .map { stepId(clean.name, it) }
+                val routineDone = previous.name in decodeList<String>(r.completedSkincareRoutinesJson)
+                r.copy(
+                    completedSkincareStepsJson = addJsonIds(removeJsonIds(r.completedSkincareStepsJson, oldIds), carried),
+                    completedSkincareRoutinesJson = if (routineDone) addJsonIds(removeJsonIds(r.completedSkincareRoutinesJson, listOf(previous.name)), listOf(clean.name)) else r.completedSkincareRoutinesJson
+                )
+            }
+        }
+        return if (clean.id != 0) clean.id else newId
+    }
+
+    /** Deletes a routine and the ticks it has today, so it no longer counts for the streak. */
+    suspend fun deleteSkincareRoutine(routine: SkincareRoutine) {
+        dao.deleteSkincareRoutine(routine)
+        setSkincareRoutineDone(routine.name, skincareProductNames(routine.productsJson), false)
+    }
+
+    /** Ticking a routine logs it and all its steps; unticking removes both (Home, Health, Today agree). */
+    suspend fun setSkincareRoutineDone(routineName: String, products: List<String>, done: Boolean, dateId: String = DateUtils.getTodayDateId()) {
+        val stepIds = products.map { stepId(routineName, it) }
+        editRecord(dateId) {
+            if (done) it.copy(completedSkincareStepsJson = addJsonIds(it.completedSkincareStepsJson, stepIds), completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, listOf(routineName)))
+            else it.copy(completedSkincareStepsJson = removeJsonIds(it.completedSkincareStepsJson, stepIds), completedSkincareRoutinesJson = removeJsonIds(it.completedSkincareRoutinesJson, listOf(routineName)))
+        }
+    }
+
+    /** One step; the routine counts as done while any of its steps is ticked. */
+    suspend fun toggleSkincareStep(routineName: String, product: String, products: List<String>, dateId: String = DateUtils.getTodayDateId()) {
+        editRecord(dateId) { r ->
+            val steps = toggleJsonId(r.completedSkincareStepsJson, stepId(routineName, product))
+            val ids = products.map { stepId(routineName, it) }.toSet()
+            val anyDone = decodeList<String>(steps).any { it in ids }
+            r.copy(
+                completedSkincareStepsJson = steps,
+                completedSkincareRoutinesJson = if (anyDone) addJsonIds(r.completedSkincareRoutinesJson, listOf(routineName)) else removeJsonIds(r.completedSkincareRoutinesJson, listOf(routineName))
+            )
+        }
+    }
+
+    /** Adds a product to the library unless one with that name (any case) exists; returns the stored one. */
+    suspend fun ensureSkincareProduct(product: SkincareProduct): SkincareProduct {
+        val clean = product.copy(id = 0, name = product.name.trim())
+        dao.findSkincareProduct(clean.name)?.let { return it }
+        dao.insertSkincareProduct(clean)
+        return dao.findSkincareProduct(clean.name) ?: clean
+    }
+
+    /** Keeps the library entry in step with a product edited inside a routine. */
+    suspend fun updateSkincareProductByName(oldName: String, updated: SkincareProduct) {
+        val existing = dao.findSkincareProduct(oldName) ?: return
+        dao.updateSkincareProduct(updated.copy(id = existing.id, name = updated.name.trim()))
+    }
 
     fun getAllSkincareProducts(): Flow<List<SkincareProduct>> = dao.getAllSkincareProducts()
     suspend fun insertSkincareProduct(product: SkincareProduct) = dao.insertSkincareProduct(product)
@@ -356,6 +429,16 @@ internal val lenientListJson = Json { ignoreUnknownKeys = true }
 /** Decodes a JSON list column, treating corrupt or empty values as an empty list. */
 inline fun <reified T> decodeList(json: String?): List<T> =
     try { lenientListJson.decodeFromString<List<T>>(json ?: "[]") } catch (_: Exception) { emptyList() }
+
+/** The tick for one product of a routine; this "routine_product" form is shared with Calendar and reminders. */
+fun stepId(routineName: String, productName: String) = "${routineName}_${productName}"
+
+/** Product names of a routine, reading both the current list of products and the old list of names. */
+fun skincareProductNames(json: String): List<String> = skincareProducts(json).map { it.name }
+
+fun skincareProducts(json: String): List<SkincareProduct> =
+    try { Json.decodeFromString<List<SkincareProduct>>(json) }
+    catch (_: Exception) { try { Json.decodeFromString<List<String>>(json).map { SkincareProduct(name = it) } } catch (_: Exception) { emptyList() } }
 
 /** Helpers for the id lists stored on a DailyRecord (supplements, skincare routines/steps). */
 fun toggleJsonId(json: String, id: String): String {

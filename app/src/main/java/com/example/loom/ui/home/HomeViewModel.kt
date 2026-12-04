@@ -441,25 +441,16 @@ class HomeViewModel @Inject constructor(
     override fun logFoodItem(food: FoodItem, servings: Float) { viewModelScope.launch(Dispatchers.IO) { foodLogger.logFood(food, servings) } }
 
     // Ticking a step also logs the routine for today, so Health and the Today card agree
-    fun toggleSkincareStep(routineName: String, productName: String) = viewModelScope.launch(Dispatchers.IO) {
-        repository.editRecord {
-            it.copy(
-                completedSkincareStepsJson = toggleJsonId(it.completedSkincareStepsJson, "${routineName}_${productName}"),
-                completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, listOf(routineName))
-            )
-        }
+    // Same rules as Health: a ticked step logs the routine, the last unticked step clears it
+    fun toggleSkincareStep(routineName: String, productName: String, products: List<String>) = viewModelScope.launch(Dispatchers.IO) {
+        repository.toggleSkincareStep(routineName, productName, products)
     }
 
     fun toggleAllSkincareSteps(routineName: String, products: List<String>, isCompleted: Boolean) = viewModelScope.launch(Dispatchers.IO) {
-        val stepIds = products.map { p -> "${routineName}_$p" }
-        val name = listOf(routineName)
-        repository.editRecord {
-            if (isCompleted) it.copy(completedSkincareStepsJson = addJsonIds(it.completedSkincareStepsJson, stepIds), completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, name))
-            else it.copy(completedSkincareStepsJson = removeJsonIds(it.completedSkincareStepsJson, stepIds), completedSkincareRoutinesJson = removeJsonIds(it.completedSkincareRoutinesJson, name))
-        }
+        repository.setSkincareRoutineDone(routineName, products, isCompleted)
     }
 
-    fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch(Dispatchers.IO) { repository.insertSkincareRoutine(routine) }
+    fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch(Dispatchers.IO) { repository.saveSkincareRoutine(routine) }
 
     fun addTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.insertTask(task) }
     fun updateTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.updateTask(task) }

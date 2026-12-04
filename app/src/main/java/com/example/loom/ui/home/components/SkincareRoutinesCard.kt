@@ -102,7 +102,7 @@ fun SkincareRoutinesCard(
                                             .combinedClickable(
                                                 onClickLabel = if (isStepDone) "Untick" else "Tick",
                                                 onLongClickLabel = "Edit product",
-                                                onClick = { viewModel.toggleSkincareStep(routine.name, product.name) },
+                                                onClick = { viewModel.toggleSkincareStep(routine.name, product.name, products.map { it.name }) },
                                                 onLongClick = { editingProductContext = Triple(routine, product, productIndex) }
                                             )
                                             .semantics { stateDescription = if (isStepDone) "Done" else "Not done" }

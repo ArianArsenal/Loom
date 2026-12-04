@@ -24,7 +24,9 @@ data class DailyRecord(
     var sleepHours: Float = 0f,
     var sleepRating: Int = 0, // 1 to 5 stars
     var measurementsJson: String = "{}", // Stores a Map<String, Float> of body parts
-    var completedSupplementsJson: String = "[]"
+    var completedSupplementsJson: String = "[]",
+    // v36: the water goal this day was judged against (0 = not stamped yet, use the current goal)
+    var waterGoalMl: Int = 0
 )
 
 @Serializable

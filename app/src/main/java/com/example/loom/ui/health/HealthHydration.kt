@@ -1,7 +1,5 @@
 package com.example.loom.ui.health
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -13,17 +11,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.EmojiFoodBeverage
 import androidx.compose.material.icons.outlined.LocalCafe
@@ -34,310 +32,312 @@ import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.WineBar
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.loom.data.local.entity.WaterContainer
-import java.text.SimpleDateFormat
-import java.util.Locale
+import com.example.loom.data.local.entity.WaterLog
+import com.example.loom.ui.home.components.DialogActions
+import com.example.loom.ui.home.components.DialogButton
+import com.example.loom.ui.home.components.DialogTitle
+import com.example.loom.ui.home.components.HomeCard
+import com.example.loom.ui.home.components.HomeCardAction
+import com.example.loom.ui.home.components.LoomFieldShape
+import com.example.loom.ui.home.components.formatClock
+import com.example.loom.ui.home.components.loomChipColors
+import com.example.loom.util.NumberInput
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.UUID
+import kotlin.math.roundToInt
 
-val containerIcons = mapOf(
-    "LocalDrink" to Icons.Outlined.LocalDrink,
-    "WaterDrop" to Icons.Outlined.WaterDrop,
-    "LocalCafe" to Icons.Outlined.LocalCafe,
-    "Coffee" to Icons.Outlined.Coffee,
-    "EmojiFoodBeverage" to Icons.Outlined.EmojiFoodBeverage,
-    "SportsBar" to Icons.Outlined.SportsBar,
-    "WineBar" to Icons.Outlined.WineBar,
-    "Sanitizer" to Icons.Outlined.Sanitizer
+/** Icon key → (icon, spoken name). Keys are stored on containers and logs. */
+val containerIcons: Map<String, Pair<ImageVector, String>> = linkedMapOf(
+    "LocalDrink" to (Icons.Outlined.LocalDrink to "Glass"),
+    "WaterDrop" to (Icons.Outlined.WaterDrop to "Bottle"),
+    "LocalCafe" to (Icons.Outlined.LocalCafe to "Mug"),
+    "Coffee" to (Icons.Outlined.Coffee to "Coffee"),
+    "EmojiFoodBeverage" to (Icons.Outlined.EmojiFoodBeverage to "Tea"),
+    "SportsBar" to (Icons.Outlined.SportsBar to "Beer glass"),
+    "WineBar" to (Icons.Outlined.WineBar to "Wine glass"),
+    "Sanitizer" to (Icons.Outlined.Sanitizer to "Shaker")
 )
 
-fun getContainerIcon(key: String): ImageVector {
-    return containerIcons[key] ?: Icons.Outlined.LocalDrink
-}
+fun getContainerIcon(key: String): ImageVector = containerIcons[key]?.first ?: Icons.Outlined.LocalDrink
+
+/** What a container really adds: its volume times its hydration factor. */
+private fun WaterContainer.effectiveMl(): Int = (volumeMl * hydrationFactor).roundToInt()
+private fun WaterLog.effectiveMl(): Int = (amountMl * hydrationFactor).roundToInt()
 
 @Composable
-fun AnimatedWaterProgressBar(
-    progress: Float,
-    modifier: Modifier = Modifier
-) {
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-        label = "WaterProgressHorizontal"
-    )
-
-    val infiniteTransition = rememberInfiniteTransition(label = "flow")
-    val offsetX by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 500f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "flowingOffset"
-    )
-
-    val trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+fun AnimatedWaterProgressBar(progress: Float, modifier: Modifier = Modifier) {
+    val animated by animateFloatAsState(progress.coerceIn(0f, 1f), tween(1200, easing = FastOutSlowInEasing), label = "water")
     val waterColor = MaterialTheme.colorScheme.primary
-    val waterHighlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(trackColor)
-    ) {
+    // The flowing shimmer only runs while the bar is filling, not when it is empty or full
+    val flowing = animated > 0f && animated < 1f
+    val offsetX = if (flowing) {
+        val transition = rememberInfiniteTransition(label = "flow")
+        transition.animateFloat(0f, 500f, infiniteRepeatable(tween(2000, easing = LinearEasing), RepeatMode.Restart), label = "flowingOffset").value
+    } else 0f
+    Box(modifier.clip(RoundedCornerShape(50)).background(waterColor.copy(alpha = 0.2f))) {
         Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(animatedProgress)
-                .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(waterColor, waterHighlight, waterColor),
-                        start = Offset(offsetX, 0f),
-                        end = Offset(offsetX + 500f, 0f)
-                    )
-                )
+            Modifier.fillMaxHeight().fillMaxWidth(animated).background(
+                Brush.linearGradient(listOf(waterColor, waterColor.copy(alpha = 0.6f), waterColor), start = Offset(offsetX, 0f), end = Offset(offsetX + 500f, 0f))
+            )
         )
     }
 }
 
-// --- OPTIMIZATION: ThreadLocal date formatter ---
-private val hydrationTimeFormatter = object : ThreadLocal<SimpleDateFormat>() {
-    override fun initialValue(): SimpleDateFormat {
-        return SimpleDateFormat("h:mm a", Locale.getDefault())
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HealthHydration(viewModel: HealthViewModel) {
     val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
     val dailyGoal by viewModel.waterDailyGoal.collectAsStateWithLifecycle()
-    val isAutoGoal by viewModel.isAutoWaterGoal.collectAsStateWithLifecycle()
-    val defaultIncrement by viewModel.defaultWaterIncrement.collectAsStateWithLifecycle()
-    val customContainers by viewModel.customWaterContainers.collectAsStateWithLifecycle()
+    val containers by viewModel.customWaterContainers.collectAsStateWithLifecycle()
     val logs by viewModel.waterLogs.collectAsStateWithLifecycle()
     val defaultContainerId by viewModel.defaultContainerId.collectAsStateWithLifecycle()
+    val messenger = LocalHealthMessenger.current
 
     var showGoalDialog by rememberSaveable { mutableStateOf(false) }
-    var showContainerDialog by rememberSaveable { mutableStateOf(false) }
+    var showContainers by rememberSaveable { mutableStateOf(false) }
 
-    if (showGoalDialog) {
-        var inputGoal by rememberSaveable { mutableStateOf(dailyGoal.toString()) }
-        var autoToggled by remember { mutableStateOf(isAutoGoal) }
+    if (showGoalDialog) WaterGoalDialog(viewModel) { showGoalDialog = false }
+    if (showContainers) ContainersDialog(containers, onSave = { viewModel.saveCustomWaterContainers(it); showContainers = false }, onDismiss = { showContainers = false })
 
-        AlertDialog(
-            onDismissRequest = { showGoalDialog = false },
-            title = { Text("Hydration Goal") },
-            text = {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Auto-Calculate (Weight × 35ml)")
-                        Switch(checked = autoToggled, onCheckedChange = { autoToggled = it })
-                    }
-                    if (!autoToggled) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        OutlinedTextField(
-                            value = inputGoal, onValueChange = { inputGoal = it },
-                            label = { Text("Daily Target (ml)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth()
+    // The quick-log size: the chosen container by id, else the first one
+    val selected = containers.firstOrNull { it.id == defaultContainerId } ?: containers.firstOrNull()
+    val intake = todayRecord?.waterIntakeMl ?: 0
+    val progress = if (dailyGoal > 0) intake.toFloat() / dailyGoal else 0f
+
+    HomeCard(
+        title = "Hydration",
+        action = {
+            if (selected != null) HomeCardAction("+ ${selected.effectiveMl()} ml") { viewModel.logDetailedWater(selected) }
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Hydration settings") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Daily goal") }, onClick = { menu = false; showGoalDialog = true })
+                    DropdownMenuItem(text = { Text("Containers") }, onClick = { menu = false; showContainers = true })
+                }
+            }
+        }
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.Bottom) {
+            Text("%,d".format(intake), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text(" / %,d ml".format(dailyGoal), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 3.dp))
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (intake >= dailyGoal && dailyGoal > 0) "Goal reached" else "%,d ml to go".format((dailyGoal - intake).coerceAtLeast(0)),
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        AnimatedWaterProgressBar(progress, Modifier.fillMaxWidth().height(14.dp))
+
+        Spacer(Modifier.height(16.dp))
+        if (containers.isEmpty()) {
+            Text("Add a glass or bottle to log water in one tap.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = { showContainers = true }, contentPadding = PaddingValues(0.dp)) { Text("Add a container") }
+        } else {
+            Text("Quick-log size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                containers.forEach { c ->
+                    FilterChip(
+                        selected = c.id == selected?.id,
+                        onClick = { viewModel.selectDefaultContainer(c) },
+                        leadingIcon = { Icon(getContainerIcon(c.iconEmoji), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        label = { Text("${c.name} · ${c.effectiveMl()} ml") },
+                        colors = loomChipColors()
+                    )
+                }
+            }
+        }
+
+        if (logs.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Text("Today", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.surfaceVariant)
+            val sorted = remember(logs) { logs.sortedByDescending { it.timestamp } }
+            sorted.forEach { log ->
+                key(log.id) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(getContainerIcon(log.emoji), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(log.containerName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(formatClock(log.timestamp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(
+                            "+${log.effectiveMl()} ml" + if (log.hydrationFactor != 1f) " (${log.amountMl} × ${log.hydrationFactor.formatWeight()})" else "",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
                         )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val finalGoal = if (autoToggled) (viewModel.weight.value * 35).toInt() else inputGoal.toIntOrNull() ?: 3000
-                    viewModel.saveWaterGoal(finalGoal, autoToggled)
-                    showGoalDialog = false
-                }) { Text("Save Goal") }
-            },
-            dismissButton = { TextButton(onClick = { showGoalDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showContainerDialog) {
-        var localContainers by remember { mutableStateOf(customContainers) }
-        var showNewContainer by rememberSaveable { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = { showContainerDialog = false },
-            title = { Text("Manage Containers") },
-            text = {
-                LazyColumn {
-                    items(localContainers, key = { it.id }) { container -> // --- FIX ---
-                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(getContainerIcon(container.iconEmoji), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(container.name, fontWeight = FontWeight.Bold)
-                                    Text("${container.volumeMl}ml • x${container.hydrationFactor} Hydration", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            IconButton(onClick = { localContainers = localContainers.filter { it.id != container.id } }) {
-                                Icon(Icons.Default.Delete, "Remove", tint = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                    if (showNewContainer) {
-                        item {
-                            var newName by rememberSaveable { mutableStateOf("") }
-                            var newIconKey by rememberSaveable { mutableStateOf("LocalDrink") }
-                            var newVol by rememberSaveable { mutableStateOf("") }
-                            var newFactor by rememberSaveable { mutableStateOf("1.0") }
-
-                            Column(modifier = Modifier.padding(top = 16.dp).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.5f), RoundedCornerShape(12.dp)).padding(12.dp)) {
-
-                                Text("Select Icon", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 8.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(containerIcons.keys.toList(), key = { it }) { key -> // --- FIX ---
-                                        IconButton(
-                                            onClick = { newIconKey = key },
-                                            modifier = Modifier.background(if (newIconKey == key) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, CircleShape)
-                                        ) {
-                                            Icon(getContainerIcon(key), contentDescription = key, tint = if (newIconKey == key) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(12.dp))
-                                OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Container Name") }, modifier = Modifier.fillMaxWidth())
-
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(value = newVol, onValueChange = { newVol = it }, label = { Text("ML") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(0.5f))
-                                    OutlinedTextField(value = newFactor, onValueChange = { newFactor = it }, label = { Text("Multiplier") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(0.5f))
-                                }
-
-                                Button(onClick = {
-                                    val vol = newVol.toIntOrNull() ?: 250
-                                    val fac = newFactor.toFloatOrNull() ?: 1.0f
-                                    if (newName.isNotBlank()) {
-                                        localContainers = localContainers + WaterContainer(UUID.randomUUID().toString(), newName, newIconKey, vol, fac)
-                                        showNewContainer = false
-                                    }
-                                }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Add Container") }
-                            }
-                        }
-                    } else {
-                        item {
-                            TextButton(onClick = { showNewContainer = true }, modifier = Modifier.fillMaxWidth()) { Text("+ Add Container") }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.saveCustomWaterContainers(localContainers)
-                    showContainerDialog = false
-                }) { Text("Save Customizations") }
-            },
-            dismissButton = { TextButton(onClick = { showContainerDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Hydration", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton(onClick = { showGoalDialog = true }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Edit, "Edit Goal", tint = MaterialTheme.colorScheme.primary) }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            val currentIntake = todayRecord?.waterIntakeMl ?: 0
-            val progress = if (dailyGoal > 0) (currentIntake.toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f) else 0f
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("$currentIntake ml", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                Text("Goal: $dailyGoal ml", style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            AnimatedWaterProgressBar(progress = progress, modifier = Modifier.fillMaxWidth().height(14.dp))
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Hydration Quick-Add", style = MaterialTheme.typography.labelMedium)
-                TextButton(onClick = { showContainerDialog = true }) { Text("Edit Setup") }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                customContainers.forEach { container ->
-                    val isDefault = if (defaultContainerId.isNotEmpty() && customContainers.any { it.id == defaultContainerId }) container.id == defaultContainerId
-                                    else defaultIncrement == container.volumeMl
-                    Surface(
-                        modifier = Modifier.weight(1f).clickable {
-                            viewModel.selectDefaultContainer(container)
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isDefault) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Column(modifier = Modifier.padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${container.volumeMl}ml", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (isDefault) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(container.name, style = MaterialTheme.typography.labelSmall, color = if (isDefault) MaterialTheme.colorScheme.onPrimary.copy(alpha=0.8f) else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Button(
-                onClick = {
-                    val selectedContainer = customContainers.find { it.id == defaultContainerId }
-                        ?: customContainers.find { it.volumeMl == defaultIncrement } ?: customContainers.firstOrNull()
-                    if (selectedContainer != null) {
-                        viewModel.logDetailedWater(selectedContainer)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(vertical = 12.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Log Water")
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Log ${defaultIncrement}ml", fontWeight = FontWeight.Bold)
-            }
-
-            if (logs.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(24.dp))
-                Text("Today's Logs", style = MaterialTheme.typography.labelMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.3f), RoundedCornerShape(12.dp)).padding(12.dp)) {
-                    logs.sortedByDescending { it.timestamp }.forEach { log ->
-                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(getContainerIcon(log.emoji), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(log.containerName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                                    // --- FIX: Formatter now dynamically reads current time using ThreadLocal wrapper ---
-                                    Text(hydrationTimeFormatter.get()?.format(log.timestamp) ?: "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("+${log.amountMl}ml", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                IconButton(onClick = { viewModel.removeDetailedWaterLog(log.id) }, modifier = Modifier.size(24.dp)) {
-                                    Icon(Icons.Default.Close, "Delete", tint = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        }
+                        IconButton(onClick = {
+                            viewModel.removeDetailedWaterLog(log.id)
+                            messenger.show("Removed ${log.containerName}") { viewModel.restoreWaterLog(log) }
+                        }) { Icon(Icons.Default.Close, contentDescription = "Remove ${log.containerName} at ${formatClock(log.timestamp)}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun WaterGoalDialog(viewModel: HealthViewModel, onDismiss: () -> Unit) {
+    val goal by viewModel.waterDailyGoal.collectAsStateWithLifecycle()
+    val isAuto by viewModel.isAutoWaterGoal.collectAsStateWithLifecycle()
+    val weight by viewModel.weight.collectAsStateWithLifecycle()
+    var auto by rememberSaveable { mutableStateOf(isAuto) }
+    var text by rememberSaveable { mutableStateOf(goal.toString()) }
+    val manual = NumberInput.whole(text, 500, 10_000)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { DialogTitle("Daily water goal") },
+        text = {
+            Column {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(value = auto, role = Role.Switch, onValueChange = { auto = it }).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("From my weight")
+                        Text("${weight.formatWeight()} kg × 35 ml = %,d ml".format(viewModel.autoWaterGoal(weight)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = auto, onCheckedChange = null)
+                }
+                if (!auto) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = text, onValueChange = { text = it }, label = { Text("Daily goal") }, suffix = { Text("ml") }, singleLine = true, shape = LoomFieldShape,
+                        isError = manual == null, supportingText = if (manual == null) { { Text("Between 500 and 10,000 ml") } } else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            DialogActions(onCancel = onDismiss) {
+                DialogButton(onClick = { viewModel.saveWaterGoal(manual ?: goal, auto); onDismiss() }, enabled = auto || manual != null) { Text("Save") }
+            }
+        }
+    )
+}
+
+/** Edit the list of containers; changes are kept until Save (also across rotation). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContainersDialog(initial: List<WaterContainer>, onSave: (List<WaterContainer>) -> Unit, onDismiss: () -> Unit) {
+    var listJson by rememberSaveable { mutableStateOf(Json.encodeToString(initial)) }
+    val list: List<WaterContainer> = remember(listJson) { try { Json.decodeFromString(listJson) } catch (_: Exception) { emptyList() } }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) } // "" = new container
+    fun setList(l: List<WaterContainer>) { listJson = Json.encodeToString(l) }
+
+    editingId?.let { id ->
+        val existing = list.firstOrNull { it.id == id }
+        ContainerEditor(existing, onDone = { c ->
+            setList(if (existing == null) list + c else list.map { if (it.id == c.id) c else it })
+            editingId = null
+        }, onDismiss = { editingId = null })
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { DialogTitle("Containers") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (list.isEmpty()) Text("No containers yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                list.forEach { c ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Edit ${c.name}") { editingId = c.id }.padding(start = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(getContainerIcon(c.iconEmoji), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(c.name, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${c.volumeMl} ml" + if (c.hydrationFactor != 1f) " × ${c.hydrationFactor.formatWeight()} = ${c.effectiveMl()} ml counted" else "",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { setList(list.filter { it.id != c.id }) }) { Icon(Icons.Default.Delete, contentDescription = "Remove ${c.name}", tint = MaterialTheme.colorScheme.error) }
+                    }
+                }
+                TextButton(onClick = { editingId = "" }, modifier = Modifier.fillMaxWidth()) { Text("+ Add container") }
+            }
+        },
+        confirmButton = {
+            DialogActions(onCancel = onDismiss) { DialogButton(onClick = { onSave(list) }) { Text("Save") } }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContainerEditor(existing: WaterContainer?, onDone: (WaterContainer) -> Unit, onDismiss: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(existing?.name ?: "") }
+    var icon by rememberSaveable { mutableStateOf(existing?.iconEmoji ?: "LocalDrink") }
+    var volume by rememberSaveable { mutableStateOf(existing?.volumeMl?.toString() ?: "") }
+    var factor by rememberSaveable { mutableStateOf(existing?.hydrationFactor?.formatWeight() ?: "1") }
+    val vol = NumberInput.whole(volume, 10, 5000)
+    val fac = NumberInput.positive(factor)?.takeIf { it <= 2f }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { DialogTitle(if (existing == null) "New container" else "Edit container") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name (e.g. Glass)") }, singleLine = true, shape = LoomFieldShape, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(12.dp))
+                Text("Icon", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    containerIcons.forEach { (key, value) ->
+                        val chosen = icon == key
+                        Box(
+                            Modifier.size(48.dp).clip(CircleShape)
+                                .background(if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                .selectable(selected = chosen, role = Role.RadioButton, onClick = { icon = key })
+                                .semantics { contentDescription = value.second },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(value.first, contentDescription = null, tint = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = volume, onValueChange = { volume = it }, label = { Text("Volume") }, suffix = { Text("ml") }, singleLine = true, shape = LoomFieldShape,
+                        isError = volume.isNotBlank() && vol == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = factor, onValueChange = { factor = it }, label = { Text("Counts as") }, suffix = { Text("×") }, singleLine = true, shape = LoomFieldShape,
+                        isError = fac == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    "\"Counts as\" is how much of the drink counts as water, e.g. 0.8 for coffee.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        },
+        confirmButton = {
+            DialogActions(onCancel = onDismiss) {
+                DialogButton(onClick = {
+                    onDone(WaterContainer(existing?.id ?: UUID.randomUUID().toString(), name.trim(), icon, vol ?: return@DialogButton, fac ?: return@DialogButton))
+                }, enabled = name.isNotBlank() && vol != null && fac != null) { Text(if (existing == null) "Add" else "Update") }
+            }
+        }
+    )
 }

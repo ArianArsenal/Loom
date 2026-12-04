@@ -195,14 +195,14 @@ interface TrackerDao {
 
 
     // --- Skincare Engine ---
-    @Query("SELECT * FROM skincare_routines")
+    @Query("SELECT * FROM skincare_routines ORDER BY name COLLATE NOCASE ASC")
     fun getAllSkincareRoutines(): Flow<List<SkincareRoutine>>
 
     @Query("SELECT * FROM skincare_routines WHERE isPinnedToHome = 1")
     fun getPinnedSkincareRoutines(): Flow<List<SkincareRoutine>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSkincareRoutine(routine: SkincareRoutine)
+    suspend fun insertSkincareRoutine(routine: SkincareRoutine): Long
 
     @Delete
     suspend fun deleteSkincareRoutine(routine: SkincareRoutine)
@@ -218,6 +218,13 @@ interface TrackerDao {
 
     @Update
     suspend fun updateSkincareProduct(product: SkincareProduct)
+
+    @Query("SELECT * FROM skincare_products WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun findSkincareProduct(name: String): SkincareProduct?
+
+    /** Before the water goal changes, past days keep the goal they were judged against. */
+    @Query("UPDATE daily_records SET waterGoalMl = :goal WHERE waterGoalMl = 0 AND dateId < :beforeDateId")
+    suspend fun stampWaterGoal(goal: Int, beforeDateId: String)
 
     @Query("SELECT COUNT(*) FROM skincare_products")
     suspend fun getSkincareProductCount(): Int

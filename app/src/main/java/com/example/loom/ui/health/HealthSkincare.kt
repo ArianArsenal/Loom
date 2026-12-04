@@ -1,365 +1,273 @@
 package com.example.loom.ui.health
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.widget.Toast
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.loom.data.local.entity.SkincareProduct
 import com.example.loom.data.local.entity.SkincareRoutine
+import com.example.loom.data.repository.skincareProducts
+import com.example.loom.data.repository.stepId
+import com.example.loom.ui.home.components.DialogActions
+import com.example.loom.ui.home.components.DialogButton
+import com.example.loom.ui.home.components.DialogTitle
+import com.example.loom.ui.home.components.HomeCard
+import com.example.loom.ui.home.components.HomeCardAction
+import com.example.loom.ui.home.components.LoomFieldShape
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+/**
+ * Today's skincare: every routine pinned to Home (plus any other logged today). Ticking a routine logs
+ * it and all its steps, exactly as on Home; routines are created and edited from here.
+ */
 @Composable
 fun HealthSkincare(viewModel: HealthViewModel) {
-    val context = LocalContext.current
-    val skincareRoutines by viewModel.allSkincareRoutines.collectAsStateWithLifecycle()
-    val skincareProducts by viewModel.allSkincareProducts.collectAsStateWithLifecycle()
+    val routines by viewModel.allSkincareRoutines.collectAsStateWithLifecycle()
     val completedRoutines by viewModel.completedSkincareRoutines.collectAsStateWithLifecycle()
     val completedSteps by viewModel.completedSkincareSteps.collectAsStateWithLifecycle()
 
-    var showSkincareDialog by remember { mutableStateOf(false) }
-    var routineToEdit by remember { mutableStateOf<SkincareRoutine?>(null) }
-    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var editingRoutineId by rememberSaveable { mutableStateOf<Int?>(null) } // 0 = new routine
+    var routineToDelete by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    var editingProductContext by remember { mutableStateOf<Pair<SkincareRoutine, SkincareProduct>?>(null) }
-
-    if (editingProductContext != null) {
-        val routineContext = editingProductContext!!.first
-        val oldProduct = editingProductContext!!.second
-        ProductProfileDialog(
-            initialProduct = oldProduct,
-            onDismiss = { editingProductContext = null },
-            onSave = { updatedProduct ->
-                val currentProducts = try { Json.decodeFromString<List<SkincareProduct>>(routineContext.productsJson) } catch (_: Exception) { emptyList() } // --- FIX ---
-                val updatedList = currentProducts.map { if (it.name == oldProduct.name) updatedProduct else it }
-                viewModel.saveSkincareRoutine(routineContext.copy(productsJson = Json.encodeToString(updatedList)))
-                editingProductContext = null
-            },
-            onDelete = {
-                val currentProducts = try { Json.decodeFromString<List<SkincareProduct>>(routineContext.productsJson) } catch (_: Exception) { emptyList() } // --- FIX ---
-                val updatedList = currentProducts.filter { it.name != oldProduct.name }
-                viewModel.saveSkincareRoutine(routineContext.copy(productsJson = Json.encodeToString(updatedList)))
-                editingProductContext = null
-            }
+    editingRoutineId?.let { id ->
+        RoutineEditor(
+            viewModel = viewModel,
+            existing = routines.firstOrNull { it.id == id },
+            allRoutines = routines,
+            onDelete = { routineToDelete = id; editingRoutineId = null },
+            onDismiss = { editingRoutineId = null }
         )
     }
 
-    if (showDeleteConfirmDialog && routineToEdit != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirmDialog = false },
-            title = { Text("Delete Preset?") },
-            text = { Text("This will permanently delete the '${routineToEdit?.name}' template. If you just want to remove it from today's list, swipe it away on the home screen instead.") },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.deleteSkincareRoutine(routineToEdit!!)
-                    showDeleteConfirmDialog = false
-                    showSkincareDialog = false
-                    routineToEdit = null
-                }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete Template") }
-            },
-            dismissButton = { TextButton(onClick = { showDeleteConfirmDialog = false }) { Text("Cancel") } }
+    routineToDelete?.let { id ->
+        val routine = routines.firstOrNull { it.id == id }
+        if (routine == null) routineToDelete = null else AlertDialog(
+            onDismissRequest = { routineToDelete = null },
+            title = { DialogTitle("Delete \"${routine.name}\"?") },
+            text = { Text("The routine and today's ticks for it are removed. Past days keep their history.") },
+            confirmButton = { DialogButton(onClick = { viewModel.deleteSkincareRoutine(routine); routineToDelete = null }, destructive = true) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { routineToDelete = null }) { Text("Cancel") } }
         )
     }
 
-    if (showSkincareDialog) {
-        var inputRoutineName by remember(routineToEdit) { mutableStateOf(routineToEdit?.name ?: "") }
-        var isPinnedToHome by remember(routineToEdit) { mutableStateOf(routineToEdit?.isPinnedToHome ?: true) }
+    val shown = remember(routines, completedRoutines) { routines.filter { it.isPinnedToHome || it.name in completedRoutines } }
+    val others = remember(routines, shown) { routines - shown.toSet() }
 
-        val initialProducts = remember(routineToEdit) {
-            try {
-                Json.decodeFromString<List<SkincareProduct>>(routineToEdit?.productsJson ?: "[]")
-            } catch(_: Exception){
-                try {
-                    Json.decodeFromString<List<String>>(routineToEdit?.productsJson ?: "[]").map { SkincareProduct(name = it) }
-                } catch (_: Exception) { emptyList() } // --- FIX ---
+    HomeCard(title = "Skincare", action = { HomeCardAction("+ Routine") { editingRoutineId = 0 } }) {
+        Spacer(Modifier.height(4.dp))
+        if (routines.isEmpty()) {
+            Text("No routines yet. Create one with the products you use, in order.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (shown.isEmpty()) {
+            Text("No routines pinned to Home. Log one below or pin it in its settings.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        shown.forEach { routine ->
+            key(routine.id) {
+                RoutineRow(
+                    routine = routine,
+                    completedSteps = completedSteps,
+                    routineLogged = routine.name in completedRoutines,
+                    onToggle = { done -> viewModel.setSkincareRoutineDone(routine, done) },
+                    onToggleStep = { viewModel.toggleSkincareStep(routine, it) },
+                    onEdit = { editingRoutineId = routine.id },
+                    onDelete = { routineToDelete = routine.id }
+                )
             }
         }
-        var selectedProducts by remember(routineToEdit) { mutableStateOf(initialProducts) }
-
-        var routineDropdownExpanded by remember { mutableStateOf(false) }
-        var productSearchText by remember { mutableStateOf("") }
-        var productDropdownExpanded by remember { mutableStateOf(false) }
-
-        var dialogProductToEdit by remember { mutableStateOf<SkincareProduct?>(null) }
-
-        if (dialogProductToEdit != null) {
-            ProductProfileDialog(
-                initialProduct = dialogProductToEdit!!,
-                onDismiss = { dialogProductToEdit = null },
-                onSave = { updated ->
-                    selectedProducts = selectedProducts.map { if (it.name == dialogProductToEdit!!.name) updated else it }
-                    dialogProductToEdit = null
-                },
-                onDelete = {
-                    selectedProducts = selectedProducts.filter { it.name != dialogProductToEdit!!.name }
-                    dialogProductToEdit = null
-                }
-            )
-        }
-
-        AlertDialog(
-            onDismissRequest = { showSkincareDialog = false; routineToEdit = null },
-            title = { Text(if (routineToEdit == null) "New Skincare Routine" else "Edit Routine", fontWeight = FontWeight.Bold) },
-            text = {
-                LazyColumn {
-                    item {
-                        ExposedDropdownMenuBox(expanded = routineDropdownExpanded, onExpandedChange = { routineDropdownExpanded = it }) {
-                            // --- FIX: MenuAnchor explicitly set to PrimaryEditable ---
-                            OutlinedTextField(
-                                value = inputRoutineName, onValueChange = { inputRoutineName = it; routineDropdownExpanded = true },
-                                label = { Text("Routine Name (e.g., Morning Wash)") }, modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryEditable, true),
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = routineDropdownExpanded) },
-                                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(), singleLine = true
-                            )
-                            val filteredRoutines = skincareRoutines.filter { it.name.contains(inputRoutineName, true) }
-                            if (filteredRoutines.isNotEmpty() && routineDropdownExpanded) {
-                                // --- FIX: Expanded is always true inside this block ---
-                                ExposedDropdownMenu(expanded = true, onDismissRequest = { routineDropdownExpanded = false }, modifier = Modifier.heightIn(max = 200.dp)) {
-                                    filteredRoutines.forEach { routine ->
-                                        DropdownMenuItem(text = { Text(routine.name) }, onClick = { routineToEdit = routine; routineDropdownExpanded = false })
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Switch(checked = isPinnedToHome, onCheckedChange = { isPinnedToHome = it }, modifier = Modifier.scale(0.8f))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Pin to Home Screen", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Text("Products (Application Order):", style = MaterialTheme.typography.labelMedium)
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        ReorderableProductList(
-                            products = selectedProducts,
-                            onReorder = { newOrder -> selectedProducts = newOrder },
-                            onRemove = { removedProduct -> selectedProducts = selectedProducts.filter { it.name != removedProduct.name } },
-                            onLongClick = { dialogProductToEdit = it }
-                        )
-
-                        Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ExposedDropdownMenuBox(expanded = productDropdownExpanded, onExpandedChange = { productDropdownExpanded = it }, modifier = Modifier.weight(1f)) {
-                                // --- FIX: MenuAnchor explicitly set to PrimaryEditable ---
-                                OutlinedTextField(
-                                    value = productSearchText, onValueChange = { productSearchText = it; productDropdownExpanded = true },
-                                    placeholder = { Text("Search or add...") }, modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, true).fillMaxWidth(), singleLine = true
-                                )
-                                val filteredProducts = skincareProducts.filter { it.name.contains(productSearchText, true) && !selectedProducts.any { sp -> sp.name == it.name } }
-                                val exactMatch = skincareProducts.any { it.name.equals(productSearchText.trim(), ignoreCase = true) }
-
-                                if ((filteredProducts.isNotEmpty() || (productSearchText.isNotBlank() && !exactMatch)) && productDropdownExpanded) {
-                                    // --- FIX: Expanded is always true inside this block ---
-                                    ExposedDropdownMenu(expanded = true, onDismissRequest = { productDropdownExpanded = false }, modifier = Modifier.heightIn(max = 200.dp)) {
-                                        filteredProducts.forEach { product ->
-                                            Box(modifier = Modifier.fillMaxWidth().clickable(
-                                                onClick = { selectedProducts = selectedProducts + product; productSearchText = ""; productDropdownExpanded = false }
-                                            ).padding(16.dp)) { Text(product.name) }
-                                        }
-                                        if (productSearchText.isNotBlank() && !exactMatch) {
-                                            DropdownMenuItem(
-                                                text = { Text("Create new: \"${productSearchText.trim()}\"", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) },
-                                                onClick = {
-                                                    val trimmed = productSearchText.trim()
-                                                    viewModel.addSkincareProduct(trimmed)
-                                                    selectedProducts = selectedProducts + SkincareProduct(name = trimmed)
-                                                    productSearchText = ""
-                                                    productDropdownExpanded = false
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            IconButton(onClick = {
-                                val trimmed = productSearchText.trim()
-                                if (trimmed.isNotBlank() && !selectedProducts.any { it.name == trimmed }) {
-                                    viewModel.addSkincareProduct(trimmed)
-                                    selectedProducts = selectedProducts + SkincareProduct(name = trimmed)
-                                    productSearchText = ""
-                                    productDropdownExpanded = false
-                                }
-                            }) { Icon(Icons.Default.Add, "Add Product", tint = MaterialTheme.colorScheme.primary) }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                if (inputRoutineName.isNotBlank()) {
-                                    val existingId = routineToEdit?.id ?: skincareRoutines.find { it.name.equals(inputRoutineName, ignoreCase = true) }?.id ?: 0
-                                    val savedRoutine = SkincareRoutine(id = existingId, name = inputRoutineName, isPinnedToHome = isPinnedToHome, productsJson = Json.encodeToString(selectedProducts))
-                                    viewModel.saveSkincareRoutine(savedRoutine)
-                                    routineToEdit = savedRoutine
-                                    Toast.makeText(context, "Preset Saved!", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Save Preset") }
-
-                        Button(
-                            onClick = {
-                                if (inputRoutineName.isNotBlank()) {
-                                    val existingId = routineToEdit?.id ?: skincareRoutines.find { it.name.equals(inputRoutineName, ignoreCase = true) }?.id ?: 0
-                                    val savedRoutine = SkincareRoutine(id = existingId, name = inputRoutineName, isPinnedToHome = isPinnedToHome, productsJson = Json.encodeToString(selectedProducts))
-                                    viewModel.saveSkincareRoutine(savedRoutine)
-                                    viewModel.logSkincareRoutine(inputRoutineName)
-                                    showSkincareDialog = false
-                                    routineToEdit = null
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Log Now") }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (routineToEdit != null) {
-                            TextButton(
-                                onClick = { showDeleteConfirmDialog = true },
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                            ) { Text("Delete Preset") }
-                        } else {
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
-
-                        TextButton(onClick = { showSkincareDialog = false; routineToEdit = null }) {
-                            Text("Cancel")
-                        }
-                    }
-                }
-            }
-        )
-    }
-
-    ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Skincare Routines", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { routineToEdit = null; showSkincareDialog = true }) { Text("+ Create") }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            val visibleRoutines = skincareRoutines.filter { completedRoutines.contains(it.name) }
-
-            if (visibleRoutines.isEmpty()) {
-                Text("No skincare routines logged today.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
-            } else {
-                visibleRoutines.forEach { routine ->
-                    // --- OPTIMIZATION: Caches parsing result until DB changes ---
-                    val products = remember(routine.productsJson) {
-                        try { Json.decodeFromString<List<SkincareProduct>>(routine.productsJson) }
-                        catch (_: Exception) {
-                            try { Json.decodeFromString<List<String>>(routine.productsJson).map { SkincareProduct(name = it) } }
-                            catch (_: Exception) { emptyList() } // --- FIX ---
-                        }
-                    }
-
-                    val isRoutineFullyChecked = products.isNotEmpty() && products.all { completedSteps.contains("${routine.name}_${it.name}") }
-
-                    key(routine.id) {
-                        val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { dismissValue ->
-                                if (dismissValue == SwipeToDismissBoxValue.EndToStart) {
-                                    viewModel.removeLoggedSkincareRoutine(routine.name, products.map { it.name })
-                                    true
-                                } else false
-                            }
-                        )
-
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            enableDismissFromStartToEnd = false,
-                            backgroundContent = {
-                                val color = if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) MaterialTheme.colorScheme.error else Color.Transparent
-                                Box(modifier = Modifier.fillMaxSize().padding(vertical = 4.dp).background(color, RoundedCornerShape(16.dp)).padding(end = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                                    if (dismissState.targetValue != SwipeToDismissBoxValue.Settled) Icon(Icons.Default.Delete, "Remove", tint = MaterialTheme.colorScheme.onError)
-                                }
-                            }
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(vertical = 12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-
-                                    Checkbox(
-                                        checked = isRoutineFullyChecked,
-                                        onCheckedChange = { isChecked -> viewModel.toggleAllSkincareSteps(routine.name, products.map { it.name }, isChecked) }
-                                    )
-
-                                    Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-                                        Text(routine.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, textDecoration = if (isRoutineFullyChecked) TextDecoration.LineThrough else TextDecoration.None)
-                                        if (routine.isPinnedToHome) {
-                                            Text("Pinned to Home Screen", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
-                                        }
-                                    }
-                                    IconButton(onClick = { routineToEdit = routine; showSkincareDialog = true }) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Edit Routine", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-
-                                if (products.isNotEmpty()) {
-                                    Column(modifier = Modifier.padding(top = 4.dp, start = 48.dp)) {
-                                        products.forEach { product ->
-                                            val stepId = "${routine.name}_${product.name}"
-                                            val isStepDone = completedSteps.contains(stepId)
-
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .combinedClickable(
-                                                        onClick = { viewModel.toggleSkincareStep(routine.name, product.name) },
-                                                        onLongClick = { editingProductContext = Pair(routine, product) }
-                                                    )
-                                                    .padding(vertical = 4.dp)
-                                            ) {
-                                                Icon(if (isStepDone) Icons.Outlined.CheckCircle else Icons.Outlined.Circle, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text("${product.timeOfUseEmoji} ", fontSize = 14.sp)
-                                                Text(product.name, style = MaterialTheme.typography.bodySmall.copy(textDecoration = if (isStepDone) TextDecoration.LineThrough else TextDecoration.None), color = if(isStepDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+        if (others.isNotEmpty()) {
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { menu = true }) { Text("Log another routine") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    others.forEach { r -> DropdownMenuItem(text = { Text(r.name) }, onClick = { menu = false; viewModel.setSkincareRoutineDone(r, true) }) }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun RoutineRow(
+    routine: SkincareRoutine,
+    completedSteps: List<String>,
+    routineLogged: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onToggleStep: (String) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val products = remember(routine.productsJson) { skincareProducts(routine.productsJson) }
+    val doneCount = products.count { stepId(routine.name, it.name) in completedSteps }
+    // A routine without products is done once logged
+    val allDone = if (products.isEmpty()) routineLogged else doneCount == products.size
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .toggleable(value = allDone, role = Role.Checkbox, onValueChange = onToggle),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = allDone, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(routine.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, textDecoration = if (allDone) TextDecoration.LineThrough else TextDecoration.None)
+                    if (products.isNotEmpty()) Text("$doneCount of ${products.size} steps", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Options for ${routine.name}") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Edit routine") }, onClick = { menu = false; onEdit() })
+                    DropdownMenuItem(text = { Text("Delete routine") }, onClick = { menu = false; onDelete() })
+                }
+            }
+        }
+        products.forEach { product ->
+            val done = stepId(routine.name, product.name) in completedSteps
+            Row(
+                Modifier.fillMaxWidth().padding(start = 36.dp).clip(RoundedCornerShape(12.dp))
+                    .toggleable(value = done, role = Role.Checkbox, onValueChange = { onToggleStep(product.name) })
+                    .heightIn(min = 44.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = done, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+                Text("${product.timeOfUseEmoji} ", fontSize = 14.sp)
+                Text(
+                    product.name, style = MaterialTheme.typography.bodyMedium.copy(textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None),
+                    color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+/** Create or edit a routine: name, pinned to Home, products in application order. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RoutineEditor(viewModel: HealthViewModel, existing: SkincareRoutine?, allRoutines: List<SkincareRoutine>, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    val library by viewModel.allSkincareProducts.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf(existing?.name ?: "") }
+    var pinned by rememberSaveable { mutableStateOf(existing?.isPinnedToHome ?: true) }
+    var productsJson by rememberSaveable { mutableStateOf(existing?.productsJson?.let { Json.encodeToString(skincareProducts(it)) } ?: "[]") }
+    var renamesJson by rememberSaveable { mutableStateOf("{}") }
+    var search by rememberSaveable { mutableStateOf("") }
+    var dropdown by remember { mutableStateOf(false) }
+    var editingIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    val products: List<SkincareProduct> = remember(productsJson) { skincareProducts(productsJson) }
+    val renames: Map<String, String> = remember(renamesJson) { try { Json.decodeFromString(renamesJson) } catch (_: Exception) { emptyMap() } }
+    fun setProducts(list: List<SkincareProduct>) { productsJson = Json.encodeToString(list) }
+    val clash = allRoutines.any { it.id != existing?.id && it.name.equals(name.trim(), ignoreCase = true) }
+
+    editingIndex?.let { idx ->
+        val product = products.getOrNull(idx)
+        if (product == null) editingIndex = null else ProductProfileDialog(
+            initialProduct = product,
+            onDismiss = { editingIndex = null },
+            onSave = { updated ->
+                setProducts(products.toMutableList().also { it[idx] = updated })
+                if (updated.name != product.name) {
+                    // Remember the original name so today's tick follows the rename
+                    val original = renames.entries.firstOrNull { it.value == product.name }?.key ?: product.name
+                    renamesJson = Json.encodeToString(renames - original + (original to updated.name))
+                }
+                viewModel.updateLibraryProduct(product.name, updated)
+                editingIndex = null
+            },
+            onDelete = { setProducts(products.filterIndexed { i, _ -> i != idx }); editingIndex = null }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { DialogTitle(if (existing == null) "New routine" else "Edit routine") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, label = { Text("Name (e.g. Morning wash)") }, singleLine = true, shape = LoomFieldShape,
+                    isError = clash, supportingText = if (clash) { { Text("You already have a routine with this name") } } else null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(value = pinned, role = Role.Switch, onValueChange = { pinned = it }).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Show on Home and Today")
+                        Text("Off: log it from \"Log another routine\"", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = pinned, onCheckedChange = null)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Products, in the order you apply them", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (products.isEmpty()) Text("No products yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
+                ReorderableProductList(
+                    products = products,
+                    onReorder = { setProducts(it) },
+                    onRemove = { p -> setProducts(products.filter { it.name != p.name }) },
+                    onLongClick = { p -> editingIndex = products.indexOf(p) }
+                )
+                val query = search.trim()
+                val matches = remember(library, query, products) {
+                    library.filter { it.name.contains(query, ignoreCase = true) && products.none { p -> p.name.equals(it.name, ignoreCase = true) } }.take(30)
+                }
+                val inLibrary = library.any { it.name.equals(query, ignoreCase = true) }
+                val alreadyAdded = products.any { it.name.equals(query, ignoreCase = true) }
+                fun add(productName: String) {
+                    scope.launch {
+                        val stored = viewModel.skincareProduct(productName)
+                        if (products.none { it.name.equals(stored.name, ignoreCase = true) }) setProducts(products + stored)
+                    }
+                    search = ""; dropdown = false
+                }
+                ExposedDropdownMenuBox(expanded = dropdown, onExpandedChange = { dropdown = it }) {
+                    OutlinedTextField(
+                        value = search, onValueChange = { search = it; dropdown = true }, singleLine = true, shape = LoomFieldShape,
+                        placeholder = { Text("Add a product…") },
+                        trailingIcon = {
+                            IconButton(onClick = { if (query.isNotEmpty() && !alreadyAdded) add(query) }, enabled = query.isNotEmpty() && !alreadyAdded) {
+                                Icon(Icons.Default.Add, contentDescription = "Add product")
+                            }
+                        },
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, true).fillMaxWidth().padding(top = 8.dp)
+                    )
+                    if (dropdown && (matches.isNotEmpty() || (query.isNotEmpty() && !inLibrary))) {
+                        ExposedDropdownMenu(expanded = true, onDismissRequest = { dropdown = false }, modifier = Modifier.heightIn(max = 220.dp)) {
+                            matches.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { add(p.name) }) }
+                            if (query.isNotEmpty() && !inLibrary) {
+                                DropdownMenuItem(text = { Text("Add \"$query\" as a new product", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) }, onClick = { add(query) })
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            DialogActions(onCancel = onDismiss, onDelete = if (existing != null) onDelete else null) {
+                DialogButton(onClick = {
+                    val routine = SkincareRoutine(id = existing?.id ?: 0, name = name.trim(), productsJson = productsJson, isPinnedToHome = pinned)
+                    viewModel.saveSkincareRoutine(routine, existing, renames)
+                    onDismiss()
+                }, enabled = name.isNotBlank() && !clash) { Text("Save") }
+            }
+        }
+    )
 }

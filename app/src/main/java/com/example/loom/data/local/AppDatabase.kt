@@ -303,6 +303,7 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `exercises` ADD COLUMN `setLogJson` TEXT NOT NULL DEFAULT '[]'")
                 db.execSQL("ALTER TABLE `exercises` ADD COLUMN `sessionId` TEXT")
+                db.execSQL("ALTER TABLE `daily_records` ADD COLUMN `waterGoalMl` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `fasting_sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startMillis` INTEGER NOT NULL, `endMillis` INTEGER NOT NULL, `goalHours` INTEGER NOT NULL)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_fasting_sessions_endMillis` ON `fasting_sessions` (`endMillis`)")
             }

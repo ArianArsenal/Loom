@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 36,
-    "identityHash": "f88b8dce6450ac38e7c146a7f708ad55",
+    "identityHash": "d097ada7f5850f3d235e1c7060327ec4",
     "entities": [
       {
         "tableName": "daily_records",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dateId` TEXT NOT NULL, `waterIntakeMl` INTEGER NOT NULL, `calories` INTEGER NOT NULL, `protein` INTEGER NOT NULL, `carbs` INTEGER NOT NULL, `fats` INTEGER NOT NULL, `completedSkincareRoutinesJson` TEXT NOT NULL, `completedSkincareStepsJson` TEXT NOT NULL, `consumedFoodsJson` TEXT NOT NULL, `waterLogsJson` TEXT NOT NULL, `diaryEntry` TEXT NOT NULL, `weightLogKg` REAL NOT NULL, `sleepHours` REAL NOT NULL, `sleepRating` INTEGER NOT NULL, `measurementsJson` TEXT NOT NULL, `completedSupplementsJson` TEXT NOT NULL, PRIMARY KEY(`dateId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dateId` TEXT NOT NULL, `waterIntakeMl` INTEGER NOT NULL, `calories` INTEGER NOT NULL, `protein` INTEGER NOT NULL, `carbs` INTEGER NOT NULL, `fats` INTEGER NOT NULL, `completedSkincareRoutinesJson` TEXT NOT NULL, `completedSkincareStepsJson` TEXT NOT NULL, `consumedFoodsJson` TEXT NOT NULL, `waterLogsJson` TEXT NOT NULL, `diaryEntry` TEXT NOT NULL, `weightLogKg` REAL NOT NULL, `sleepHours` REAL NOT NULL, `sleepRating` INTEGER NOT NULL, `measurementsJson` TEXT NOT NULL, `completedSupplementsJson` TEXT NOT NULL, `waterGoalMl` INTEGER NOT NULL, PRIMARY KEY(`dateId`))",
         "fields": [
           {
             "fieldPath": "dateId",
@@ -102,6 +102,12 @@
             "fieldPath": "completedSupplementsJson",
             "columnName": "completedSupplementsJson",
             "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "waterGoalMl",
+            "columnName": "waterGoalMl",
+            "affinity": "INTEGER",
             "notNull": true
           }
         ],
@@ -1162,7 +1168,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f88b8dce6450ac38e7c146a7f708ad55')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd097ada7f5850f3d235e1c7060327ec4')"
     ]
   }
 }

@@ -331,7 +331,7 @@ class CalendarViewModel @Inject constructor(
     }
 
     // --- SKINCARE ---
-    fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.insertSkincareRoutine(routine) }
+    fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.saveSkincareRoutine(routine) }
     fun deleteSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.deleteSkincareRoutine(routine) }
     fun addSkincareProduct(name: String) = viewModelScope.launch { repository.insertSkincareProduct(SkincareProduct(name = name)) }
 

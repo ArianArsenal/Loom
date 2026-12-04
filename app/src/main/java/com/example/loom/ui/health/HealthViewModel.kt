@@ -117,6 +117,8 @@ class HealthViewModel @Inject constructor(
     val gender: StateFlow<String> = userPreferences.genderFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Male")
     val activity: StateFlow<String> = userPreferences.activityFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Moderate")
     val goal: StateFlow<String> = userPreferences.goalFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Maintain")
+    fun autoWaterGoal(weightKg: Float): Int = ((weightKg * 35f) / 50f).roundToInt() * 50 // nearest 50 ml
+
     val waterDailyGoal: StateFlow<Int> = userPreferences.waterDailyGoalFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 3000)
     val isAutoWaterGoal: StateFlow<Boolean> = userPreferences.autoWaterGoalFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     val bodyFat: StateFlow<Float> = userPreferences.bodyFatFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0f)
@@ -194,7 +196,12 @@ class HealthViewModel @Inject constructor(
                 val workoutDays = exercises.filter { WorkoutSets.doneSets(it).isNotEmpty() }.mapTo(HashSet()) { it.dateId }
                 Streaks(
                     workout = StreakCalculator.compute({ d -> d.toString() in workoutDays }, from, today),
-                    water = StreakCalculator.compute({ d -> (byDate[d.toString()]?.waterIntakeMl ?: 0) >= waterGoal && waterGoal > 0 }, from, today),
+                    // Each day is judged against the goal it had (stamped when the goal changes)
+                    water = StreakCalculator.compute({ d ->
+                        val r = byDate[d.toString()]
+                        val goal = r?.waterGoalMl?.takeIf { it > 0 } ?: waterGoal
+                        goal > 0 && (r?.waterIntakeMl ?: 0) >= goal
+                    }, from, today),
                     supplements = StreakCalculator.compute({ d ->
                         val scheduled = roster.filter { it.isScheduledOn(d) }.map { it.id }
                         if (scheduled.isEmpty()) null
@@ -260,7 +267,13 @@ class HealthViewModel @Inject constructor(
     val customWaterContainers: StateFlow<List<WaterContainer>> = userPreferences.customWaterContainersFlow.map { try { jsonParser.decodeFromString<List<WaterContainer>>(it) } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val waterLogs: StateFlow<List<WaterLog>> = todayRecord.map { try { jsonParser.decodeFromString<List<WaterLog>>(it?.waterLogsJson ?: "[]") } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun saveWaterGoal(goal: Int, isAuto: Boolean) = viewModelScope.launch { userPreferences.saveWaterDailyGoal(goal, isAuto) }
+    /** [goal] is ignored when [isAuto]: then it is the profile weight × 35 ml. Past days keep the goal they had. */
+    fun saveWaterGoal(goal: Int, isAuto: Boolean) = viewModelScope.launch {
+        val finalGoal = if (isAuto) autoWaterGoal(userPreferences.weightFlow.first()) else goal
+        repository.stampWaterGoal(userPreferences.waterDailyGoalFlow.first())
+        userPreferences.saveWaterDailyGoal(finalGoal, isAuto)
+    }
+    fun restoreWaterLog(log: WaterLog) = viewModelScope.launch { repository.editWaterLogs { it + log } }
     fun saveCustomWaterContainers(containers: List<WaterContainer>) = viewModelScope.launch { userPreferences.saveCustomWaterContainers(Json.encodeToString(containers)) }
     fun logDetailedWater(container: WaterContainer) = viewModelScope.launch { val newLog = WaterLog(id = UUID.randomUUID().toString(), containerName = container.name, emoji = container.iconEmoji, amountMl = container.volumeMl, hydrationFactor = container.hydrationFactor, timestamp = System.currentTimeMillis()); repository.editWaterLogs { it + newLog } }
     fun removeDetailedWaterLog(logId: String) = viewModelScope.launch { repository.editWaterLogs { logs -> logs.filter { it.id != logId } } }
@@ -360,13 +373,21 @@ class HealthViewModel @Inject constructor(
     fun startRest() = com.example.loom.reminders.RestTimer.start(appContext, restSeconds)
     fun stopRest() = com.example.loom.reminders.RestTimer.stop(appContext)
     fun chooseRestSeconds(seconds: Int) { restSeconds = seconds; com.example.loom.reminders.RestTimer.setSeconds(appContext, seconds) }
-    fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.insertSkincareRoutine(routine) }
+    /** Saves a routine (and its products into the library); today's ticks follow renames. */
+    fun saveSkincareRoutine(routine: SkincareRoutine, previous: SkincareRoutine?, renamedProducts: Map<String, String>) = viewModelScope.launch {
+        com.example.loom.data.repository.skincareProducts(routine.productsJson).forEach { repository.ensureSkincareProduct(it) }
+        repository.saveSkincareRoutine(routine, previous, renamedProducts)
+    }
     fun deleteSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch { repository.deleteSkincareRoutine(routine) }
-    fun addSkincareProduct(name: String) = viewModelScope.launch { repository.insertSkincareProduct(SkincareProduct(name = name)) }
-    fun toggleSkincareStep(routineName: String, productName: String) = viewModelScope.launch { repository.editRecord { it.copy(completedSkincareStepsJson = toggleJsonId(it.completedSkincareStepsJson, "${routineName}_${productName}")) } }
-    fun logSkincareRoutine(routineName: String) = viewModelScope.launch { repository.editRecord { it.copy(completedSkincareRoutinesJson = addJsonIds(it.completedSkincareRoutinesJson, listOf(routineName))) } }
-    fun removeLoggedSkincareRoutine(routineName: String, products: List<String>) = viewModelScope.launch { repository.editRecord { it.copy(completedSkincareRoutinesJson = removeJsonIds(it.completedSkincareRoutinesJson, listOf(routineName)), completedSkincareStepsJson = removeJsonIds(it.completedSkincareStepsJson, products.map { p -> "${routineName}_$p" })) } }
-    fun toggleAllSkincareSteps(routineName: String, products: List<String>, isCompleted: Boolean) = viewModelScope.launch { val stepIds = products.map { p -> "${routineName}_$p" }; repository.editRecord { it.copy(completedSkincareStepsJson = if (isCompleted) addJsonIds(it.completedSkincareStepsJson, stepIds) else removeJsonIds(it.completedSkincareStepsJson, stepIds)) } }
+    /** Library product for [name], created when it is new (no duplicates whatever the case). */
+    suspend fun skincareProduct(name: String): SkincareProduct = repository.ensureSkincareProduct(SkincareProduct(name = name))
+    fun updateLibraryProduct(oldName: String, updated: SkincareProduct) = viewModelScope.launch { repository.updateSkincareProductByName(oldName, updated) }
+    fun setSkincareRoutineDone(routine: SkincareRoutine, done: Boolean) = viewModelScope.launch {
+        repository.setSkincareRoutineDone(routine.name, com.example.loom.data.repository.skincareProductNames(routine.productsJson), done)
+    }
+    fun toggleSkincareStep(routine: SkincareRoutine, productName: String) = viewModelScope.launch {
+        repository.toggleSkincareStep(routine.name, productName, com.example.loom.data.repository.skincareProductNames(routine.productsJson))
+    }
     fun toggleFasting(start: Boolean, goalHours: Int) = viewModelScope.launch {
         if (start) userPreferences.setFastingState(true, System.currentTimeMillis(), goalHours) else userPreferences.setFastingState(false, 0L, goalHours)
         com.example.loom.reminders.ReminderScheduler.rescheduleAll(appContext, userPreferences)
