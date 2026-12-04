@@ -135,12 +135,13 @@ fun SandboxHubScreen(
     // Moved to the trash from inside the page: Undo here
     LaunchedEffect(justTrashed) {
         val space = justTrashed ?: return@LaunchedEffect
-        onJustTrashedShown()
         snackbarHostState.currentSnackbarData?.dismiss()
         val result = snackbarHostState.showSnackbar(
             "\"${space.title.ifBlank { "Untitled Space" }}\" moved to trash", actionLabel = "Undo", duration = SnackbarDuration.Long
         )
         if (result == SnackbarResult.ActionPerformed) viewModel.restoreSpace(space.id)
+        // Cleared only now: clearing it first restarted this effect and cancelled the message
+        onJustTrashedShown()
     }
 
     // Sort order and list/grid are remembered; search and tag survive opening the trash
@@ -260,7 +261,7 @@ fun SandboxHubScreen(
                         }
                     }
                 }
-                val filteredSpaces = remember(allSpaces, searchIndex, searchQuery, selectedTag) {
+                val filteredSpaces = remember(allSpaces, searchIndex, searchQuery, selectedTag, sortMode) {
                     val query = JournalMerge.normalize(searchQuery.trim())
                     allSpaces.filter { space ->
                         val matchesSearch = query.isEmpty() || (searchIndex[space.id] ?: JournalMerge.normalize(space.title)).contains(query)

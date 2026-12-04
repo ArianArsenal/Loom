@@ -31,6 +31,8 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.draw.clip
@@ -125,7 +127,7 @@ fun KanbanBlockRenderer(
                 Column(
                     modifier = Modifier
                         .zIndex(if (col.cards.any { it.id == dragCardId }) 1f else 0f)
-                        .onGloballyPositioned { columnBounds[col.id] = it.boundsInRoot() }
+                        .onGloballyPositioned { columnBounds[col.id] = it.unclippedBounds() }
                         .width(280.dp)
                         .fillMaxHeight()
                         .defaultMinSize(minHeight = 150.dp)
@@ -155,7 +157,7 @@ fun KanbanBlockRenderer(
                         val dragging = dragCardId == card.id
                         ElevatedCard(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                                .onGloballyPositioned { cardBounds[card.id] = it.boundsInRoot() }
+                                .onGloballyPositioned { cardBounds[card.id] = it.unclippedBounds() }
                                 .zIndex(if (dragging) 1f else 0f)
                                 .graphicsLayer {
                                     if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; scaleX = 1.03f; scaleY = 1.03f; shadowElevation = 12f }
@@ -397,4 +399,10 @@ fun KanbanBlockRenderer(
             )
         }
     }
+}
+
+/** Where a card or column really is, even when scrolled out of view (boundsInRoot clips it to the board). */
+private fun androidx.compose.ui.layout.LayoutCoordinates.unclippedBounds(): Rect {
+    val topLeft = positionInRoot()
+    return Rect(topLeft, Size(size.width.toFloat(), size.height.toFloat()))
 }

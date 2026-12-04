@@ -785,8 +785,10 @@ fun TimelineBlockRenderer(
                             }
 
                             // Parsed once per change, not on every frame
-                            val metas = remember(currentBlock.children) {
-                                currentBlock.children.associate { it.id to (try { Json.decodeFromString<TimelineCardMeta>(it.secondaryContent) } catch (_: Exception) { TimelineCardMeta() }) }
+                            // Only real events (the empty placeholder child every block gets is not one)
+                            val events = remember(currentBlock.children) { currentBlock.children.filter { it.type == BlockType.TIMELINE_CARD } }
+                            val metas = remember(events) {
+                                events.associate { it.id to (try { Json.decodeFromString<TimelineCardMeta>(it.secondaryContent) } catch (_: Exception) { TimelineCardMeta() }) }
                             }
                             val lanes = remember(metas) { timelineLanes(metas) }
                             val density = LocalDensity.current
@@ -801,7 +803,7 @@ fun TimelineBlockRenderer(
                             var resizingId by remember { mutableStateOf<String?>(null) }
                             var resizeDx by remember { mutableFloatStateOf(0f) }
 
-                            currentBlock.children.forEach { childCard ->
+                            events.forEach { childCard ->
                                 val meta = metas[childCard.id] ?: TimelineCardMeta()
                                 val cardStartTotalMin = meta.startTimeMin
                                 val visibleStartMin = settings.startHour * 60
