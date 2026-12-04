@@ -1,5 +1,10 @@
 package com.example.loom.ui.health
 
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -134,6 +139,23 @@ fun MedalIcon(tier: MedalTier?, size: Dp, modifier: Modifier = Modifier) {
 @Composable
 fun TrophyRoomSheet(viewModel: HealthViewModel, onDismiss: () -> Unit) {
     val state by viewModel.achievements.collectAsStateWithLifecycle()
+    val showLocked by viewModel.achievementsShowLocked.collectAsStateWithLifecycle()
+    val templates by viewModel.exerciseTemplates.collectAsStateWithLifecycle()
+    var lockedInfo by rememberSaveable { mutableStateOf<String?>(null) }
+    lockedInfo?.let { name ->
+        AlertDialog(
+            onDismissRequest = { lockedInfo = null },
+            title = { DialogTitle(name) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MedalIcon(null, 48.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Not started yet. Log it once and tick your sets to earn Bronze, then beat that session to climb.")
+                }
+            },
+            confirmButton = { DialogButton(onClick = { lockedInfo = null }) { Text("OK") } }
+        )
+    }
     var openName by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
@@ -180,11 +202,30 @@ fun TrophyRoomSheet(viewModel: HealthViewModel, onDismiss: () -> Unit) {
                     }
                 }
                 LoomSnackbarHost(snackbar)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .toggleable(value = showLocked, role = androidx.compose.ui.semantics.Role.Switch) { viewModel.setAchievementsShowLocked(it) }
+                        .padding(horizontal = 24.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Show locked", style = MaterialTheme.typography.bodyLarge)
+                        Text("Greyed out until you earn them", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = showLocked, onCheckedChange = null)
+                }
             }
-            item("milestonesTitle") { SectionTitle("Milestones") }
-            item("milestones") {
-                LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(state.milestones, key = { it.id }) { MilestoneTile(it) }
+            // One row per milestone group; without "Show locked", earned ones plus the next to aim for
+            Achievements.MILESTONE_GROUPS.forEach { group ->
+                val all = state.milestones.filter { it.group == group }
+                val shown = if (showLocked) all else all.filter { it.achieved } + listOfNotNull(all.firstOrNull { !it.achieved })
+                if (shown.isNotEmpty()) {
+                    item("mt_$group") { SectionTitle(group) }
+                    item("mr_$group") {
+                        LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(shown, key = { it.id }) { MilestoneTile(it) }
+                        }
+                    }
                 }
             }
             if (state.exercises.isEmpty()) {
@@ -197,11 +238,17 @@ fun TrophyRoomSheet(viewModel: HealthViewModel, onDismiss: () -> Unit) {
             }
             ExerciseCategory.ALL.forEach { category ->
                 val list = state.exercises.filter { it.category == category }
-                if (list.isNotEmpty()) {
+                // With "Show locked", the library's other exercises of this body part follow, greyed out
+                val earned = list.mapTo(HashSet()) { it.name.lowercase() }
+                val locked = if (!showLocked) emptyList() else templates
+                    .filter { ExerciseCategory.of(it.category) == category && it.name.trim().lowercase() !in earned }
+                    .map { it.name.trim() }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+                if (list.isNotEmpty() || locked.isNotEmpty()) {
                     item("t_$category") { SectionTitle(category) }
                     item("r_$category") {
                         LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(list, key = { it.name }) { a -> MedalTile(a) { openName = a.name } }
+                            items(locked, key = { "locked_$it" }) { name -> LockedMedalTile(name) { lockedInfo = name } }
                         }
                     }
                 }
@@ -240,12 +287,14 @@ private fun MilestoneTile(m: Milestone) {
         shape = RoundedCornerShape(16.dp),
         color = if (m.achieved) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         modifier = Modifier.width(120.dp).semantics(mergeDescendants = true) {
-            contentDescription = "${m.title}, ${m.description}, " + if (m.achieved) "achieved" else "${(m.progress * 100).toInt()} percent"
+            contentDescription = "${m.title}, ${m.description}, " + if (m.achieved) "achieved" else "locked, ${(m.progress * 100).toInt()} percent"
         }
     ) {
-        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(12.dp).alpha(if (m.achieved) 1f else 0.55f), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                Text(m.emoji, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.then(if (m.achieved) Modifier else Modifier.scale(0.85f)))
+                // Locked: grey, faded emoji with a small lock
+                Text(m.emoji, style = MaterialTheme.typography.headlineSmall, modifier = if (m.achieved) Modifier else Modifier.scale(0.85f).alpha(0.35f).grayscale())
+                if (!m.achieved) Text("🔒", style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.BottomEnd))
             }
             Text(m.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, color = if (m.achieved) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
             Text(m.description, style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.height(32.dp))
@@ -253,6 +302,35 @@ private fun MilestoneTile(m: Milestone) {
             if (m.achieved) Text("✓ Done", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             else LinearProgressIndicator(progress = { m.progress }, modifier = Modifier.fillMaxWidth().height(4.dp), drawStopIndicator = {})
         }
+    }
+}
+
+/** An exercise from the library not done yet: grey medal, "Not started". */
+@Composable
+private fun LockedMedalTile(name: String, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+        modifier = Modifier.width(132.dp).clickable(onClickLabel = "How to earn it", onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "$name, locked, not started" }
+    ) {
+        Column(Modifier.padding(12.dp).alpha(0.5f), horizontalAlignment = Alignment.CenterHorizontally) {
+            MedalIcon(null, 52.dp)
+            Spacer(Modifier.height(6.dp))
+            Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.height(40.dp))
+            Text("🔒 Not started", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+/** Draws its content without colour (for locked badges). */
+private fun Modifier.grayscale(): Modifier = this.drawWithContent {
+    val paint = androidx.compose.ui.graphics.Paint().apply {
+        colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) })
+    }
+    drawIntoCanvas { canvas ->
+        canvas.saveLayer(androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset.Zero, size), paint)
+        drawContent()
+        canvas.restore()
     }
 }
 

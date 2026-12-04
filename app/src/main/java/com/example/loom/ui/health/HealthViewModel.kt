@@ -416,6 +416,9 @@ class HealthViewModel @Inject constructor(
         return old
     }
     fun restoreAchievementsSince(dateId: String) = viewModelScope.launch { userPreferences.setAchievementsSince(dateId) }
+    /** Trophy room also shows what isn't earned yet (greyed out); remembered. */
+    val achievementsShowLocked: StateFlow<Boolean> = userPreferences.achievementsShowLockedFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    fun setAchievementsShowLocked(show: Boolean) = viewModelScope.launch { userPreferences.setAchievementsShowLocked(show) }
     fun deleteExercise(exercise: Exercise) = viewModelScope.launch { repository.deleteExercise(exercise) }
     fun restoreExercises(exercises: List<Exercise>) = viewModelScope.launch { exercises.forEach { repository.restoreExercise(it) } }
     /** Saves a routine; [onSaved] gets its id so later saves update it instead of adding a copy. */

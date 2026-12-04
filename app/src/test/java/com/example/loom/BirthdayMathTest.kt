@@ -57,6 +57,14 @@ class BirthdayMathTest {
     }
 
     @Test
+    fun jalaliLabelKeepsItsOrderInsideEnglishText() {
+        val label = BirthdayMath.dateLabel(Birthday(name = "J", calendar = Birthday.JALALI, month = 9, day = 12, year = 1378))
+        assertTrue(label.startsWith(BirthdayMath.RTL_ISOLATE) && label.endsWith(BirthdayMath.POP_ISOLATE))
+        val gregorian = BirthdayMath.dateLabel(Birthday(name = "G", month = 3, day = 12))
+        assertTrue(BirthdayMath.RTL_ISOLATE !in gregorian && gregorian.startsWith("12 "))
+    }
+
+    @Test
     fun contactDatesAreParsed() {
         assertEquals(Triple(3, 12, 1999), BirthdayMath.parseContactDate("1999-03-12"))
         assertEquals(Triple(3, 12, null), BirthdayMath.parseContactDate("--03-12"))

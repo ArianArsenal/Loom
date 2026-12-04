@@ -40,7 +40,7 @@ data class ExerciseAchievement(
     val prs: List<PrEvent>
 )
 
-data class Milestone(val id: String, val emoji: String, val title: String, val description: String, val current: Float, val target: Float) {
+data class Milestone(val id: String, val group: String, val emoji: String, val title: String, val description: String, val current: Float, val target: Float) {
     val achieved: Boolean get() = current >= target
     val progress: Float get() = (current / target).coerceIn(0f, 1f)
 }
@@ -59,6 +59,9 @@ data class AchievementsState(
  * [since] (the "Reset achievements" date) are ignored.
  */
 object Achievements {
+    /** Milestone rows in the trophy room, in this order. */
+    val MILESTONE_GROUPS = listOf("Workouts", "Streaks", "Weight lifted", "PRs")
+
     private class Session(val date: String, val topWeight: Float, val oneRm: Float, val topSetLabel: String, val reps: Int, val seconds: Int)
 
     private fun sessionsOf(history: List<Exercise>): List<Session> =
@@ -148,18 +151,18 @@ object Achievements {
         val prs = perExercise.sumOf { it.prs.size }.toFloat()
         val days = workoutDays.size.toFloat()
         val milestones = listOf(
-            Milestone("first", "🏁", "First workout", "Finish your first exercise", days, 1f),
-            Milestone("days10", "💪", "10 workouts", "Work out on 10 different days", days, 10f),
-            Milestone("days50", "🔥", "50 workouts", "Work out on 50 different days", days, 50f),
-            Milestone("days100", "🏋️", "100 workouts", "Work out on 100 different days", days, 100f),
-            Milestone("days250", "👑", "250 workouts", "Work out on 250 different days", days, 250f),
-            Milestone("streak7", "📅", "Week streak", "Work out 7 days in a row", bestStreak.toFloat(), 7f),
-            Milestone("streak30", "🗓️", "Month streak", "Work out 30 days in a row", bestStreak.toFloat(), 30f),
-            Milestone("ton1", "🪨", "1 tonne", "Lift 1,000 kg in total", tonnage, 1_000f),
-            Milestone("ton10", "🏗️", "10 tonnes", "Lift 10,000 kg in total", tonnage, 10_000f),
-            Milestone("ton100", "🐘", "100 tonnes", "Lift 100,000 kg in total", tonnage, 100_000f),
-            Milestone("pr10", "⭐", "10 PRs", "Beat your best 10 times", prs, 10f),
-            Milestone("pr50", "🌟", "50 PRs", "Beat your best 50 times", prs, 50f)
+            Milestone("first", "Workouts", "🏁", "First workout", "Finish your first exercise", days, 1f),
+            Milestone("days10", "Workouts", "💪", "10 workouts", "Work out on 10 different days", days, 10f),
+            Milestone("days50", "Workouts", "🔥", "50 workouts", "Work out on 50 different days", days, 50f),
+            Milestone("days100", "Workouts", "🏋️", "100 workouts", "Work out on 100 different days", days, 100f),
+            Milestone("days250", "Workouts", "👑", "250 workouts", "Work out on 250 different days", days, 250f),
+            Milestone("streak7", "Streaks", "📅", "Week streak", "Work out 7 days in a row", bestStreak.toFloat(), 7f),
+            Milestone("streak30", "Streaks", "🗓️", "Month streak", "Work out 30 days in a row", bestStreak.toFloat(), 30f),
+            Milestone("ton1", "Weight lifted", "🪨", "1 tonne", "Lift 1,000 kg in total", tonnage, 1_000f),
+            Milestone("ton10", "Weight lifted", "🏗️", "10 tonnes", "Lift 10,000 kg in total", tonnage, 10_000f),
+            Milestone("ton100", "Weight lifted", "🐘", "100 tonnes", "Lift 100,000 kg in total", tonnage, 100_000f),
+            Milestone("pr10", "PRs", "⭐", "10 PRs", "Beat your best 10 times", prs, 10f),
+            Milestone("pr50", "PRs", "🌟", "50 PRs", "Beat your best 50 times", prs, 50f)
         )
         val month = today.toString().take(7)
         return AchievementsState(perExercise, milestones, perExercise.sumOf { a -> a.prs.count { it.date.startsWith(month) } })

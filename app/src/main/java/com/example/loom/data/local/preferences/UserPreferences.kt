@@ -73,6 +73,7 @@ class UserPreferences @Inject constructor(private val context: Context) {
         val HEALTH_CARD_ORDER = stringPreferencesKey("health_card_order")
         val EXERCISE_LIBRARY_VERSION = intPreferencesKey("exercise_library_version")
         val ACHIEVEMENTS_SINCE = stringPreferencesKey("achievements_since")
+        val ACHIEVEMENTS_SHOW_LOCKED = booleanPreferencesKey("achievements_show_locked")
     }
 
     val userNameFlow: Flow<String> = context.dataStore.data.map { it[USER_NAME] ?: "" }
@@ -355,6 +356,8 @@ class UserPreferences @Inject constructor(private val context: Context) {
     /** "Reset achievements": workouts before this date don't count for medals (empty = all). */
     val achievementsSinceFlow: Flow<String> = context.dataStore.data.map { it[ACHIEVEMENTS_SINCE] ?: "" }
     suspend fun setAchievementsSince(dateId: String) { context.dataStore.edit { it[ACHIEVEMENTS_SINCE] = dateId } }
+    val achievementsShowLockedFlow: Flow<Boolean> = context.dataStore.data.map { it[ACHIEVEMENTS_SHOW_LOCKED] ?: false }
+    suspend fun setAchievementsShowLocked(show: Boolean) { context.dataStore.edit { it[ACHIEVEMENTS_SHOW_LOCKED] = show } }
 
     suspend fun exerciseLibraryVersion(): Int = context.dataStore.data.first()[EXERCISE_LIBRARY_VERSION] ?: 1
     suspend fun setExerciseLibraryVersion(v: Int) { context.dataStore.edit { it[EXERCISE_LIBRARY_VERSION] = v } }

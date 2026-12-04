@@ -62,6 +62,13 @@ class AchievementsTest {
     }
 
     @Test
+    fun everyMilestoneBelongsToARow() {
+        val state = Achievements.compute(listOf(lift("2026-11-01", 60f, 5)), emptyList(), "", today)
+        assertTrue(state.milestones.all { it.group in Achievements.MILESTONE_GROUPS })
+        assertEquals(Achievements.MILESTONE_GROUPS, Achievements.MILESTONE_GROUPS.filter { g -> state.milestones.any { it.group == g } })
+    }
+
+    @Test
     fun resetDateAndMilestones() {
         val all = listOf(lift("2026-11-01", 60f, 5), lift("2026-11-02", 66f, 5), lift("2026-12-04", 70f, 5))
         val templates = listOf(ExerciseTemplate(name = "Bench Press", category = "Chest"))

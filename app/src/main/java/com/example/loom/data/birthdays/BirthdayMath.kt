@@ -12,6 +12,9 @@ import java.util.Locale
 data class UpcomingBirthday(val birthday: Birthday, val date: LocalDate, val daysLeft: Int, val turns: Int?)
 
 object BirthdayMath {
+    const val RTL_ISOLATE = "\u2067"
+    const val POP_ISOLATE = "\u2069"
+
     /** Days a month can have in that calendar (Feb 29 and Esfand 30 allowed; moved in short years). */
     fun maxDay(calendar: String, month: Int): Int =
         if (calendar == Birthday.JALALI) (if (month <= 6) 31 else 30) else Month.of(month).maxLength()
@@ -63,9 +66,12 @@ object BirthdayMath {
         return result
     }
 
-    /** "12 March 1999" / "۱۲ آذر ۱۳۷۸" in the birthday's own calendar. */
+    /**
+     * "12 March 1999" / "۱۲ آذر ۱۳۷۸" in the birthday's own calendar. The Persian date is wrapped in a
+     * right-to-left isolate so it keeps its order inside English text ("· turns 27").
+     */
     fun dateLabel(b: Birthday): String =
-        if (b.isJalali) Jalali.persianDigits("${b.day} ${Jalali.monthNames[b.month - 1]}" + (b.year?.let { " $it" } ?: ""))
+        if (b.isJalali) RTL_ISOLATE + Jalali.persianDigits("${b.day} ${Jalali.monthNames[b.month - 1]}" + (b.year?.let { " $it" } ?: "")) + POP_ISOLATE
         else "${b.day} ${Month.of(b.month).getDisplayName(TextStyle.FULL, Locale.getDefault())}" + (b.year?.let { " $it" } ?: "")
 
     /** "Today", "Tomorrow", "in 12 days". */
