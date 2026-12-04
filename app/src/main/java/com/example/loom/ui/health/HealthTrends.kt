@@ -28,6 +28,7 @@ fun TrendsCard(viewModel: HealthViewModel) {
     val streaks by viewModel.streaks.collectAsStateWithLifecycle()
     val fasting by viewModel.fastingStreak.collectAsStateWithLifecycle()
     val days by viewModel.trendDays.collectAsStateWithLifecycle()
+    val achievements by viewModel.achievements.collectAsStateWithLifecycle()
 
     HomeCard(title = "Trends & Streaks") {
         Spacer(Modifier.height(12.dp))
@@ -43,7 +44,8 @@ fun TrendsCard(viewModel: HealthViewModel) {
             Spacer(Modifier.weight(1f))
         }
         Text(
-            "${streaks.workoutsLast7Days} workout day${if (streaks.workoutsLast7Days == 1) "" else "s"} in the last 7 days",
+            "${streaks.workoutsLast7Days} workout day${if (streaks.workoutsLast7Days == 1) "" else "s"} in the last 7 days" +
+                (if (achievements.prsThisMonth > 0) " · 🏅 ${achievements.prsThisMonth} PR${if (achievements.prsThisMonth == 1) "" else "s"} this month" else ""),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)
         )
 

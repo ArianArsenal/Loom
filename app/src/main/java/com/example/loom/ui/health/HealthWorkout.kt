@@ -1,5 +1,6 @@
 package com.example.loom.ui.health
 
+import androidx.compose.material.icons.outlined.EmojiEvents
 import com.example.loom.ui.home.components.loomChipColors
 import com.example.loom.data.local.entity.ExerciseCategory
 import androidx.compose.ui.semantics.heading
@@ -184,9 +185,26 @@ fun HealthWorkout(viewModel: HealthViewModel) {
         else EditLoggedExerciseDialog(exercise, onSave = { viewModel.updateExercise(it); editingExerciseId = null }, onDismiss = { editingExerciseId = null })
     }
 
+    var showTrophies by rememberSaveable { mutableStateOf(false) }
+    var tierUp by remember { mutableStateOf<HealthViewModel.PrCelebration?>(null) }
+    if (showTrophies) TrophyRoomSheet(viewModel) { showTrophies = false }
+    tierUp?.let { c -> c.newTier?.let { TierUpDialog(c.exercise, it) { tierUp = null } } }
+    // A tick that beats a best: message, plus the medal popping in when it went up a level
+    LaunchedEffect(Unit) {
+        viewModel.celebrations.collect { c ->
+            messenger.show("🏅 New PR · ${c.exercise}: ${c.record}", null)
+            if (c.newTier != null) tierUp = c
+        }
+    }
+
     HomeCard(
         title = "Workouts",
-        action = { HomeCardAction("+ Log") { logTab = 0; openRoutineName = null; showLogDialog = true } }
+        action = {
+            IconButton(onClick = { showTrophies = true }) {
+                Icon(Icons.Outlined.EmojiEvents, contentDescription = "Achievements", tint = MaterialTheme.colorScheme.primary)
+            }
+            HomeCardAction("+ Log") { logTab = 0; openRoutineName = null; showLogDialog = true }
+        }
     ) {
         if (todayExercises.isEmpty()) {
             Spacer(Modifier.height(8.dp))

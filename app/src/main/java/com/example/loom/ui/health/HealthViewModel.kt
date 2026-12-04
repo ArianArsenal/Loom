@@ -373,12 +373,49 @@ class HealthViewModel @Inject constructor(
         repository.insertTemplateIfNotExists(clean)
     }
     fun updateExercise(exercise: Exercise) = viewModelScope.launch { repository.updateExercise(exercise.copy(exerciseName = exercise.exerciseName.trim())); repository.insertTemplateIfNotExists(exercise.exerciseName) }
-    fun updateSets(exercise: Exercise, sets: List<SetLog>) = viewModelScope.launch { repository.updateExercise(WorkoutSets.apply(exercise, sets)) }
+    fun updateSets(exercise: Exercise, sets: List<SetLog>) = viewModelScope.launch {
+        withPrCheck(exercise.exerciseName) { repository.updateExercise(WorkoutSets.apply(exercise, sets)) }
+    }
     /** The round check: ticks every set (or clears them all). */
     fun toggleExerciseCompletion(exercise: Exercise) = viewModelScope.launch {
         val done = !exercise.isCompleted
-        repository.updateExercise(WorkoutSets.apply(exercise, WorkoutSets.of(exercise).map { it.copy(done = done) }))
+        withPrCheck(exercise.exerciseName) { repository.updateExercise(WorkoutSets.apply(exercise, WorkoutSets.of(exercise).map { it.copy(done = done) })) }
     }
+
+    // --- Achievements: medals and PRs, worked out from the log (see Achievements) ---
+    val achievements: StateFlow<AchievementsState> = combine(
+        repository.getAllExercises(), exerciseTemplates, userPreferences.achievementsSinceFlow, DateUtils.todayDateIdFlow
+    ) { exercises, templates, since, today -> Achievements.compute(exercises, templates, since, LocalDate.parse(today)) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AchievementsState())
+
+    /** A new PR (and the medal reached, when it went up a level) right after a tick. */
+    data class PrCelebration(val exercise: String, val record: String, val newTier: MedalTier?)
+    private val _celebrations = MutableSharedFlow<PrCelebration>(extraBufferCapacity = 4)
+    val celebrations: SharedFlow<PrCelebration> = _celebrations.asSharedFlow()
+
+    /** Runs [write] and celebrates when it gave [name] a new PR or medal (unticking never does). */
+    private suspend fun withPrCheck(name: String, write: suspend () -> Unit) {
+        val clean = name.trim()
+        val since = userPreferences.achievementsSinceFlow.first()
+        val category = exerciseTemplates.value.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.category ?: ""
+        val before = Achievements.forExercise(clean, category, repository.getExerciseHistory(clean), since)
+        write()
+        val after = Achievements.forExercise(clean, category, repository.getExerciseHistory(clean), since) ?: return
+        val newPr = after.prs.size > (before?.prs?.size ?: 0)
+        val tierUp = before != null && after.tier.ordinal > before.tier.ordinal
+        if (newPr || tierUp) {
+            _celebrations.tryEmit(PrCelebration(clean, after.prs.firstOrNull()?.records?.first() ?: "New best ${after.bestLabel}", if (tierUp) after.tier else null))
+        }
+    }
+
+    /** Medals start over from today (the workout log stays); returns the old date for Undo. */
+    suspend fun resetAchievements(): String {
+        val old = userPreferences.achievementsSinceFlow.first()
+        userPreferences.setAchievementsSince(DateUtils.getTodayDateId())
+        return old
+    }
+    fun restoreAchievementsSince(dateId: String) = viewModelScope.launch { userPreferences.setAchievementsSince(dateId) }
     fun deleteExercise(exercise: Exercise) = viewModelScope.launch { repository.deleteExercise(exercise) }
     fun restoreExercises(exercises: List<Exercise>) = viewModelScope.launch { exercises.forEach { repository.restoreExercise(it) } }
     /** Saves a routine; [onSaved] gets its id so later saves update it instead of adding a copy. */
