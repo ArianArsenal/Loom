@@ -3,40 +3,32 @@ package com.example.loom.ui.sandbox
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager // --- FIX: Clean qualifier ---
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.loom.data.models.SandboxBlock
 import com.example.loom.data.models.SandboxSpace
+import com.example.loom.ui.notes.PrivateUnlockDialogs
+import com.example.loom.ui.notes.PrivateUnlocker
 import com.example.loom.util.SecurityManager
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds // --- FIX: Duration mapping ---
 
 enum class SandboxRoute { HUB, CANVAS }
@@ -49,11 +41,22 @@ fun SandboxMainScreen(
     onOpenSpaceHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var currentRoute by remember { mutableStateOf(SandboxRoute.HUB) }
-    var spaceBackstack by remember { mutableStateOf(emptyList<String>()) }
+    // Saved, so turning the phone keeps the open page instead of going back to the hub
+    var currentRoute by rememberSaveable { mutableStateOf(SandboxRoute.HUB) }
+    var spaceBackstack by rememberSaveable(saver = listSaver(save = { it.value }, restore = { mutableStateOf(it) })) {
+        mutableStateOf(emptyList<String>())
+    }
 
     LaunchedEffect(currentRoute) {
         onCanvasVisibilityChanged(currentRoute == SandboxRoute.CANVAS)
+    }
+
+    // Leaving the app writes waiting edits right away: it may be closed before the debounce runs
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) viewModel.flushPendingSaves() }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Titles/flags only; the full block content is loaded per space (canvas) or by the hub when shown
@@ -65,68 +68,41 @@ fun SandboxMainScreen(
         activeSpaceId?.let { viewModel.observeSpace(it) } ?: kotlinx.coroutines.flow.flowOf(null)
     }.collectAsState(initial = null)
 
-    var spaceToUnlock by remember { mutableStateOf<SandboxSpace?>(null) }
-    var showPinFallback by remember { mutableStateOf(false) }
-    var showNoSecurityDialog by remember { mutableStateOf(false) }
-    var passwordInput by remember { mutableStateOf("") }
-    var passwordError by remember { mutableStateOf(false) }
-
-    var isNavigating by remember { mutableStateOf(false) }
-    var pendingNavigation by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-
-    val savedPin = SecurityManager.getPin(context)
+    val unlocker = remember { PrivateUnlocker(noun = "space", markUnlocked = { SecurityManager.spacesUnlocked = true }) }
     val focusManager = LocalFocusManager.current // --- FIX: Replaced redundant qualifier ---
     val scope = rememberCoroutineScope()
 
-    val attemptNavigateToSpace = { spaceId: String, isNested: Boolean ->
-        if (!isNavigating) {
-            isNavigating = true
-            focusManager.clearFocus()
-
-            val targetSpace = spaceSummaries.find { it.id == spaceId }
-
-            val executeNavigation = {
-                if (isNested) spaceBackstack = spaceBackstack + spaceId
-                else {
-                    spaceBackstack = listOf(spaceId)
-                    currentRoute = SandboxRoute.CANVAS
-                }
-                isNavigating = false
-            }
-
-            if (targetSpace?.isPrivate == true) {
-                val hasPin = !savedPin.isNullOrBlank()
-                val hasBio = isBiometricEnabled && SecurityManager.hasBiometricHardware(context)
-
-                if (!hasPin && !hasBio) {
-                    showNoSecurityDialog = true
-                } else if (hasBio) {
-                    scope.launch {
-                        delay(100.milliseconds) // --- FIX: Modern Duration API ---
-                        SecurityManager.authenticate(
-                            context = context,
-                            title = "Unlock Private Space",
-                            onSuccess = { executeNavigation() },
-                            onFallback = {
-                                if (hasPin) {
-                                    spaceToUnlock = targetSpace
-                                    pendingNavigation = Pair(spaceId, isNested)
-                                    showPinFallback = true
-                                } else {
-                                    showNoSecurityDialog = true
-                                }
-                            }
-                        )
-                    }
-                } else {
-                    spaceToUnlock = targetSpace
-                    pendingNavigation = Pair(spaceId, isNested)
-                    showPinFallback = true
-                }
-            } else {
-                executeNavigation()
-            }
+    // A page restored after the app was closed must not open a private space without unlocking
+    LaunchedEffect(spaceSummaries) {
+        if (spaceSummaries.isEmpty() || SecurityManager.spacesUnlocked) return@LaunchedEffect
+        val ids = spaceSummaries.filter { it.isPrivate }.mapTo(HashSet()) { it.id }
+        if (spaceBackstack.any { it in ids }) {
+            spaceBackstack = emptyList()
+            currentRoute = SandboxRoute.HUB
         }
+    }
+
+    val navigateTo = { spaceId: String, isNested: Boolean ->
+        if (isNested) spaceBackstack = spaceBackstack + spaceId
+        else {
+            // Opened from the hub (after any unlock): it moves up as the most recent
+            viewModel.touchSpace(spaceId)
+            spaceBackstack = listOf(spaceId)
+            currentRoute = SandboxRoute.CANVAS
+        }
+    }
+
+    /** Runs [action] right away, or after unlocking when [space] is private (once per session). */
+    val withUnlock = { space: SandboxSpace?, action: () -> Unit ->
+        if (space?.isPrivate == true && !SecurityManager.spacesUnlocked) {
+            focusManager.clearFocus()
+            unlocker.request(context, scope, isBiometricEnabled, action)
+        } else action()
+    }
+
+    val attemptNavigateToSpace = { spaceId: String, isNested: Boolean ->
+        focusManager.clearFocus()
+        withUnlock(spaceSummaries.find { it.id == spaceId }) { navigateTo(spaceId, isNested) }
     }
 
     // Open a space requested from another tab once the spaces have loaded (goes through the private-space lock)
@@ -137,68 +113,15 @@ fun SandboxMainScreen(
         onOpenSpaceHandled()
     }
 
-    if (showNoSecurityDialog) {
-        AlertDialog(
-            onDismissRequest = { showNoSecurityDialog = false; isNavigating = false },
-            title = { Text("Security Not Configured", fontWeight = FontWeight.Bold) },
-            text = { Text("This space is private, but you haven't set up an App PIN or Biometric unlock. Please go to Settings to configure your security.") },
-            confirmButton = {
-                Button(onClick = { showNoSecurityDialog = false; isNavigating = false }) { Text("OK") }
-            }
-        )
-    }
+    PrivateUnlockDialogs(unlocker)
 
-    if (showPinFallback && spaceToUnlock != null) {
-        AlertDialog(
-            onDismissRequest = {
-                spaceToUnlock = null; passwordInput = ""; passwordError = false
-                showPinFallback = false; isNavigating = false; pendingNavigation = null
-            },
-            title = { Text("Private Space") },
-            text = {
-                Column {
-                    if (savedPin.isNullOrBlank()) {
-                        Text("No PIN has been configured. Please go to Settings to set up an App PIN.", color = MaterialTheme.colorScheme.error)
-                    } else {
-                        Text("Enter your custom PIN to unlock:", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = passwordInput, onValueChange = { passwordInput = it; passwordError = false },
-                            isError = passwordError, visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true, modifier = Modifier.fillMaxWidth()
-                        )
-                        if (passwordError) Text("Incorrect PIN", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                if (!savedPin.isNullOrBlank()) {
-                    Button(onClick = {
-                        if (SecurityManager.verifyPin(context, passwordInput)) {
-                            pendingNavigation?.let { (id, isNested) ->
-                                if (isNested) spaceBackstack = spaceBackstack + id
-                                else {
-                                    spaceBackstack = listOf(id)
-                                    currentRoute = SandboxRoute.CANVAS
-                                }
-                            }
-                            spaceToUnlock = null
-                            passwordInput = ""
-                            passwordError = false
-                            showPinFallback = false
-                            isNavigating = false
-                            pendingNavigation = null
-                        } else passwordError = true
-                    }) { Text("Unlock") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    spaceToUnlock = null; passwordInput = ""; passwordError = false
-                    showPinFallback = false; isNavigating = false; pendingNavigation = null
-                }) { Text("Cancel") }
-            }
-        )
+    val goBack = {
+        if (spaceBackstack.size > 1) {
+            spaceBackstack = spaceBackstack.dropLast(1)
+        } else {
+            spaceBackstack = emptyList()
+            currentRoute = SandboxRoute.HUB
+        }
     }
 
     if (currentRoute == SandboxRoute.HUB) {
@@ -209,31 +132,19 @@ fun SandboxMainScreen(
             allSpaces = allSpaces,
             onNavigateToSpace = { spaceId ->
                 attemptNavigateToSpace(spaceId, false)
-            }
+            },
+            onUnlock = { space, action -> withUnlock(space, action) }
         )
     } else {
         activeSpace?.let { space ->
-            BackHandler {
-                if (spaceBackstack.size > 1) {
-                    spaceBackstack = spaceBackstack.dropLast(1)
-                } else {
-                    spaceBackstack = emptyList()
-                    currentRoute = SandboxRoute.HUB
-                }
-            }
+            BackHandler { goBack() }
 
             NotionCanvasScreen(
                 space = space,
                 allSpaces = spaceSummaries,
                 backlinks = remember(space.id) { viewModel.backlinks(space.id) }.collectAsState(initial = emptyList()).value,
-                onBack = {
-                    if (spaceBackstack.size > 1) {
-                        spaceBackstack = spaceBackstack.dropLast(1)
-                    } else {
-                        spaceBackstack = emptyList()
-                        currentRoute = SandboxRoute.HUB
-                    }
-                },
+                canLock = !SecurityManager.getPin(context).isNullOrBlank() || (isBiometricEnabled && SecurityManager.hasBiometricHardware(context)),
+                onBack = goBack,
                 onNavigateToSpace = { spaceId -> attemptNavigateToSpace(spaceId, true) },
                 onCreateLinkedSpace = {
                     val newSpace = SandboxSpace(title = "", blocks = listOf(SandboxBlock(content = ZWSP)))
@@ -243,12 +154,12 @@ fun SandboxMainScreen(
                 onSave = { updatedSpace -> viewModel.saveSpace(updatedSpace) }
             )
         } ?: run {
-            // A just-created space takes a moment to arrive from the database: wait briefly
-            // instead of bouncing straight back to the hub, and only give up if it never shows.
+            // New spaces show at once (the ViewModel keeps them until written); this only waits for
+            // the first load, and goes back if the space really is gone (e.g. deleted elsewhere).
             val missingId = spaceBackstack.lastOrNull()
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             LaunchedEffect(missingId) {
-                delay(1500.milliseconds)
+                delay(3000.milliseconds)
                 currentRoute = SandboxRoute.HUB
                 spaceBackstack = emptyList()
             }

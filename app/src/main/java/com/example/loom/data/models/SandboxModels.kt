@@ -127,5 +127,6 @@ data class SandboxSpace(
     var updatedAt: Long = System.currentTimeMillis(),
     var blocks: List<SandboxBlock> = listOf(SandboxBlock(content = "\u200B")),
     var isPrivate: Boolean = false,
-    var isDeleted: Boolean = false
+    var isDeleted: Boolean = false,
+    var deletedAt: Long = 0
 )

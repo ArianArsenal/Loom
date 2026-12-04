@@ -24,14 +24,16 @@ data class NotionSpaceEntity(
     val isPinned: Boolean = false,
     val tagsJson: String = "[]",
     val isPrivate: Boolean = false,
-    val isDeleted: Boolean = false
+    val isDeleted: Boolean = false,
+    /** When it was moved to the trash (0 = not in the trash); trash older than 30 days is removed. */
+    val deletedAt: Long = 0
 ) {
     // Basic mapping without blocks
     fun toDomainModelWithoutBlocks(): SandboxSpace {
         return SandboxSpace(
             id = id, title = title, icon = icon, bannerUrl = bannerUrl, updatedAt = updatedAt,
             isPinned = isPinned, tags = try { Json.decodeFromString(tagsJson) } catch (_: Exception) { emptyList() }, // --- FIX: Unused e ---
-            isPrivate = isPrivate, isDeleted = isDeleted, blocks = emptyList() // Will be injected by the Relation
+            isPrivate = isPrivate, isDeleted = isDeleted, deletedAt = deletedAt, blocks = emptyList() // Will be injected by the Relation
         )
     }
 
@@ -40,7 +42,7 @@ data class NotionSpaceEntity(
             return NotionSpaceEntity(
                 id = space.id, title = space.title, icon = space.icon, bannerUrl = space.bannerUrl,
                 updatedAt = space.updatedAt, isPinned = space.isPinned, tagsJson = Json.encodeToString(space.tags),
-                isPrivate = space.isPrivate, isDeleted = space.isDeleted
+                isPrivate = space.isPrivate, isDeleted = space.isDeleted, deletedAt = space.deletedAt
             )
         }
     }

@@ -1,7 +1,6 @@
 package com.example.loom.ui.sandbox
 
 import com.example.loom.data.local.dao.SandboxDao
-import com.example.loom.data.local.entity.NotionSpaceEntity
 import com.example.loom.data.models.SandboxBlock
 import com.example.loom.data.models.SandboxSpace
 import kotlinx.coroutines.CoroutineScope
@@ -37,16 +36,18 @@ object PinnedCardSaver {
 
     fun delete(dao: SandboxDao, spaceId: String, cardId: String) {
         pending.remove(cardId)?.cancel()
-        scope.launch { edit(dao, spaceId) { removeBlockRecursively(it, cardId) } }
+        edit(dao, spaceId) { removeBlockRecursively(it, cardId) }
     }
 
-    private suspend fun edit(dao: SandboxDao, spaceId: String, change: (List<SandboxBlock>) -> List<SandboxBlock>) {
-        try {
-            val current: SandboxSpace = dao.observeSpace(spaceId).first()?.toDomainModel() ?: return
-            val updated = current.copy(blocks = change(current.blocks), updatedAt = System.currentTimeMillis())
-            dao.syncSpaceWithBlocks(NotionSpaceEntity.fromDomainModel(updated), flattenTree(updated.blocks, updated.id))
-        } catch (e: Exception) {
-            android.util.Log.e("LoomDatabase", "Saving a pinned card failed", e)
+    // Through the shared Spaces queue, so it can't race a save made on the page itself
+    private fun edit(dao: SandboxDao, spaceId: String, change: (List<SandboxBlock>) -> List<SandboxBlock>) {
+        SpaceWrites.enqueue {
+            try {
+                val current: SandboxSpace = dao.observeSpace(spaceId).first()?.toDomainModel() ?: return@enqueue
+                writeSpace(dao, current.copy(blocks = change(current.blocks), updatedAt = System.currentTimeMillis()))
+            } catch (e: Exception) {
+                android.util.Log.e("LoomDatabase", "Saving a pinned card failed", e)
+            }
         }
     }
 }

@@ -46,6 +46,7 @@ data class SpaceBackupDto(
     val tagsJson: String = "[]",
     val isPrivate: Boolean = false,
     val isDeleted: Boolean = false,
+    val deletedAt: Long = 0L,
     val blocksJson: String? = null,
     val blocks: List<SandboxBlock>? = null
 ) {
@@ -62,7 +63,9 @@ data class SpaceBackupDto(
             id = id, title = title, icon = icon, bannerUrl = bannerUrl,
             updatedAt = updatedAt, isPinned = isPinned,
             tags = try { Json.decodeFromString(tagsJson) } catch (_: Exception) { emptyList() },
-            isPrivate = isPrivate, isDeleted = isDeleted, blocks = finalBlocks
+            isPrivate = isPrivate, isDeleted = isDeleted, blocks = finalBlocks,
+            // Older backups have no deletion time: trashed spaces count from the import
+            deletedAt = if (isDeleted && deletedAt == 0L) System.currentTimeMillis() else deletedAt
         )
     }
 }

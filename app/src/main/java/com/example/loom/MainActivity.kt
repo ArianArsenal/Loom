@@ -56,6 +56,7 @@ class MainActivity : FragmentActivity() {
         if (!isChangingConfigurations) {
             lastStoppedAt = android.os.SystemClock.elapsedRealtime()
             com.example.loom.util.SecurityManager.diaryUnlocked = false
+            com.example.loom.util.SecurityManager.spacesUnlocked = false
         }
     }
 

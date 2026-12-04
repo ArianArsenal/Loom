@@ -25,6 +25,9 @@ object SecurityManager {
     /** Private diary entries stay unlocked until the app goes to the background (MainActivity.onStop). */
     @Volatile var diaryUnlocked = false
 
+    /** Same for private spaces. */
+    @Volatile var spacesUnlocked = false
+
     private tailrec fun Context.getActivity(): FragmentActivity? = when (this) {
         is FragmentActivity -> this
         is ContextWrapper -> baseContext.getActivity()

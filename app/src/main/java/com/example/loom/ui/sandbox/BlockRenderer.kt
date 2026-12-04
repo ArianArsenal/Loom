@@ -218,7 +218,7 @@ fun BlockRenderer(
                 if (isDeletion) {
                     val remainder = newText.replace(ZWSP, "")
 
-                    if (block.type == BlockType.CARD || block.type == BlockType.TIMELINE) {
+                    if (block.type in listOf(BlockType.CARD, BlockType.TIMELINE, BlockType.IMAGE, BlockType.AUDIO, BlockType.FILE, BlockType.SPACE, BlockType.LINK, BlockType.PROGRESS, BlockType.MATH, BlockType.VIDEO, BlockType.KANBAN, BlockType.SKETCH, BlockType.GALLERY)) {
                         val safeText = ZWSP + remainder
                         textState = newTextState.copy(annotatedString = buildAnnotated(safeText, newFormats), selection = TextRange(1.coerceAtMost(safeText.length)))
                         onUpdate(currentBlock.copy(content = safeText, textFormats = newFormats))
@@ -231,12 +231,6 @@ fun BlockRenderer(
                             selection = TextRange(1)
                         )
                         onUpdate(currentBlock.copy(type = BlockType.TEXT, content = ZWSP + remainder, textFormats = newFormats))
-                        return@handleTextChange
-                    }
-
-                    if (block.type in listOf(BlockType.IMAGE, BlockType.AUDIO, BlockType.FILE, BlockType.SPACE, BlockType.LINK, BlockType.PROGRESS, BlockType.MATH, BlockType.VIDEO, BlockType.KANBAN, BlockType.SKETCH, BlockType.GALLERY) && remainder.isEmpty()) {
-                        onDeleteBlock("", true)
-                        keyboardController?.show()
                         return@handleTextChange
                     }
 
@@ -267,6 +261,10 @@ fun BlockRenderer(
                 val currentLine = parts[0]
                 val nextContent = ZWSP + (parts.getOrNull(1) ?: "")
 
+                if (isWidgetMode && block.type == BlockType.CARD) {
+                    isProcessingEnter = false
+                    return@handleTextChange
+                }
                 if (currentLine.isEmpty() && block.type != BlockType.TEXT && block.type != BlockType.TOGGLE && block.type != BlockType.CARD) {
                     textState = newTextState.copy(text = ZWSP, selection = TextRange(1))
                     onUpdate(currentBlock.copy(type = BlockType.TEXT, content = ZWSP, textFormats = emptyList()))
@@ -467,7 +465,7 @@ fun BlockRenderer(
                                         imageVector = if (block.isChecked) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(22.dp).padding(end = 8.dp).clickable { onUpdate(currentBlock.copy(isChecked = !block.isChecked)) }
+                                        modifier = Modifier.size(22.dp).padding(end = 8.dp).clickable(enabled = !isReadOnly) { onUpdate(currentBlock.copy(isChecked = !currentBlock.isChecked)) }
                                     )
                                 }
                                 BlockType.CALLOUT -> {
@@ -581,8 +579,8 @@ fun BlockRenderer(
                                                         onUpdate(currentBlock.copy(children = newChildren))
                                                         onFocusRequest(prevId)
                                                         try { focusRequesters[prevId]?.requestFocus() } catch(_:Exception){}
-                                                    } else {
-                                                        newChildren.removeAt(safeIndex - 1)
+                                                    } else if (remainder.isEmpty()) {
+                                                        newChildren.removeAt(safeIndex)
                                                         onUpdate(currentBlock.copy(children = newChildren))
                                                     }
                                                 } else if (safeIndex == 0) {
@@ -610,10 +608,13 @@ fun BlockRenderer(
                     }
                 }
             } else {
+                // Locked cards: whatever a block offers, nothing it does may change or delete it
+                val onUpdate: (SandboxBlock) -> Unit = if (isReadOnly) { _ -> } else onUpdate
+                val onDeleteBlock: (String, Boolean) -> Unit = if (isReadOnly) { _, _ -> } else onDeleteBlock
                 when (block.type) {
                     BlockType.CALENDAR -> CalendarBlockRenderer(currentBlock, onUpdate, onDeleteBlock)
-                    BlockType.SKETCH -> SketchBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock)
-                    BlockType.KANBAN -> KanbanBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock)
+                    BlockType.SKETCH -> SketchBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock, isReadOnly)
+                    BlockType.KANBAN -> KanbanBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock, isReadOnly)
                     BlockType.TABLE -> TableBlockRenderer(currentBlock, recentTableColors, onUpdate, onDeleteBlock)
                     BlockType.DATABASE -> DatabaseBlockRenderer(currentBlock, allSpaces, currentSpaceId, onNavigateToSpace, onUpdate, onDeleteBlock)
                     BlockType.TIMELINE -> TimelineBlockRenderer(currentBlock, allSpaces, currentSpaceId, recentTableColors, focusRequesters, onUpdate, onDeleteBlock)

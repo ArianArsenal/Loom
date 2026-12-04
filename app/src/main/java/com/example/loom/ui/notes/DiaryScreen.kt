@@ -94,12 +94,20 @@ fun DiaryScreen(viewModel: DiaryViewModel = hiltViewModel(), openDate: LocalDate
     }
 }
 
-/** Fingerprint first, then the app PIN; an unlock lasts until the app goes to the background. */
-class PrivateUnlocker {
+/**
+ * Fingerprint first, then the app PIN; an unlock lasts until the app goes to the background.
+ * [noun] is what is being unlocked ("entry", "space"); [markUnlocked] remembers it for the session.
+ */
+class PrivateUnlocker(
+    val noun: String = "entry",
+    private val markUnlocked: () -> Unit = { SecurityManager.diaryUnlocked = true }
+) {
     var pending by mutableStateOf<(() -> Unit)?>(null)
     var showPin by mutableStateOf(false)
     var showNoSecurity by mutableStateOf(false)
     private var busy = false
+
+    fun markUnlockedNow() = markUnlocked()
 
     fun request(context: android.content.Context, scope: CoroutineScope, biometricEnabled: Boolean, onUnlocked: () -> Unit) {
         if (busy) return
@@ -111,8 +119,8 @@ class PrivateUnlocker {
             hasBio -> scope.launch {
                 delay(100)
                 SecurityManager.authenticate(
-                    context = context, title = "Unlock private entry",
-                    onSuccess = { SecurityManager.diaryUnlocked = true; busy = false; onUnlocked() },
+                    context = context, title = "Unlock private $noun",
+                    onSuccess = { markUnlocked(); busy = false; onUnlocked() },
                     // Cancelled or "Use App PIN": the PIN when there is one, otherwise just stay locked
                     onFallback = { busy = false; if (hasPin) { pending = onUnlocked; showPin = true } }
                 )
@@ -131,7 +139,7 @@ fun PrivateUnlockDialogs(unlocker: PrivateUnlocker) {
         AlertDialog(
             onDismissRequest = { unlocker.showNoSecurity = false },
             title = { DialogTitle("Set up a lock first") },
-            text = { Text("This entry is private, but there's no App PIN or fingerprint unlock yet. Set one up in Settings → Security.") },
+            text = { Text("This ${unlocker.noun} is private, but there's no App PIN or fingerprint unlock yet. Set one up in Settings → Security.") },
             confirmButton = { DialogButton(onClick = { unlocker.showNoSecurity = false }) { Text("OK") } }
         )
     }
@@ -141,7 +149,7 @@ fun PrivateUnlockDialogs(unlocker: PrivateUnlocker) {
         fun close() { unlocker.showPin = false; unlocker.pending = null; pin = ""; error = null }
         AlertDialog(
             onDismissRequest = { close() },
-            title = { DialogTitle("Private entry") },
+            title = { DialogTitle("Private ${unlocker.noun}") },
             text = {
                 Column {
                     Text("Enter your App PIN to unlock.", style = MaterialTheme.typography.bodyMedium)
@@ -161,7 +169,7 @@ fun PrivateUnlockDialogs(unlocker: PrivateUnlocker) {
                         when {
                             wait > 0 -> error = "Too many tries. Try again in ${(wait + 999) / 1000} s."
                             SecurityManager.verifyPin(context, pin) -> {
-                                SecurityManager.diaryUnlocked = true
+                                unlocker.markUnlockedNow()
                                 val then = unlocker.pending
                                 close()
                                 then?.invoke()

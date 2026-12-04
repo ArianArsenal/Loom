@@ -13,9 +13,12 @@ interface SandboxDao {
     @Query("SELECT * FROM notion_spaces WHERE isDeleted = 0")
     fun getActiveSpaces(): Flow<List<SpaceWithBlocks>>
 
-    @Transaction
-    @Query("SELECT * FROM notion_spaces WHERE isDeleted = 1")
-    fun getTrashedSpaces(): Flow<List<SpaceWithBlocks>>
+    /** Trash list: rows only, the blocks aren't shown there. */
+    @Query("SELECT * FROM notion_spaces WHERE isDeleted = 1 ORDER BY deletedAt DESC")
+    fun getTrashedSpaces(): Flow<List<NotionSpaceEntity>>
+
+    @Query("UPDATE notion_spaces SET isDeleted = :deleted, deletedAt = :deletedAt WHERE id = :spaceId")
+    suspend fun setDeleted(spaceId: String, deleted: Boolean, deletedAt: Long)
 
     @Transaction
     @Query("SELECT * FROM notion_spaces")
@@ -94,6 +97,19 @@ interface SandboxDao {
 
     @Query("DELETE FROM notion_spaces")
     suspend fun wipeAllSpaces()
+
+    @Query("UPDATE notion_spaces SET isPinned = :pinned WHERE id = :spaceId")
+    suspend fun setPinned(spaceId: String, pinned: Boolean)
+
+    @Query("UPDATE notion_spaces SET tagsJson = :tagsJson WHERE id = :spaceId")
+    suspend fun setTags(spaceId: String, tagsJson: String)
+
+    /** Trashed spaces deleted before [before]; their blocks go with them (cascade). */
+    @Query("SELECT id FROM notion_spaces WHERE isDeleted = 1 AND deletedAt > 0 AND deletedAt < :before")
+    suspend fun expiredTrash(before: Long): List<String>
+
+    @Query("DELETE FROM notion_spaces WHERE id IN (:ids)")
+    suspend fun deleteSpaces(ids: List<String>)
 
     @Query("UPDATE notion_spaces SET updatedAt = :updatedAt WHERE id = :spaceId")
     suspend fun touchSpace(spaceId: String, updatedAt: Long)

@@ -68,7 +68,7 @@ class BackupManager @Inject constructor(
                 id = space.id, title = space.title, icon = space.icon, bannerUrl = space.bannerUrl,
                 updatedAt = space.updatedAt, isPinned = space.isPinned,
                 tagsJson = Json.encodeToString(space.tags),
-                isPrivate = space.isPrivate, isDeleted = space.isDeleted,
+                isPrivate = space.isPrivate, isDeleted = space.isDeleted, deletedAt = space.deletedAt,
                 blocks = space.blocks
             )
         }

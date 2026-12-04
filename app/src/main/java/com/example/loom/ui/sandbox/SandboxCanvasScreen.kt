@@ -77,7 +77,8 @@ fun NotionCanvasScreen(
     onNavigateToSpace: (String) -> Unit,
     onCreateLinkedSpace: () -> String,
     onSave: (SandboxSpace) -> Unit,
-    backlinks: List<SandboxSpace> = emptyList()
+    backlinks: List<SandboxSpace> = emptyList(),
+    canLock: Boolean = true
 ) {
     var title by remember { mutableStateOf(space.title) }
     var spaceIcon by remember { mutableStateOf(space.icon) }
@@ -127,14 +128,30 @@ fun NotionCanvasScreen(
     var showPasteMarkdownDialog by remember { mutableStateOf(false) }
     var pastedMarkdownText by remember { mutableStateOf("") }
 
+    val snackbarHostState = remember { SnackbarHostState() }
+    // Markdown waiting for "Replace this page?"
+    var pendingImport by remember { mutableStateOf<List<SandboxBlock>?>(null) }
+    fun replacePage(imported: List<SandboxBlock>) {
+        val previous = blocks.toList()
+        blocks.clear()
+        blocks.addAll(prepareBlocksForUI(imported.ifEmpty { listOf(SandboxBlock(content = ZWSP)) }))
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            if (snackbarHostState.showSnackbar("Page replaced", actionLabel = "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                blocks.clear()
+                blocks.addAll(previous)
+            }
+        }
+    }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
             try {
                 val text = context.contentResolver.openInputStream(it)?.use { stream -> InputStreamReader(stream).readText() } ?: return@let
-                val importedBlocks = parseMarkdownToBlocks(text)
-                blocks.clear()
-                blocks.addAll(importedBlocks)
-            } catch(_: Exception){} // --- FIX: Unused e ---
+                pendingImport = parseMarkdownToBlocks(text)
+            } catch (e: Exception) {
+                android.util.Log.e("Spaces", "Markdown import failed", e)
+                scope.launch { snackbarHostState.showSnackbar("Couldn't read that file") }
+            }
         }
     }
 
@@ -271,10 +288,19 @@ fun NotionCanvasScreen(
                             }
 
                             DropdownMenu(expanded = showSpaceMenu, onDismissRequest = { showSpaceMenu = false }) {
+                                // Locking needs an App PIN or fingerprint, or the space could never be opened again
                                 DropdownMenuItem(
-                                    text = { Text(if (isPrivate) "Unlock Space" else "Lock Space") },
+                                    text = {
+                                        Column {
+                                            Text(if (isPrivate) "Unlock Space" else "Lock Space")
+                                            if (!isPrivate && !canLock) Text("Set up a PIN in Settings first", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    },
                                     leadingIcon = { Icon(if (isPrivate) Icons.Default.LockOpen else Icons.Default.Lock, null) },
+                                    enabled = isPrivate || canLock,
                                     onClick = {
+                                        // This page is open, so it counts as unlocked for the session
+                                        if (!isPrivate) com.example.loom.util.SecurityManager.spacesUnlocked = true
                                         isPrivate = !isPrivate
                                         showSpaceMenu = false
                                     }
@@ -471,8 +497,10 @@ fun NotionCanvasScreen(
                                                 blocks.removeAt(safeIndex)
                                                 focusedBlockId = prevId
                                                 try { focusRequesters[prevId]?.requestFocus() } catch(_:Exception){} // --- FIX ---
-                                            } else {
-                                                blocks.removeAt(safeIndex - 1)
+                                            } else if (remainder.isEmpty()) {
+                                                blocks.removeAt(safeIndex)
+                                                focusedBlockId = null
+                                                focusManager.clearFocus()
                                             }
                                         } else if (safeIndex == 0 && blocks.size == 1) {
                                             blocks[0] = blocks[0].copy(type = BlockType.TEXT, content = "\u200B" + remainder)
@@ -516,6 +544,23 @@ fun NotionCanvasScreen(
                 }
             )
         }
+
+        Box(modifier = Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding()) {
+            com.example.loom.ui.home.components.LoomSnackbarHost(snackbarHostState)
+        }
+    }
+
+    pendingImport?.let { imported ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { com.example.loom.ui.home.components.DialogTitle("Replace this page?") },
+            text = { Text("The ${imported.size} imported blocks replace everything on this page. You can undo it right after.") },
+            confirmButton = {
+                com.example.loom.ui.home.components.DialogActions(onCancel = { pendingImport = null }) {
+                    com.example.loom.ui.home.components.DialogButton(onClick = { pendingImport = null; replacePage(imported) }) { Text("Replace") }
+                }
+            }
+        )
     }
 
     if (showPasteMarkdownDialog) {
@@ -533,9 +578,7 @@ fun NotionCanvasScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (pastedMarkdownText.isNotBlank()) {
-                        val importedBlocks = parseMarkdownToBlocks(pastedMarkdownText)
-                        blocks.clear()
-                        blocks.addAll(importedBlocks)
+                        pendingImport = parseMarkdownToBlocks(pastedMarkdownText)
                     }
                     pastedMarkdownText = ""
                     showPasteMarkdownDialog = false
@@ -567,9 +610,11 @@ fun NotionCanvasScreen(
             confirmButton = {
                 Button(onClick = {
                     if (templateNameInput.isNotBlank()) {
-                        com.example.loom.util.TemplateManager.saveCustomTemplate(context, templateNameInput, spaceIcon, blocks)
+                        com.example.loom.util.TemplateManager.saveCustomTemplate(context, templateNameInput.trim(), spaceIcon, cleanBlocksForDB(blocks.toList()))
+                        val saved = templateNameInput.trim()
                         showSaveTemplateDialog = false
                         templateNameInput = ""
+                        scope.launch { snackbarHostState.showSnackbar("Layout \"$saved\" saved") }
                     }
                 }) { Text("Save Template") }
             },

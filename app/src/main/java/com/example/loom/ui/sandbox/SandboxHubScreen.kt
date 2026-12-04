@@ -40,7 +40,16 @@ import com.example.loom.data.models.SandboxBlock
 import com.example.loom.data.models.SandboxSpace
 import com.example.loom.util.SpaceTemplate
 import com.example.loom.util.TemplateManager
+import androidx.activity.compose.BackHandler
+import com.example.loom.ui.home.components.DialogActions
+import com.example.loom.ui.home.components.DialogButton
+import com.example.loom.ui.home.components.DialogTitle
+import com.example.loom.ui.home.components.LoomSnackbarHost
 import com.google.gson.Gson
+import com.example.loom.ui.notes.JournalMerge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.google.gson.reflect.TypeToken
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -66,7 +75,8 @@ private val globalGson = Gson()
 fun SandboxHubScreen(
     viewModel: SandboxViewModel,
     allSpaces: List<SandboxSpace>,
-    onNavigateToSpace: (String) -> Unit
+    onNavigateToSpace: (String) -> Unit,
+    onUnlock: (SandboxSpace, () -> Unit) -> Unit = { _, action -> action() }
 ) {
     var editingTagsForSpace by remember { mutableStateOf<SandboxSpace?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -83,24 +93,38 @@ fun SandboxHubScreen(
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // Deleting for good always asks first; moving to the trash can be undone
+    var confirmDeleteSpace by remember { mutableStateOf<SandboxSpace?>(null) }
+    var confirmDeleteLayout by remember { mutableStateOf<SpaceTemplate?>(null) }
+    var confirmEmptyTrash by remember { mutableStateOf(false) }
+    val trashWithUndo: (SandboxSpace) -> Unit = { space ->
+        viewModel.moveToTrash(space.id)
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                "\"${space.title.ifBlank { "Untitled Space" }}\" moved to trash", actionLabel = "Undo", duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) viewModel.restoreSpace(space.id)
+        }
+    }
+
+    BackHandler(enabled = showingTrash) { showingTrash = false }
 
     val trashedAppTemplates = remember(showingTrash, templateTrashTrigger) { TemplateManager.getTrashedAppTemplates(context) }
     val trashedCustomTemplates = remember(showingTrash, templateTrashTrigger) { TemplateManager.getTrashedCustomTemplates(context) }
     val allTrashedTemplates = trashedAppTemplates + trashedCustomTemplates
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { LoomSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(if (showingTrash) "Trash" else "My Spaces", fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, letterSpacing = (-0.5).sp) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 actions = {
                     if (showingTrash && (trashedSpaces.isNotEmpty() || allTrashedTemplates.isNotEmpty())) {
-                        TextButton(onClick = {
-                            viewModel.emptyTrash()
-                            TemplateManager.emptyTemplateTrash(context)
-                            templateTrashTrigger++
-                        }) {
+                        TextButton(onClick = { confirmEmptyTrash = true }) {
                             Text("Empty", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -172,10 +196,20 @@ fun SandboxHubScreen(
                     }
                 }
 
-                val filteredSpaces = remember(allSpaces, searchQuery, selectedTag) {
+                val searchIndex by produceState(emptyMap<String, String>(), allSpaces) {
+                    value = withContext(Dispatchers.Default) {
+                        allSpaces.associate { space ->
+                            space.id to JournalMerge.normalize(buildString {
+                                append(space.title)
+                                if (!space.isPrivate) space.blocks.forEach { appendSearchText(it) }
+                            })
+                        }
+                    }
+                }
+                val filteredSpaces = remember(allSpaces, searchIndex, searchQuery, selectedTag) {
+                    val query = JournalMerge.normalize(searchQuery.trim())
                     allSpaces.filter { space ->
-                        val matchesSearch = space.title.contains(searchQuery, ignoreCase = true) ||
-                                space.blocks.any { it.containsText(searchQuery) }
+                        val matchesSearch = query.isEmpty() || (searchIndex[space.id] ?: JournalMerge.normalize(space.title)).contains(query)
                         val matchesTag = selectedTag == null || space.tags.contains(selectedTag)
                         matchesSearch && matchesTag
                     }.sortedWith(compareByDescending<SandboxSpace> { it.isPinned }.thenByDescending { it.updatedAt })
@@ -195,7 +229,7 @@ fun SandboxHubScreen(
                             val dismissState = rememberSwipeToDismissBoxState(
                                 confirmValueChange = {
                                     if (it == SwipeToDismissBoxValue.EndToStart) {
-                                        viewModel.moveToTrash(space)
+                                        trashWithUndo(space)
                                         true
                                     } else false
                                 }
@@ -215,7 +249,6 @@ fun SandboxHubScreen(
                             ) {
                                 ElevatedCard(
                                     modifier = Modifier.fillMaxWidth().clickable {
-                                        viewModel.touchSpace(space.id)
                                         onNavigateToSpace(space.id)
                                     },
                                     shape = RoundedCornerShape(20.dp),
@@ -294,7 +327,7 @@ fun SandboxHubScreen(
                                                 DropdownMenuItem(
                                                     text = { Text(if (space.isPinned) "Unpin Space" else "Pin Space") },
                                                     onClick = {
-                                                        viewModel.saveSpace(space.copy(isPinned = !space.isPinned, updatedAt = System.currentTimeMillis()))
+                                                        viewModel.setPinned(space.id, !space.isPinned)
                                                         showSpaceMenu = false
                                                     }
                                                 )
@@ -310,8 +343,8 @@ fun SandboxHubScreen(
                                                     text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
                                                     leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
                                                     onClick = {
-                                                        viewModel.moveToTrash(space)
                                                         showSpaceMenu = false
+                                                        trashWithUndo(space)
                                                     }
                                                 )
                                             }
@@ -339,10 +372,8 @@ fun SandboxHubScreen(
                         items(trashedSpaces, key = { it.id }) { space ->
                             val dismissState = rememberSwipeToDismissBoxState(
                                 confirmValueChange = {
-                                    if (it == SwipeToDismissBoxValue.EndToStart) {
-                                        viewModel.permanentlyDeleteSpace(space)
-                                        true
-                                    } else false
+                                    if (it == SwipeToDismissBoxValue.EndToStart) confirmDeleteSpace = space
+                                    false
                                 }
                             )
 
@@ -405,7 +436,7 @@ fun SandboxHubScreen(
                                                     text = { Text("Restore Space") },
                                                     leadingIcon = { Icon(Icons.Default.Restore, null) },
                                                     onClick = {
-                                                        viewModel.restoreSpace(space)
+                                                        viewModel.restoreSpace(space.id)
                                                         showTrashMenu = false
                                                     }
                                                 )
@@ -414,7 +445,7 @@ fun SandboxHubScreen(
                                                     text = { Text("Delete Permanently", color = MaterialTheme.colorScheme.error) },
                                                     leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
                                                     onClick = {
-                                                        viewModel.permanentlyDeleteSpace(space)
+                                                        confirmDeleteSpace = space
                                                         showTrashMenu = false
                                                     }
                                                 )
@@ -437,15 +468,8 @@ fun SandboxHubScreen(
                             items(allTrashedTemplates, key = { "trash_tpl_" + it.id }) { template ->
                                 val dismissState = rememberSwipeToDismissBoxState(
                                     confirmValueChange = {
-                                        if (it == SwipeToDismissBoxValue.EndToStart) {
-                                            if (template.isAppDefault) {
-                                                TemplateManager.permanentlyDeleteAppTemplate(context, template.id)
-                                            } else {
-                                                TemplateManager.permanentlyDeleteCustomTemplate(context, template.name)
-                                            }
-                                            templateTrashTrigger++
-                                            true
-                                        } else false
+                                        if (it == SwipeToDismissBoxValue.EndToStart) confirmDeleteLayout = template
+                                        false
                                     }
                                 )
 
@@ -514,12 +538,7 @@ fun SandboxHubScreen(
                                                         text = { Text("Delete Permanently", color = MaterialTheme.colorScheme.error) },
                                                         leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
                                                         onClick = {
-                                                            if (template.isAppDefault) {
-                                                                TemplateManager.permanentlyDeleteAppTemplate(context, template.id)
-                                                            } else {
-                                                                TemplateManager.permanentlyDeleteCustomTemplate(context, template.name)
-                                                            }
-                                                            templateTrashTrigger++
+                                                            confirmDeleteLayout = template
                                                             showTrashMenu = false
                                                         }
                                                     )
@@ -536,23 +555,73 @@ fun SandboxHubScreen(
         }
     }
 
-    if (editingTagsForSpace != null) {
+    editingTagsForSpace?.let { editing ->
         val globalTags = allSpaces.flatMap { it.tags }.distinct().sorted()
 
         EditSpaceTagsDialog(
-            space = editingTagsForSpace!!,
+            space = editing,
             allExistingTags = globalTags,
             onDismiss = { editingTagsForSpace = null },
             onSave = { updatedTags ->
-                viewModel.saveSpace(editingTagsForSpace!!.copy(tags = updatedTags, updatedAt = System.currentTimeMillis()))
+                viewModel.setTags(editing.id, updatedTags)
                 editingTagsForSpace = null
             },
             onDeleteGlobalTag = { tagToDelete ->
                 allSpaces.forEach { sp ->
-                    if (sp.tags.contains(tagToDelete)) {
-                        viewModel.saveSpace(sp.copy(tags = sp.tags.filter { it != tagToDelete }))
-                    }
+                    if (sp.tags.contains(tagToDelete)) viewModel.setTags(sp.id, sp.tags.filter { it != tagToDelete })
                 }
+            }
+        )
+    }
+
+    confirmDeleteSpace?.let { space ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteSpace = null },
+            title = { DialogTitle("Delete for good?") },
+            text = { Text("\"${space.title.ifBlank { "Untitled Space" }}\" and everything in it will be deleted. This can't be undone.") },
+            confirmButton = {
+                DialogActions(
+                    onCancel = { confirmDeleteSpace = null },
+                    confirm = { DialogButton(onClick = { viewModel.permanentlyDeleteSpace(space); confirmDeleteSpace = null }, destructive = true) { Text("Delete") } }
+                )
+            }
+        )
+    }
+
+    confirmDeleteLayout?.let { template ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteLayout = null },
+            title = { DialogTitle("Delete layout for good?") },
+            text = { Text("The \"${template.name}\" layout will be deleted. This can't be undone.") },
+            confirmButton = {
+                DialogActions(
+                    onCancel = { confirmDeleteLayout = null },
+                    confirm = { DialogButton(onClick = {
+                        if (template.isAppDefault) TemplateManager.permanentlyDeleteAppTemplate(context, template.id)
+                        else TemplateManager.permanentlyDeleteCustomTemplate(context, template.name)
+                        templateTrashTrigger++
+                        confirmDeleteLayout = null
+                    }, destructive = true) { Text("Delete") } }
+                )
+            }
+        )
+    }
+
+    if (confirmEmptyTrash) {
+        AlertDialog(
+            onDismissRequest = { confirmEmptyTrash = false },
+            title = { DialogTitle("Empty the trash?") },
+            text = { Text("Everything in the trash (${trashedSpaces.size + allTrashedTemplates.size} items) will be deleted. This can't be undone.") },
+            confirmButton = {
+                DialogActions(
+                    onCancel = { confirmEmptyTrash = false },
+                    confirm = { DialogButton(onClick = {
+                        viewModel.emptyTrash()
+                        TemplateManager.emptyTemplateTrash(context)
+                        templateTrashTrigger++
+                        confirmEmptyTrash = false
+                    }, destructive = true) { Text("Empty trash") } }
+                )
             }
         )
     }
@@ -577,8 +646,8 @@ fun SandboxHubScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        showCloneSaveDialog = space
                                         showCloneSelectDialog = false
+                                        onUnlock(space) { showCloneSaveDialog = space }
                                     }
                                     .clip(RoundedCornerShape(12.dp)),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -838,6 +907,8 @@ fun SandboxHubScreen(
     }
 }
 
-/** Search a block and everything nested inside it (toggles, cards, ...). */
-private fun SandboxBlock.containsText(query: String): Boolean =
-    content.contains(query, ignoreCase = true) || children.any { it.containsText(query) }
+/** Text of a block and everything nested inside it (toggles, cards, ...), for the hub search. */
+private fun StringBuilder.appendSearchText(block: SandboxBlock) {
+    append('\n').append(block.content)
+    block.children.forEach { appendSearchText(it) }
+}

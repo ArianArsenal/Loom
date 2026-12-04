@@ -34,7 +34,7 @@ import com.example.loom.ui.sandbox.BlockRenderer
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CardBlockRenderer(
-    currentBlock: SandboxBlock,
+    card: SandboxBlock,
     textState: TextFieldValue,
     handleTextChange: (TextFieldValue) -> Unit,
     modifier: Modifier,
@@ -56,6 +56,7 @@ fun CardBlockRenderer(
     onDeleteBlock: (String, Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val currentBlock by rememberUpdatedState(card)
 
     // --- FIX: Added Deletion Confirmation Dialog ---
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }

@@ -188,6 +188,13 @@ fun VideoBlockRenderer(
     }
 }
 
+/** Recordings cut short by the block leaving the screen, waiting to be attached to their block. */
+private object FinishedRecordings {
+    private val urls = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun put(blockId: String, url: String) { urls[blockId] = url }
+    fun take(blockId: String): String? = urls.remove(blockId)
+}
+
 @Composable
 fun AudioBlockRenderer(
     block: SandboxBlock,
@@ -251,6 +258,10 @@ fun AudioBlockRenderer(
         }
 
         if (block.url.isEmpty()) {
+            // A recording stopped because the page closed or the phone turned is picked up here
+            LaunchedEffect(block.id) {
+                FinishedRecordings.take(block.id)?.let { onUpdate(block.copy(url = it)) }
+            }
             var isRecording by remember { mutableStateOf(false) }
             var recorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
             var recordingFile by remember { mutableStateOf<File?>(null) }
@@ -284,7 +295,13 @@ fun AudioBlockRenderer(
             ) { granted -> if (granted) startRecording() }
 
             DisposableEffect(Unit) {
-                onDispose { try { recorder?.stop() } catch (_: Exception) {}; recorder?.release() }
+                onDispose {
+                    // Keep what was recorded so far instead of dropping it with the screen
+                    val wasRecording = recorder != null
+                    val stopped = try { recorder?.stop(); true } catch (_: Exception) { false }
+                    recorder?.release()
+                    recordingFile?.let { file -> if (wasRecording && stopped) FinishedRecordings.put(block.id, Uri.fromFile(file).toString()) else if (wasRecording) file.delete() }
+                }
             }
 
             Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -294,6 +311,7 @@ fun AudioBlockRenderer(
                         recorder = null
                         isRecording = false
                         recordingFile?.let { onUpdate(block.copy(url = Uri.fromFile(it).toString())) }
+                        recordingFile = null
                     }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Stop Recording") }
                 } else {
                     Button(onClick = {
@@ -310,12 +328,13 @@ fun AudioBlockRenderer(
             var duration by remember { mutableIntStateOf(0) }
             var playbackSpeed by remember { mutableFloatStateOf(1f) }
             val mediaPlayer = remember(block.url) { MediaPlayer() }
+            var prepared by remember(block.url) { mutableStateOf(false) }
 
             DisposableEffect(block.url) {
                 try {
                     mediaPlayer.setDataSource(context, block.url.toUri())
-                    mediaPlayer.prepare()
-                    duration = mediaPlayer.duration
+                    mediaPlayer.setOnPreparedListener { prepared = true; duration = it.duration }
+                    mediaPlayer.prepareAsync()
                 } catch (_: Exception) {}
                 onDispose {
                     try {
@@ -351,6 +370,7 @@ fun AudioBlockRenderer(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
+                            enabled = prepared,
                             onClick = {
                                 try {
                                     if (isPlaying) {
@@ -368,17 +388,19 @@ fun AudioBlockRenderer(
                                 } catch (_: Exception) { isPlaying = false }
                             },
                             modifier = Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
-                        ) { Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                        ) { Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(20.dp)) }
 
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(String.format(Locale.US, "%02d:%02d", currentPosition / 1000 / 60, currentPosition / 1000 % 60), style = MaterialTheme.typography.labelSmall)
                         Slider(
                             value = if (progress.isNaN()) 0f else progress,
                             onValueChange = {
-                                progress = it
-                                val seekTo = (it * duration).toInt()
-                                mediaPlayer.seekTo(seekTo)
-                                currentPosition = seekTo
+                                if (prepared) {
+                                    progress = it
+                                    val seekTo = (it * duration).toInt()
+                                    mediaPlayer.seekTo(seekTo)
+                                    currentPosition = seekTo
+                                }
                             },
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
                         )
