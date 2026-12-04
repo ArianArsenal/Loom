@@ -24,6 +24,14 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material3.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,7 +93,9 @@ fun SandboxHubScreen(
     viewModel: SandboxViewModel,
     allSpaces: List<SandboxSpace>,
     onNavigateToSpace: (String) -> Unit,
-    onUnlock: (SandboxSpace, () -> Unit) -> Unit = { _, action -> action() }
+    onUnlock: (SandboxSpace, () -> Unit) -> Unit = { _, action -> action() },
+    justTrashed: SandboxSpace? = null,
+    onJustTrashedShown: () -> Unit = {}
 ) {
     var editingTagsForSpace by remember { mutableStateOf<SandboxSpace?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -122,6 +132,24 @@ fun SandboxHubScreen(
 
     BackHandler(enabled = showingTrash) { showingTrash = false }
 
+    // Moved to the trash from inside the page: Undo here
+    LaunchedEffect(justTrashed) {
+        val space = justTrashed ?: return@LaunchedEffect
+        onJustTrashedShown()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result = snackbarHostState.showSnackbar(
+            "\"${space.title.ifBlank { "Untitled Space" }}\" moved to trash", actionLabel = "Undo", duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.restoreSpace(space.id)
+    }
+
+    // Sort order and list/grid are remembered; search and tag survive opening the trash
+    val hubPrefs = remember { context.getSharedPreferences("spaces_hub", android.content.Context.MODE_PRIVATE) }
+    var sortMode by remember { mutableStateOf(hubPrefs.getString("sort", "EDITED") ?: "EDITED") }
+    var gridView by remember { mutableStateOf(hubPrefs.getBoolean("grid", false)) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
+
     val trashedAppTemplates = remember(showingTrash, templateTrashTrigger) { TemplateManager.getTrashedAppTemplates(context) }
     val trashedCustomTemplates = remember(showingTrash, templateTrashTrigger) { TemplateManager.getTrashedCustomTemplates(context) }
     val allTrashedTemplates = trashedAppTemplates + trashedCustomTemplates
@@ -136,6 +164,24 @@ fun SandboxHubScreen(
                     if (showingTrash && (trashedSpaces.isNotEmpty() || allTrashedTemplates.isNotEmpty())) {
                         TextButton(onClick = { confirmEmptyTrash = true }) {
                             Text("Empty", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (!showingTrash) {
+                        var showSort by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { showSort = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort") }
+                            DropdownMenu(expanded = showSort, onDismissRequest = { showSort = false }) {
+                                listOf("EDITED" to "Last edited", "OLDEST" to "Oldest edited", "TITLE" to "Title A–Z").forEach { (mode, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        trailingIcon = { if (sortMode == mode) Icon(Icons.Default.Check, null) },
+                                        onClick = { sortMode = mode; hubPrefs.edit().putString("sort", mode).apply(); showSort = false }
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(onClick = { gridView = !gridView; hubPrefs.edit().putBoolean("grid", gridView).apply() }) {
+                            Icon(if (gridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView, if (gridView) "Show as list" else "Show as grid")
                         }
                     }
                     IconButton(onClick = { showingTrash = !showingTrash }) {
@@ -159,7 +205,6 @@ fun SandboxHubScreen(
         Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
 
             if (!showingTrash) {
-                var searchQuery by remember { mutableStateOf("") }
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -172,7 +217,6 @@ fun SandboxHubScreen(
                 )
 
                 val allTags = remember(allSpaces) { allSpaces.flatMap { it.tags }.distinct().sorted() }
-                var selectedTag by remember { mutableStateOf<String?>(null) }
 
                 if (allTags.isNotEmpty()) {
                     LazyRow(
@@ -222,12 +266,39 @@ fun SandboxHubScreen(
                         val matchesSearch = query.isEmpty() || (searchIndex[space.id] ?: JournalMerge.normalize(space.title)).contains(query)
                         val matchesTag = selectedTag == null || space.tags.contains(selectedTag)
                         matchesSearch && matchesTag
-                    }.sortedWith(compareByDescending<SandboxSpace> { it.isPinned }.thenByDescending { it.updatedAt })
+                    }.sortedWith(
+                        compareByDescending<SandboxSpace> { it.isPinned }.then(
+                            when (sortMode) {
+                                "OLDEST" -> compareBy { it.updatedAt }
+                                "TITLE" -> compareBy<SandboxSpace, String>(String.CASE_INSENSITIVE_ORDER) { it.title.ifBlank { "Untitled Space" } }
+                                else -> compareByDescending { it.updatedAt }
+                            }
+                        )
+                    )
                 }
+                val filtersOn = searchQuery.isNotBlank() || selectedTag != null
 
                 if (filteredSpaces.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(if (searchQuery.isNotEmpty()) "No matching spaces found." else "No spaces yet. Create your first workspace!", color = Color.Gray)
+                        Text(if (filtersOn || allSpaces.isNotEmpty()) "No spaces match." else "No spaces yet. Create your first workspace!", color = Color.Gray)
+                    }
+                } else if (gridView) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp)
+                    ) {
+                        gridItems(filteredSpaces, key = { it.id }) { space ->
+                            SpaceGridCard(
+                                space = space, jalali = dates.jalali,
+                                onClick = { onNavigateToSpace(space.id) },
+                                onTogglePin = { viewModel.setPinned(space.id, !space.isPinned) },
+                                onEditTags = { editingTagsForSpace = space },
+                                onTrash = { trashWithUndo(space) }
+                            )
+                        }
                     }
                 } else {
                     LazyColumn(
@@ -376,7 +447,13 @@ fun SandboxHubScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        item { Spacer(modifier = Modifier.height(4.dp)) }
+                        item {
+                            Text(
+                                "Spaces in the trash are deleted for good after $TRASH_DAYS days.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                            )
+                        }
 
                         // 1. SHOW TRASHED SPACES
                         items(trashedSpaces, key = { it.id }) { space ->
@@ -914,6 +991,55 @@ fun SandboxHubScreen(
                 }) { Text("Cancel") }
             }
         )
+    }
+}
+
+/** Compact card for the grid view: icon, title, date and the same menu as the list. */
+@Composable
+@Suppress("DiscouragedApi")
+private fun SpaceGridCard(space: SandboxSpace, jalali: Boolean, onClick: () -> Unit, onTogglePin: () -> Unit, onEditTags: () -> Unit, onTrash: () -> Unit) {
+    val context = LocalContext.current
+    var showMenu by remember { mutableStateOf(false) }
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val iconParts = space.icon.split("|")
+                Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    if (iconParts.size == 2) {
+                        val tint = try { Color(iconParts[1].toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.onSurface }
+                        val resId = remember(iconParts[0]) { context.resources.getIdentifier(iconParts[0], "drawable", context.packageName) }
+                        if (resId != 0) Icon(painterResource(resId), null, tint = tint, modifier = Modifier.size(26.dp)) else Text("❓", fontSize = 22.sp)
+                    } else Text(space.icon.ifEmpty { "📄" }, fontSize = 26.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                if (space.isPinned) Icon(Icons.Default.PushPin, "Pinned", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                if (space.isPrivate) Icon(Icons.Default.Lock, "Private", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                Box {
+                    IconButton(onClick = { showMenu = true }) { Icon(Icons.Default.MoreVert, "Options", tint = Color.Gray) }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(text = { Text(if (space.isPinned) "Unpin Space" else "Pin Space") }, onClick = { showMenu = false; onTogglePin() })
+                        DropdownMenuItem(text = { Text("Edit Tags") }, onClick = { showMenu = false; onEditTags() })
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { showMenu = false; onTrash() }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                space.title.ifBlank { "Untitled Space" }, style = MaterialTheme.typography.titleMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content),
+                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, minLines = 2
+            )
+            Text(spaceDateLabel(space.updatedAt, jalali, withTime = false), color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        }
     }
 }
 

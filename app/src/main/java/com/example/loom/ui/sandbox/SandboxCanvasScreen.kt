@@ -25,6 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -80,7 +83,10 @@ fun NotionCanvasScreen(
     onCreateLinkedSpace: () -> String,
     onSave: (SandboxSpace) -> Unit,
     backlinks: List<SandboxSpace> = emptyList(),
-    canLock: Boolean = true
+    canLock: Boolean = true,
+    onTogglePin: () -> Unit = {},
+    onDuplicatePage: () -> Unit = {},
+    onTrashPage: () -> Unit = {}
 ) {
     var title by remember { mutableStateOf(space.title) }
     var spaceIcon by remember { mutableStateOf(space.icon) }
@@ -348,6 +354,34 @@ fun NotionCanvasScreen(
                                         showSpaceMenu = false
                                     }
                                 )
+                                // Page actions
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(if (space.isPinned) "Unpin Space" else "Pin Space") },
+                                    leadingIcon = { Icon(Icons.Default.PushPin, null) },
+                                    onClick = { showSpaceMenu = false; onTogglePin() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Duplicate Space") },
+                                    leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                    onClick = { showSpaceMenu = false; onDuplicatePage() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = { showSpaceMenu = false; onTrashPage() }
+                                )
+                                HorizontalDivider()
+                                // Word count and when it was last changed
+                                val words = remember(showSpaceMenu) { countWords(blocks.toList()) }
+                                Text(
+                                    "$words words · edited ${com.example.loom.ui.home.components.formatClock(space.updatedAt).let { t ->
+                                        if (java.time.Instant.ofEpochMilli(space.updatedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate() == java.time.LocalDate.now()) t
+                                        else java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(space.updatedAt))
+                                    }}",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
                             }
                         }
                     }
@@ -401,7 +435,19 @@ fun NotionCanvasScreen(
 
                 BasicTextField(
                     value = title,
-                    onValueChange = { title = it },
+                    onValueChange = { value ->
+                        if (value.contains('\n')) {
+                            title = value.replace("\n", "")
+                            val first = blocks.firstOrNull()
+                            if (first != null && first.type in listOf(BlockType.TEXT, BlockType.HEADING, BlockType.HEADING_2, BlockType.HEADING_3, BlockType.HEADING_4, BlockType.BULLET, BlockType.NUMBER, BlockType.TODO, BlockType.QUOTE, BlockType.CALLOUT, BlockType.TOGGLE)) {
+                                focusedBlockId = first.id
+                            } else {
+                                val newId = UUID.randomUUID().toString()
+                                blocks.add(0, SandboxBlock(id = newId, type = BlockType.TEXT, content = ZWSP))
+                                focusedBlockId = newId
+                            }
+                        } else title = value
+                    },
                     textStyle = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground, fontSize = 42.sp, letterSpacing = (-1).sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     decorationBox = { innerTextField ->
@@ -905,4 +951,10 @@ fun SpaceIconPicker(
 private fun topLevelIndexOf(blocks: List<SandboxBlock>, id: String): Int {
     fun contains(block: SandboxBlock): Boolean = block.id == id || block.children.any { contains(it) }
     return blocks.indexOfFirst { contains(it) }
+}
+
+
+/** Words in the page's text (nested blocks included), for the page menu. */
+private fun countWords(blocks: List<SandboxBlock>): Int = blocks.sumOf { b ->
+    b.content.replace(ZWSP, " ").split(Regex("\\s+")).count { it.isNotBlank() } + countWords(b.children)
 }

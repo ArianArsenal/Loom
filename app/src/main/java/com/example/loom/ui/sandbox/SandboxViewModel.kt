@@ -68,6 +68,14 @@ class SandboxViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    init {
+        val cutoff = System.currentTimeMillis() - TRASH_DAYS * 24L * 60 * 60 * 1000
+        SpaceWrites.enqueue {
+            val expired = sandboxDao.expiredTrash(cutoff)
+            if (expired.isNotEmpty()) expired.chunked(500).forEach { sandboxDao.deleteSpaces(it) }
+        }
+    }
+
     // One debounce slot per space: saving space B must never discard a pending edit to space A
     private val pendingSaves = ConcurrentHashMap<String, SandboxSpace>()
     private val saveJobs = mutableMapOf<String, Job>()
@@ -140,6 +148,17 @@ class SandboxViewModel @Inject constructor(
         SpaceWrites.enqueue { sandboxDao.permanentlyDeleteSpace(NotionSpaceEntity.fromDomainModel(space)) }
     }
 
+    /** A copy of [space] with new block ids, saved right away; returns it. */
+    fun duplicate(space: SandboxSpace): SandboxSpace {
+        val source = pendingSaves[space.id] ?: space
+        val copy = SandboxSpace(
+            title = (source.title.ifBlank { "Untitled" } + " (copy)"), icon = source.icon, bannerUrl = source.bannerUrl,
+            tags = source.tags, isPrivate = source.isPrivate, blocks = reIdBlocks(source.blocks)
+        )
+        createSpace(copy)
+        return copy
+    }
+
     fun emptyTrash() {
         SpaceWrites.enqueue { sandboxDao.emptyTrash() }
     }
@@ -150,6 +169,9 @@ class SandboxViewModel @Inject constructor(
  * a process-wide scope, so they survive leaving the screen and an older save can never land after a
  * newer one.
  */
+/** Days a space stays in the trash before it's deleted for good. */
+const val TRASH_DAYS = 30
+
 internal object SpaceWrites {
     private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 

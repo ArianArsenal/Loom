@@ -115,6 +115,9 @@ fun SandboxMainScreen(
 
     PrivateUnlockDialogs(unlocker)
 
+    // A page moved to the trash from its own menu: the hub offers Undo
+    var trashedFromPage by remember { mutableStateOf<SandboxSpace?>(null) }
+
     val goBack = {
         if (spaceBackstack.size > 1) {
             spaceBackstack = spaceBackstack.dropLast(1)
@@ -135,7 +138,9 @@ fun SandboxMainScreen(
             onNavigateToSpace = { spaceId ->
                 attemptNavigateToSpace(spaceId, false)
             },
-            onUnlock = { space, action -> withUnlock(space, action) }
+            onUnlock = { space, action -> withUnlock(space, action) },
+            justTrashed = trashedFromPage,
+            onJustTrashedShown = { trashedFromPage = null }
         )
     } else {
         activeSpace?.let { space ->
@@ -153,7 +158,19 @@ fun SandboxMainScreen(
                     viewModel.createSpace(newSpace)
                     newSpace.id
                 },
-                onSave = { updatedSpace -> viewModel.saveSpace(updatedSpace) }
+                onSave = { updatedSpace -> viewModel.saveSpace(updatedSpace) },
+                onTogglePin = { viewModel.setPinned(space.id, !space.isPinned) },
+                onDuplicatePage = {
+                    // Copy first: it reads edits still waiting for their save
+                    val copy = viewModel.duplicate(space)
+                    viewModel.flushPendingSaves()
+                    navigateTo(copy.id, spaceBackstack.size > 1)
+                },
+                onTrashPage = {
+                    viewModel.moveToTrash(space.id)
+                    trashedFromPage = space
+                    goBack()
+                }
             )
         } ?: run {
             // New spaces show at once (the ViewModel keeps them until written); this only waits for
