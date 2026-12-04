@@ -67,6 +67,7 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
     var pendingSpaceId by remember { mutableStateOf<String?>(null) }
     // A day tapped on Home's week strip, to open once Calendar shows
     var pendingCalendarDate by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    var pendingDiaryDate by remember { mutableStateOf<java.time.LocalDate?>(null) }
     // One instance for the Home cards and the Habits screen (activity-scoped, outside the NavHost)
     val habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 
@@ -174,12 +175,22 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
             composable(BottomNavItem.Calendar.route) {
                 isBottomBarVisible = true
                 val calendarViewModel: com.example.loom.ui.calendar.CalendarViewModel = androidx.hilt.navigation.compose.hiltViewModel()
-                com.example.loom.ui.calendar.CalendarScreen(viewModel = calendarViewModel, openDate = pendingCalendarDate, onOpenDateHandled = { pendingCalendarDate = null })
+                com.example.loom.ui.calendar.CalendarScreen(
+                    viewModel = calendarViewModel, openDate = pendingCalendarDate, onOpenDateHandled = { pendingCalendarDate = null },
+                    onOpenJournal = { date ->
+                        pendingDiaryDate = date
+                        navController.navigate(BottomNavItem.Diary.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
             }
 
             composable(BottomNavItem.Diary.route) {
                 isBottomBarVisible = true
-                DiaryScreen(viewModel = viewModel)
+                DiaryScreen(openDate = pendingDiaryDate, onOpenDateHandled = { pendingDiaryDate = null })
             }
 
             composable(BottomNavItem.Spaces.route) {

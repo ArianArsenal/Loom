@@ -41,7 +41,7 @@ fun TrendsCard(viewModel: HealthViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             StreakChip("Skincare", streaks.skincare, Modifier.weight(1f))
             StreakChip("Fasting", fasting, Modifier.weight(1f))
-            Spacer(Modifier.weight(1f))
+            StreakChip("Journal", trends.journal, Modifier.weight(1f))
         }
         Text(
             "${streaks.workoutsLast7Days} workout day${if (streaks.workoutsLast7Days == 1) "" else "s"} in the last 7 days" +
@@ -65,6 +65,7 @@ fun TrendsCard(viewModel: HealthViewModel) {
         TrendChart("Calories", trends.calories, "kcal", com.example.loom.ui.home.components.MacroColors.carbs)
         TrendChart("Protein", trends.protein, "g", com.example.loom.ui.home.components.MacroColors.fats)
         TrendChart("Water", trends.water, "ml", MaterialTheme.colorScheme.secondary)
+        TrendChart("Mood", trends.mood, "/ 5", MaterialTheme.colorScheme.primary)
     }
 }
 

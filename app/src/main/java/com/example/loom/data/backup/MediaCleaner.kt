@@ -23,7 +23,7 @@ object MediaCleaner {
                 append(space.space.bannerUrl).append('\n')
                 space.blocks.forEach { append(it.toString()).append('\n') }
             }
-            trackerDao.getAllDiaryNotes().first().forEach { append(it.toString()).append('\n') }
+            trackerDao.getAllDiaryNotes().first().forEach { append(com.example.loom.util.NoteCrypto.open(it).toString()).append('\n') }
         }
 
         val cutoff = System.currentTimeMillis() - MIN_AGE_MILLIS

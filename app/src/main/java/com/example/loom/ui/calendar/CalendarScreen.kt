@@ -216,6 +216,7 @@ fun CalendarScreen(
     viewModel: CalendarViewModel,
     openDate: LocalDate? = null,
     onOpenDateHandled: () -> Unit = {},
+    onOpenJournal: (LocalDate) -> Unit = {},
     health: HealthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 ) {
     val focusManager = LocalFocusManager.current
@@ -1538,7 +1539,7 @@ fun CalendarScreen(
                         }
 
                         val tasks = snapshot?.tasks ?: emptyList()
-                        val diaryEntry = record?.diaryEntry ?: ""
+                        val journal by viewModel.journalEntry.collectAsStateWithLifecycle()
                         Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1556,10 +1557,32 @@ fun CalendarScreen(
                             }
                         }
 
-                        if (diaryEntry.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text("Note", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp))
-                            Text("\"$diaryEntry\"", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // The day's journal entry (opens it in Diary; private ones stay hidden here)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Journal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp))
+                        val entry = journal
+                        val firstLine = remember(entry) {
+                            entry?.takeIf { !it.isPrivate }?.let { e -> e.title.ifBlank { com.example.loom.ui.notes.entryPreview(e).lineSequence().firstOrNull { it.isNotBlank() } ?: "" } } ?: ""
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (entry == null) "Write about this day" else "Open entry") { onOpenJournal(selectedDate) }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(entry?.let { com.example.loom.ui.notes.Moods.face(it.mood) } ?: "📔", fontSize = 14.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                when {
+                                    entry == null -> "Write about this day..."
+                                    entry.isPrivate -> "Private entry"
+                                    firstLine.isNotBlank() -> firstLine
+                                    else -> com.example.loom.ui.notes.Moods.label(entry.mood)?.let { "Feeling ${it.lowercase()}" } ?: "Entry"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                                color = if (entry == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

@@ -22,6 +22,9 @@ object SecurityManager {
     // THE LOCK: Prevents multiple prompts from ever stacking on top of each other
     private var isAuthenticating = false
 
+    /** Private diary entries stay unlocked until the app goes to the background (MainActivity.onStop). */
+    @Volatile var diaryUnlocked = false
+
     private tailrec fun Context.getActivity(): FragmentActivity? = when (this) {
         is FragmentActivity -> this
         is ContextWrapper -> baseContext.getActivity()

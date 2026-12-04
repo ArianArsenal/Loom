@@ -112,10 +112,12 @@ class CalendarViewModel @Inject constructor(
             combine(
                 repository.getRecordsBetween(month.from, month.to),
                 repository.getExercisesBetween(month.from, month.to),
-                repository.getTasksBetween(month.from, month.to)
-            ) { records, exercises, tasks ->
+                repository.getTasksBetween(month.from, month.to),
+                repository.getDiaryNotesBetween(month.from, month.to)
+            ) { records, exercises, tasks, journal ->
                 val activity = mutableMapOf<String, Int>()
                 fun bump(dateId: String, by: Int = 1) { if (by > 0) activity[dateId] = (activity[dateId] ?: 0) + by }
+                journal.map { it.dateId }.distinct().forEach { bump(it) }
 
                 records.forEach { record ->
                     val cleanFoods = record.consumedFoodsJson.replace(TextPatterns.WHITESPACE, "")
@@ -132,7 +134,7 @@ class CalendarViewModel @Inject constructor(
 
                     val hasMacros = record.calories > 0 || record.protein > 0 || record.carbs > 0 || record.fats > 0
 
-                    bump(record.dateId, listOf(hasMacros || hasFood, record.waterIntakeMl > 0, record.diaryEntry.isNotBlank(), hasRoutine || hasSteps, hasSupplements).count { it })
+                    bump(record.dateId, listOf(hasMacros || hasFood, record.waterIntakeMl > 0, hasRoutine || hasSteps, hasSupplements).count { it })
                 }
 
                 exercises.filter { WorkoutSets.doneSets(it).isNotEmpty() }.map { it.dateId }.distinct().forEach { bump(it) }
@@ -225,6 +227,15 @@ class CalendarViewModel @Inject constructor(
         }
         result.distinctBy { it.name.lowercase() }.sortedBy { it.name.lowercase() }
     }
+
+    /** The selected day's journal entry (only mood and whether it's private are needed here). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val journalEntry: StateFlow<DiaryNote?> = selectedDateId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(null)
+            else LocalDate.parse(id).let { d -> repository.getDiaryNotesBetween(d, d).map { list -> list.maxByOrNull { it.timestamp }?.let(com.example.loom.util.NoteCrypto::open) } }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun nextMonth() { monthOffset.value += 1 }
     fun previousMonth() { monthOffset.value -= 1 }

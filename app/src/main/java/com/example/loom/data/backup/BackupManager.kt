@@ -81,7 +81,7 @@ class BackupManager @Inject constructor(
             exercises = trackerDao.getAllExercises().first(),
             workoutPresets = trackerDao.getAllPresets().first(),
             exerciseTemplates = trackerDao.getAllTemplates().first(),
-            diaryNotes = trackerDao.getAllDiaryNotes().first(),
+            diaryNotes = trackerDao.getAllDiaryNotes().first().map { com.example.loom.util.NoteCrypto.open(it) },
             noteTags = trackerDao.getAllNoteTags().first(),
             skincareProducts = trackerDao.getAllSkincareProducts().first(),
             skincareRoutines = trackerDao.getAllSkincareRoutines().first(),

@@ -161,9 +161,11 @@ class HealthViewModel @Inject constructor(
                 repository.getRecordsBetween(from, today),
                 userPreferences.targetCaloriesFlow,
                 userPreferences.targetProteinFlow,
-                userPreferences.waterDailyGoalFlow
-            ) { records, calTarget, proteinTarget, waterGoal ->
+                userPreferences.waterDailyGoalFlow,
+                repository.getDiaryNotesBetween(today.minusDays(730), today)
+            ) { records, calTarget, proteinTarget, waterGoal, journal ->
                 val byDate = records.associateBy { it.dateId }
+                val moodByDate = journal.filter { it.mood > 0 }.associate { it.dateId to it.mood.toFloat() }
                 fun series(target: Float? = null, value: (DailyRecord) -> Float?) = TrendSeries(
                     (0 until days).map { i -> from.plusDays(i.toLong()).let { d -> TrendPoint(d, byDate[d.toString()]?.let(value)) } },
                     target
@@ -174,7 +176,9 @@ class HealthViewModel @Inject constructor(
                     sleep = series { r -> r.sleepHours.takeIf { it > 0f } },
                     calories = series(calTarget.toFloat()) { r -> r.calories.takeIf { it > 0 }?.toFloat() },
                     protein = series(proteinTarget.toFloat()) { r -> r.protein.takeIf { it > 0 }?.toFloat() },
-                    water = series(waterGoal.toFloat()) { r -> r.waterIntakeMl.takeIf { it > 0 }?.toFloat() }
+                    water = series(waterGoal.toFloat()) { r -> r.waterIntakeMl.takeIf { it > 0 }?.toFloat() },
+                    mood = TrendSeries((0 until days).map { i -> from.plusDays(i.toLong()).let { d -> TrendPoint(d, moodByDate[d.toString()]) } }),
+                    journal = com.example.loom.ui.notes.JournalMerge.streak(journal.mapTo(HashSet()) { it.dateId }, today)
                 )
             }
         }

@@ -172,8 +172,20 @@ interface TrackerDao {
     suspend fun deleteTemplate(template: ExerciseTemplate)
 
     // --- Diary Notes & Tags ---
-    @Query("SELECT * FROM diary_notes ORDER BY timestamp DESC")
+    @Query("SELECT * FROM diary_notes ORDER BY dateId DESC, timestamp DESC")
     fun getAllDiaryNotes(): Flow<List<DiaryNote>>
+
+    @Query("SELECT * FROM diary_notes")
+    suspend fun getAllDiaryNotesOnce(): List<DiaryNote>
+
+    @Query("SELECT * FROM diary_notes WHERE id = :id")
+    suspend fun getDiaryNote(id: Int): DiaryNote?
+
+    @Query("SELECT * FROM diary_notes WHERE dateId = :dateId ORDER BY timestamp DESC LIMIT 1")
+    suspend fun getDiaryNoteByDate(dateId: String): DiaryNote?
+
+    @Query("SELECT * FROM diary_notes WHERE dateId BETWEEN :fromId AND :toId")
+    fun getDiaryNotesBetween(fromId: String, toId: String): Flow<List<DiaryNote>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDiaryNote(note: DiaryNote): Long

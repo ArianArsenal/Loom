@@ -18,7 +18,9 @@ data class TrendData(
     val sleep: TrendSeries = TrendSeries(emptyList()),
     val calories: TrendSeries = TrendSeries(emptyList()),
     val protein: TrendSeries = TrendSeries(emptyList()),
-    val water: TrendSeries = TrendSeries(emptyList())
+    val water: TrendSeries = TrendSeries(emptyList()),
+    val mood: TrendSeries = TrendSeries(emptyList()),
+    val journal: Streak = Streak()
 )
 
 data class Streak(val current: Int = 0, val best: Int = 0)

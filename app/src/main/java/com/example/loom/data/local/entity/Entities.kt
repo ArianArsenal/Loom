@@ -152,7 +152,11 @@ data class ExerciseTemplate(
     val category: String = ""
 )
 
-@Entity(tableName = "diary_notes", indices = [Index("timestamp")])
+/**
+ * A journal entry: one per day ([dateId], the logical day it is about). [timestamp] is when it was
+ * last edited. Private entries keep [title] and [blocksJson] encrypted on the phone (NoteCrypto).
+ */
+@Entity(tableName = "diary_notes", indices = [Index("timestamp"), Index("dateId")])
 data class DiaryNote(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val title: String,
@@ -165,7 +169,12 @@ data class DiaryNote(
     val isFavorite: Boolean = false,
     val isPrivate: Boolean = false,
     val isPinned: Boolean = false,
-    val isChecklistMode: Boolean = false
+    val isChecklistMode: Boolean = false,
+    // v39: the day the entry is about ("" = not assigned yet, set by the journal migration)
+    val dateId: String = "",
+    /** 0 = not set, 1 (awful) … 5 (great). */
+    val mood: Int = 0,
+    val feelingsJson: String = "[]"
 )
 
 @Entity(tableName = "note_tags")

@@ -53,7 +53,10 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         // Rotation also stops the activity; that mustn't count as leaving the app
-        if (!isChangingConfigurations) lastStoppedAt = android.os.SystemClock.elapsedRealtime()
+        if (!isChangingConfigurations) {
+            lastStoppedAt = android.os.SystemClock.elapsedRealtime()
+            com.example.loom.util.SecurityManager.diaryUnlocked = false
+        }
     }
 
     companion object {

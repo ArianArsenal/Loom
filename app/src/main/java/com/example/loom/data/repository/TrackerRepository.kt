@@ -343,6 +343,7 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
 
     // --- Diary Notes & Tags ---
     fun getAllDiaryNotes(): Flow<List<DiaryNote>> = dao.getAllDiaryNotes()
+    fun getDiaryNotesBetween(from: java.time.LocalDate, to: java.time.LocalDate): Flow<List<DiaryNote>> = dao.getDiaryNotesBetween(from.toString(), to.toString())
     suspend fun insertDiaryNoteAndGetId(note: DiaryNote): Long = dao.insertDiaryNote(note)
     suspend fun deleteDiaryNote(note: DiaryNote) = dao.deleteDiaryNote(note)
     fun getAllNoteTags(): Flow<List<NoteTag>> = dao.getAllNoteTags()
