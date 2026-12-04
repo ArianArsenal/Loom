@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -217,6 +218,7 @@ fun HealthWorkout(viewModel: HealthViewModel) {
                             ExerciseRow(
                                 exercise = exercise,
                                 viewModel = viewModel,
+                                otherSetsLeft = todayExercises.filter { it.id != exercise.id }.sumOf { e -> WorkoutSets.of(e).count { !it.done } },
                                 onEdit = { editingExerciseId = exercise.id },
                                 onDelete = {
                                     viewModel.deleteExercise(exercise)
@@ -241,8 +243,9 @@ private fun RestTimerBar(viewModel: HealthViewModel) {
         now = System.currentTimeMillis()
     }
     val remaining = ((endsAt - now) / 1000L).coerceAtLeast(0L)
+    Box(Modifier.fillMaxWidth().height(88.dp), contentAlignment = Alignment.CenterStart) {
     if (endsAt > now) {
-        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -262,7 +265,7 @@ private fun RestTimerBar(viewModel: HealthViewModel) {
         }
     } else {
         var menu by remember { mutableStateOf(false) }
-        Box(Modifier.padding(top = 4.dp)) {
+        Box {
             AssistChip(
                 onClick = { menu = true },
                 label = { Text("Rest ${viewModel.restSeconds} s after each set") },
@@ -270,18 +273,23 @@ private fun RestTimerBar(viewModel: HealthViewModel) {
             )
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 com.example.loom.reminders.RestTimer.CHOICES.forEach { s ->
-                    DropdownMenuItem(text = { Text(if (s % 60 == 0) "${s / 60} min" else "$s s") }, onClick = { viewModel.chooseRestSeconds(s); menu = false })
+                    DropdownMenuItem(
+                        text = { Text(if (s % 60 == 0) "${s / 60} min" else "$s s") },
+                        leadingIcon = { if (s == viewModel.restSeconds) Icon(Icons.Default.Check, contentDescription = "Selected") else Spacer(Modifier.size(24.dp)) },
+                        onClick = { viewModel.chooseRestSeconds(s); menu = false }
+                    )
                 }
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text("Start rest now") }, onClick = { menu = false; viewModel.startRest() })
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, otherSetsLeft: Int, onEdit: () -> Unit, onDelete: () -> Unit) {
     val sets = remember(exercise.setLogJson, exercise.sets, exercise.reps, exercise.weight, exercise.weightListJson, exercise.isCompleted) { WorkoutSets.of(exercise) }
     var expanded by rememberSaveable(exercise.id) { mutableStateOf(false) }
     val prior by produceState<ExerciseStats?>(null, exercise.exerciseName) { value = viewModel.exerciseStats(exercise.exerciseName) }
@@ -357,8 +365,10 @@ private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, onEdit: 
                             onToggle = {
                                 val updated = sets.toMutableList().also { it[i] = set.copy(done = !set.done) }
                                 viewModel.updateSets(exercise, updated)
-                                // Rest after a finished set, unless that was the last one
-                                if (!set.done && updated.any { !it.done }) viewModel.startRest()
+                                // Rest after a finished set; the last set of the workout ends any rest
+                                if (!set.done) {
+                                    if (updated.any { !it.done } || otherSetsLeft > 0) viewModel.startRest() else viewModel.stopRest()
+                                }
                             }
                         )
                     }
@@ -500,6 +510,9 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
     val templates by viewModel.exerciseTemplates.collectAsStateWithLifecycle()
     var expanded by remember { mutableStateOf(false) }
     var editingTemplateId by rememberSaveable { mutableStateOf<Int?>(null) }
+    // Text plus cursor; a picked suggestion puts the cursor at the end instead of where the user was typing
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))) }
+    if (field.text != value) field = androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))
     val query = value.trim()
     val filtered = remember(templates, query) { templates.filter { it.name.contains(query, ignoreCase = true) }.take(30) }
     val exact = remember(templates, query) { templates.any { it.name.equals(query, ignoreCase = true) } }
@@ -537,7 +550,7 @@ private fun ExerciseNameField(viewModel: HealthViewModel, value: String, onValue
 
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
-            value = value, onValueChange = { onValueChange(it); expanded = true },
+            value = field, onValueChange = { field = it; if (it.text != value) { onValueChange(it.text); expanded = true } },
             label = { Text("Exercise") }, leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             singleLine = true, shape = LoomFieldShape,
             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, true).fillMaxWidth()

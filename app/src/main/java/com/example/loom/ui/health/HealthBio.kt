@@ -96,6 +96,7 @@ fun HealthBio(viewModel: HealthViewModel) {
     val targetCarbs by viewModel.targetCarbs.collectAsStateWithLifecycle()
     val targetFats by viewModel.targetFats.collectAsStateWithLifecycle()
     val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+    val profileSet by viewModel.profileSet.collectAsStateWithLifecycle()
     val todayExercises by viewModel.todayExercises.collectAsStateWithLifecycle()
     val todayId by DateUtils.todayDateIdFlow.collectAsStateWithLifecycle(DateUtils.getTodayDateId())
     val messenger = LocalHealthMessenger.current
@@ -145,6 +146,13 @@ fun HealthBio(viewModel: HealthViewModel) {
         if (finished) Text("Set a new phase length or goal in Edit to start the next one.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
 
         Spacer(Modifier.height(16.dp))
+        if (!profileSet) {
+            Text(
+                "Add your height, weight and age so the targets below fit you.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = { showEdit = true }, contentPadding = PaddingValues(0.dp)) { Text("Set up my profile") }
+        } else
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("${weight.formatWeight()} kg · $height cm · $age yrs", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             if (height > 0) {

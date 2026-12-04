@@ -57,7 +57,7 @@ fun SleepRecoveryCard(viewModel: HealthViewModel) {
                     Text(hoursText(hours), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     if (rating > 0) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics { contentDescription = "Rated $rating of 5, ${RATING_WORDS[rating]}" }) {
-                            (1..5).forEach { star -> Icon(Icons.Default.Star, contentDescription = null, tint = if (star <= rating) MacroColors.carbs else MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(18.dp)) }
+                            (1..5).forEach { star -> Icon(Icons.Default.Star, contentDescription = null, tint = if (star <= rating) MacroColors.carbs else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f), modifier = Modifier.size(18.dp)) }
                             Spacer(Modifier.width(6.dp))
                             Text(RATING_WORDS[rating], style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -75,7 +75,7 @@ fun SleepRecoveryCard(viewModel: HealthViewModel) {
             val week = series.points.takeLast(7).mapNotNull { it.value }
             if (week.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text("7-day average ${hoursText(week.average().toFloat())} (${week.size} nights logged)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("7-day average ${hoursText(week.average().toFloat())} (${week.size} night${if (week.size == 1) "" else "s"} logged)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
