@@ -1,5 +1,7 @@
 package com.example.loom.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
@@ -63,6 +65,29 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
     var isBottomBarVisible by remember { mutableStateOf(true) }
     // A space link tapped outside the Spaces tab (e.g. a pinned card on Home) to open once Spaces shows
     var pendingSpaceId by remember { mutableStateOf<String?>(null) }
+    // A day tapped on Home's week strip, to open once Calendar shows
+    var pendingCalendarDate by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    var pendingDiaryDate by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    // One instance for the Home cards and the Habits screen (activity-scoped, outside the NavHost)
+    val habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+
+    // The quick-task shortcut opens its dialog on Home, so bring Home forward from any other screen
+    val shortcutAction by viewModel.shortcutAction.collectAsStateWithLifecycle()
+    LaunchedEffect(shortcutAction) {
+        if (shortcutAction == "com.example.loom.ACTION_QUICK_TASK" && navController.currentDestination?.route != BottomNavItem.Home.route) {
+            navController.popBackStack(BottomNavItem.Home.route, inclusive = false)
+        }
+        // "Journal entry" shortcut: today's entry in Diary
+        if (shortcutAction == "com.example.loom.ACTION_NEW_NOTE") {
+            viewModel.clearShortcutAction()
+            pendingDiaryDate = com.example.loom.util.DateUtils.getLogicalToday()
+            navController.navigate(BottomNavItem.Diary.route) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -81,7 +106,8 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                     bottomNavItems.forEach { item ->
                         val isSelected = currentRoute == item.route ||
                                 (item.route == BottomNavItem.Home.route && currentRoute == "settings") ||
-                                (item.route == BottomNavItem.Home.route && currentRoute == "bug_report")
+                                (item.route == BottomNavItem.Home.route && currentRoute == "bug_report") ||
+                                (item.route == BottomNavItem.Home.route && currentRoute == "habits")
 
                         NavigationBarItem(
                             icon = { Icon(item.icon, contentDescription = item.title) },
@@ -93,7 +119,7 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                                 indicatorColor = MaterialTheme.colorScheme.primary
                             ),
                             onClick = {
-                                if (item.route == BottomNavItem.Home.route && (currentRoute == "settings" || currentRoute == "bug_report")) {
+                                if (item.route == BottomNavItem.Home.route && (currentRoute == "settings" || currentRoute == "bug_report" || currentRoute == "habits")) {
                                     navController.popBackStack(BottomNavItem.Home.route, inclusive = false)
                                 } else {
                                     navController.navigate(item.route) {
@@ -119,6 +145,16 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                 HomeScreen(
                     viewModel = viewModel,
                     onNavigateToSettings = { navController.navigate("settings") },
+                    onNavigateToHabits = { navController.navigate("habits") },
+                    habitsViewModel = habitsViewModel,
+                    onOpenDay = { date ->
+                        pendingCalendarDate = date
+                        navController.navigate(BottomNavItem.Calendar.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                     onNavigateToSpace = { spaceId ->
                         pendingSpaceId = spaceId
                         navController.navigate(BottomNavItem.Spaces.route) {
@@ -133,18 +169,38 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
             composable(BottomNavItem.Health.route) {
                 isBottomBarVisible = true
                 val healthViewModel: HealthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
-                HealthScreen(viewModel = healthViewModel)
+                HealthScreen(
+                    viewModel = healthViewModel,
+                    onNavigateToSpace = { spaceId ->
+                        pendingSpaceId = spaceId
+                        navController.navigate(BottomNavItem.Spaces.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
             }
 
             composable(BottomNavItem.Calendar.route) {
                 isBottomBarVisible = true
                 val calendarViewModel: com.example.loom.ui.calendar.CalendarViewModel = androidx.hilt.navigation.compose.hiltViewModel()
-                com.example.loom.ui.calendar.CalendarScreen(viewModel = calendarViewModel)
+                com.example.loom.ui.calendar.CalendarScreen(
+                    viewModel = calendarViewModel, openDate = pendingCalendarDate, onOpenDateHandled = { pendingCalendarDate = null },
+                    onOpenJournal = { date ->
+                        pendingDiaryDate = date
+                        navController.navigate(BottomNavItem.Diary.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
             }
 
             composable(BottomNavItem.Diary.route) {
                 isBottomBarVisible = true
-                DiaryScreen(viewModel = viewModel)
+                DiaryScreen(openDate = pendingDiaryDate, onOpenDateHandled = { pendingDiaryDate = null })
             }
 
             composable(BottomNavItem.Spaces.route) {
@@ -154,6 +210,14 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                     onCanvasVisibilityChanged = { isCanvasOpen -> isBottomBarVisible = !isCanvasOpen },
                     openSpaceId = pendingSpaceId,
                     onOpenSpaceHandled = { pendingSpaceId = null }
+                )
+            }
+
+            composable("habits") {
+                isBottomBarVisible = true
+                com.example.loom.ui.habits.HabitsScreen(
+                    viewModel = habitsViewModel,
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 

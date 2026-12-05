@@ -1,5 +1,6 @@
 package com.example.loom.ui.sandbox.blocks
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import android.content.Intent
 import android.media.MediaPlayer
@@ -76,6 +77,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import coil.compose.AsyncImage
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.loom.data.models.SandboxBlock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -90,9 +94,11 @@ fun ImageBlockRenderer(
     modifier: Modifier,
     placeholderUI: @Composable (@Composable () -> Unit) -> Unit,
     mediaLauncher: ManagedActivityResultLauncher<String, Uri?>,
-    onDeleteBlock: (String, Boolean) -> Unit
+    onDeleteBlock: (String, Boolean) -> Unit,
+    onUpdate: (SandboxBlock) -> Unit = {}
 ) {
     var showBlockMenu by remember { mutableStateOf(false) }
+    var fullScreen by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -102,7 +108,12 @@ fun ImageBlockRenderer(
             Box {
                 IconButton(onClick = { showBlockMenu = true }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.MoreVert, "Options") }
                 DropdownMenu(expanded = showBlockMenu, onDismissRequest = { showBlockMenu = false }, modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
-                    DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { onDeleteBlock("", true) })
+                    if (block.url.isNotEmpty()) {
+                        DropdownMenuItem(text = { Text("View full screen") }, onClick = { showBlockMenu = false; fullScreen = true })
+                        DropdownMenuItem(text = { Text("Replace image") }, onClick = { showBlockMenu = false; mediaLauncher.launch("image/*") })
+                        DropdownMenuItem(text = { Text("Remove image") }, onClick = { showBlockMenu = false; onUpdate(block.copy(url = "")) })
+                    }
+                    DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { showBlockMenu = false; onDeleteBlock("", true) })
                 }
             }
         }
@@ -112,10 +123,34 @@ fun ImageBlockRenderer(
         } else {
             AsyncImage(
                 model = block.url,
-                contentDescription = null,
+                contentDescription = textState.text.replace("\u200B", "").ifBlank { "Image" },
                 contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(8.dp))
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "View full screen") { fullScreen = true }
             )
+        }
+
+        if (fullScreen) {
+            // Pinch to zoom, drag to move, tap the X or Back to close
+            androidx.compose.ui.window.Dialog(onDismissRequest = { fullScreen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                var scale by remember { mutableFloatStateOf(1f) }
+                var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                    AsyncImage(
+                        model = block.url, contentDescription = "Image", contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    scale = (scale * zoom).coerceIn(1f, 5f)
+                                    offset = if (scale == 1f) androidx.compose.ui.geometry.Offset.Zero else offset + pan
+                                }
+                            }
+                            .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
+                    )
+                    IconButton(onClick = { fullScreen = false }, modifier = Modifier.align(Alignment.TopEnd).padding(top = 32.dp, end = 8.dp)) {
+                        Icon(Icons.Default.Close, "Close", tint = Color.White)
+                    }
+                }
+            }
         }
 
         BasicTextField(
@@ -188,6 +223,25 @@ fun VideoBlockRenderer(
     }
 }
 
+/** Renders a PDF page sharp enough for the screen: at most twice its size and never wider than [maxWidthPx]. */
+private fun renderPdfPage(page: android.graphics.pdf.PdfRenderer.Page, maxWidthPx: Int): android.graphics.Bitmap {
+    val scale = minOf(2f, maxWidthPx.coerceAtLeast(1).toFloat() / page.width.coerceAtLeast(1))
+    val w = (page.width * scale).toInt().coerceAtLeast(1)
+    val h = (page.height * scale).toInt().coerceAtLeast(1)
+    val bitmap = createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(android.graphics.Color.WHITE)
+    val matrix = android.graphics.Matrix().apply { setScale(scale, scale) }
+    page.render(bitmap, null, matrix, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+    return bitmap
+}
+
+/** Recordings cut short by the block leaving the screen, waiting to be attached to their block. */
+private object FinishedRecordings {
+    private val urls = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun put(blockId: String, url: String) { urls[blockId] = url }
+    fun take(blockId: String): String? = urls.remove(blockId)
+}
+
 @Composable
 fun AudioBlockRenderer(
     block: SandboxBlock,
@@ -198,7 +252,8 @@ fun AudioBlockRenderer(
     mediaLauncher: ManagedActivityResultLauncher<String, Uri?>,
     audioLauncher: ManagedActivityResultLauncher<String, Boolean>,
     onUpdate: (SandboxBlock) -> Unit,
-    onDeleteBlock: (String, Boolean) -> Unit
+    onDeleteBlock: (String, Boolean) -> Unit,
+    isReadOnly: Boolean = false
 ) {
     val context = LocalContext.current
     var showBlockMenu by remember { mutableStateOf(false) }
@@ -213,7 +268,7 @@ fun AudioBlockRenderer(
                         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (cursor.moveToFirst() && nameIndex != -1) name = cursor.getString(nameIndex)
                     }
-                } else name = uri.lastPathSegment ?: "Audio Recording"
+                } else name = com.example.loom.ui.sandbox.mediaDisplayName(uri.lastPathSegment, "Audio Recording")
             } catch (_: Exception) {}
         }
         name
@@ -251,6 +306,10 @@ fun AudioBlockRenderer(
         }
 
         if (block.url.isEmpty()) {
+            // A recording stopped because the page closed or the phone turned is picked up here
+            LaunchedEffect(block.id) {
+                FinishedRecordings.take(block.id)?.let { onUpdate(block.copy(url = it)) }
+            }
             var isRecording by remember { mutableStateOf(false) }
             var recorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
             var recordingFile by remember { mutableStateOf<File?>(null) }
@@ -284,7 +343,13 @@ fun AudioBlockRenderer(
             ) { granted -> if (granted) startRecording() }
 
             DisposableEffect(Unit) {
-                onDispose { try { recorder?.stop() } catch (_: Exception) {}; recorder?.release() }
+                onDispose {
+                    // Keep what was recorded so far instead of dropping it with the screen
+                    val wasRecording = recorder != null
+                    val stopped = try { recorder?.stop(); true } catch (_: Exception) { false }
+                    recorder?.release()
+                    recordingFile?.let { file -> if (wasRecording && stopped) FinishedRecordings.put(block.id, Uri.fromFile(file).toString()) else if (wasRecording) file.delete() }
+                }
             }
 
             Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -294,8 +359,9 @@ fun AudioBlockRenderer(
                         recorder = null
                         isRecording = false
                         recordingFile?.let { onUpdate(block.copy(url = Uri.fromFile(it).toString())) }
+                        recordingFile = null
                     }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Stop Recording") }
-                } else {
+                } else if (!isReadOnly) {
                     Button(onClick = {
                         val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
                         if (granted) startRecording() else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -310,12 +376,13 @@ fun AudioBlockRenderer(
             var duration by remember { mutableIntStateOf(0) }
             var playbackSpeed by remember { mutableFloatStateOf(1f) }
             val mediaPlayer = remember(block.url) { MediaPlayer() }
+            var prepared by remember(block.url) { mutableStateOf(false) }
 
             DisposableEffect(block.url) {
                 try {
                     mediaPlayer.setDataSource(context, block.url.toUri())
-                    mediaPlayer.prepare()
-                    duration = mediaPlayer.duration
+                    mediaPlayer.setOnPreparedListener { prepared = true; duration = it.duration }
+                    mediaPlayer.prepareAsync()
                 } catch (_: Exception) {}
                 onDispose {
                     try {
@@ -351,6 +418,7 @@ fun AudioBlockRenderer(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
+                            enabled = prepared,
                             onClick = {
                                 try {
                                     if (isPlaying) {
@@ -368,17 +436,19 @@ fun AudioBlockRenderer(
                                 } catch (_: Exception) { isPlaying = false }
                             },
                             modifier = Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
-                        ) { Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                        ) { Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(20.dp)) }
 
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(String.format(Locale.US, "%02d:%02d", currentPosition / 1000 / 60, currentPosition / 1000 % 60), style = MaterialTheme.typography.labelSmall)
                         Slider(
                             value = if (progress.isNaN()) 0f else progress,
                             onValueChange = {
-                                progress = it
-                                val seekTo = (it * duration).toInt()
-                                mediaPlayer.seekTo(seekTo)
-                                currentPosition = seekTo
+                                if (prepared) {
+                                    progress = it
+                                    val seekTo = (it * duration).toInt()
+                                    mediaPlayer.seekTo(seekTo)
+                                    currentPosition = seekTo
+                                }
                             },
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
                         )
@@ -425,7 +495,7 @@ fun FileBlockRenderer(
                         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (cursor.moveToFirst() && nameIndex != -1) name = cursor.getString(nameIndex)
                     }
-                } else name = uri.lastPathSegment ?: "Attached File"
+                } else name = com.example.loom.ui.sandbox.mediaDisplayName(uri.lastPathSegment, "Attached File")
             } catch (_: Exception) {}
         }
         name
@@ -442,9 +512,7 @@ fun FileBlockRenderer(
                             if (renderer.pageCount > 0) {
                                 isPdf = true
                                 renderer.openPage(0).use { page ->
-                                    val bitmap = createBitmap(page.width * 2, page.height * 2, android.graphics.Bitmap.Config.ARGB_8888)
-                                    page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                    pdfBitmap = bitmap
+                                    pdfBitmap = renderPdfPage(page, context.resources.displayMetrics.widthPixels)
                                 }
                             }
                         }
@@ -548,8 +616,8 @@ fun FileBlockRenderer(
                             val descriptor = pfd
                             pdfRenderer = null
                             pageCount = 0
-                            // Close only after any in-flight page render has finished
-                            kotlinx.coroutines.runBlocking {
+                            // Close only after any in-flight page render has finished, without blocking the screen
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                                 renderLock.withLock {
                                     try { renderer?.close() } catch (_: Exception) {}
                                     try { descriptor?.close() } catch (_: Exception) {}
@@ -569,9 +637,7 @@ fun FileBlockRenderer(
                                             renderLock.withLock {
                                                 val renderer = pdfRenderer ?: return@withLock
                                                 renderer.openPage(index).use { page ->
-                                                    val bitmap = createBitmap(page.width * 2, page.height * 2, android.graphics.Bitmap.Config.ARGB_8888)
-                                                    page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                                    pageBitmap = bitmap
+                                                    pageBitmap = renderPdfPage(page, context.resources.displayMetrics.widthPixels)
                                                 }
                                             }
                                         } catch (_: Exception) {}

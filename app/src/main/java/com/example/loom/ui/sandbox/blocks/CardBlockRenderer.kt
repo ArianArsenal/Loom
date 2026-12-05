@@ -34,7 +34,7 @@ import com.example.loom.ui.sandbox.BlockRenderer
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CardBlockRenderer(
-    currentBlock: SandboxBlock,
+    card: SandboxBlock,
     textState: TextFieldValue,
     handleTextChange: (TextFieldValue) -> Unit,
     modifier: Modifier,
@@ -56,6 +56,7 @@ fun CardBlockRenderer(
     onDeleteBlock: (String, Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val currentBlock by rememberUpdatedState(card)
 
     // --- FIX: Added Deletion Confirmation Dialog ---
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -63,17 +64,17 @@ fun CardBlockRenderer(
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
-            title = { Text("Delete Widget") },
-            text = { Text("Are you sure you want to permanently delete this widget and all blocks inside it?") },
+            title = { com.example.loom.ui.home.components.DialogTitle("Delete card?") },
+            text = { Text("This card and everything inside it will be deleted.") },
             confirmButton = {
-                Button(
+                com.example.loom.ui.home.components.DialogButton(
+                    destructive = true,
                     onClick = {
                         val prefs = context.getSharedPreferences("loom_prefs", android.content.Context.MODE_PRIVATE)
                         prefs.edit { putBoolean("deleted_card_${currentBlock.id}", true) }
                         onDeleteBlock("", true)
                         showDeleteConfirmDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    }
                 ) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { showDeleteConfirmDialog = false }) { Text("Cancel") } }
@@ -81,10 +82,11 @@ fun CardBlockRenderer(
     }
 
     if (isWidgetMode) {
-        ElevatedCard(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), shape = RoundedCornerShape(24.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        // Same frame and title style as the built-in Home cards (HomeCard)
+        ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.elevatedCardColors(containerColor = com.example.loom.ui.home.components.homeCardColor())) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    BasicTextField(value = textState, onValueChange = handleTextChange, textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant), modifier = modifier.weight(1f), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), decorationBox = placeholderUI, readOnly = isReadOnly)
+                    BasicTextField(value = textState, onValueChange = handleTextChange, textStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant), modifier = modifier.weight(1f), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), decorationBox = placeholderUI, readOnly = isReadOnly)
                     if (currentBlock.isLocked) { Icon(Icons.Default.Lock, "Locked", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), modifier = Modifier.size(16.dp)) }
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.surfaceVariant)

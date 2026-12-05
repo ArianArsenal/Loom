@@ -2,6 +2,33 @@
 
 All notable changes to Loom are documented here.
 
+## [1.2] – 2026-12-05
+
+A big daily-life update: habits, a real journal, birthdays and workout achievements, plus a full review of every screen. Updating from 1.1 keeps your data (tested from 1.1's database to this one).
+
+### Added
+- **Habits** – daily habits with streaks and a heat-map, a Habits card and a **Today** timeline on Home (habits, due tasks, supplements, skincare, fasting), an evening habits reminder and the habit count on the Today widget.
+- **Journal** – Diary is now one entry per day with mood, feelings and a day summary (sleep, workout, calories, water, habits); opens from Calendar days; mood chart and journal streak in Trends; "Journal" app shortcut for today's entry. Private entries are encrypted on the phone.
+- **Birthdays** – in Calendar (Gregorian or Jalali), days left, age, notes, reminders, import from contacts.
+- **Workout achievements** – medals per exercise, personal records, milestones and a celebration on a new PR.
+- **Workouts** – per-set logging with a rest timer, routines, 99 exercises grouped by body part.
+- **Health** – fasting history, measurement history, calories bar, edit servings, customizable card order.
+- **Home** – reorder cards, date and week strip, quick tasks instead of the agenda.
+- **Settings** – Lock Loom with PIN/fingerprint, test reminders, CSV export, restore a safety copy.
+- **Spaces** – page actions (pin, duplicate, word count), hub sort and grid view, trash that empties itself after 30 days, Pomodoro timer with its own lengths, database sort/filter/formulas, Kanban and Timeline dragging, Sketch undo and eraser, table header row, image full screen, code language and copy, private spaces with a lock.
+
+### Changed
+- One look for cards, buttons and dialogs everywhere; the old Hydration layout is back.
+- Persian (Jalali) dates throughout, including task deadlines, widgets and safety copies.
+
+### Fixed
+- Locking one Space no longer unlocked every private Space; the crash-recovery prompt can't appear over the app lock.
+- Private journal entries stay encrypted inside safety copies; entries that can't be opened on this phone are never overwritten; erasing or importing stops if the safety copy can't be made.
+- Opening a day from Calendar could create an empty duplicate journal entry.
+- The "new day starts at" hour is now respected by reminders and widgets; Health Undo goes back to the right day.
+- Locked Space cards were still editable in places; a Space saved by a newer version could reset a board or table; deleted Pomodoro timers could still ring.
+- Older backups import again; many smaller fixes on every screen.
+
 ## [1.1] – 2026-11-23
 
 A full bug and performance pass, new daily-use features, and safer backups. Updating from 1.0 keeps your data.

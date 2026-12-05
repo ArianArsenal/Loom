@@ -22,12 +22,24 @@ object SecurityManager {
     // THE LOCK: Prevents multiple prompts from ever stacking on top of each other
     private var isAuthenticating = false
 
+    /** Private diary entries stay unlocked until the app goes to the background (MainActivity.onStop). */
+    @Volatile var diaryUnlocked = false
+
+    /** Same for private spaces. */
+    @Volatile var spacesUnlocked = false
+
+    /** Spaces made private during this session: open to whoever locked them, not every private space. */
+    val unlockedSpaceIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    fun isSpaceUnlocked(spaceId: String): Boolean = spacesUnlocked || spaceId in unlockedSpaceIds
+
     private tailrec fun Context.getActivity(): FragmentActivity? = when (this) {
         is FragmentActivity -> this
         is ContextWrapper -> baseContext.getActivity()
         else -> null
     }
 
+    private const val KEY_APP_LOCK = "app_lock"
     private const val KEY_FAILED_ATTEMPTS = "pin_failed_attempts"
     private const val KEY_LOCKED_UNTIL = "pin_locked_until"
     private const val HASH_PREFIX = "pbkdf2$"
@@ -92,6 +104,12 @@ object SecurityManager {
         return matches
     }
 
+    /** How long PIN entry is still locked after too many wrong tries (0 when not locked). */
+    fun lockoutRemainingMillis(context: Context): Long {
+        val until = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getLong(KEY_LOCKED_UNTIL, 0L)
+        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
     private fun hashPin(pin: String): String {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         return HASH_PREFIX + Base64.encodeToString(salt, Base64.NO_WRAP) + "$" +
@@ -103,9 +121,18 @@ object SecurityManager {
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
     }
 
+    /** Ask for the PIN (or fingerprint) when Loom is opened. Only works while a PIN exists. */
+    fun isAppLockEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_APP_LOCK, false) && getPin(context) != null
+
+    fun setAppLockEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { putBoolean(KEY_APP_LOCK, enabled) }
+    }
+
     fun clearPin(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             remove(KEY_PIN)
+            remove(KEY_APP_LOCK)
             remove(KEY_FAILED_ATTEMPTS)
             remove(KEY_LOCKED_UNTIL)
         }

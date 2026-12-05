@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
@@ -74,7 +75,13 @@ fun TableBlockRenderer(
                     onDismissRequest = { showTableOptions = false },
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface)
                 ) {
-                    DropdownMenuItem(text = { Text("Delete Table", color = MaterialTheme.colorScheme.error) }, onClick = { onDeleteBlock("", true) })
+                    // The first row as a bold header (stored in the block's isChecked flag)
+                    DropdownMenuItem(
+                        text = { Text("Header row") },
+                        trailingIcon = { if (block.isChecked) Icon(Icons.Default.Check, null) },
+                        onClick = { showTableOptions = false; onUpdate(block.copy(isChecked = !block.isChecked)) }
+                    )
+                    DropdownMenuItem(text = { Text("Delete Table", color = MaterialTheme.colorScheme.error) }, onClick = { showTableOptions = false; onDeleteBlock("", true) })
                 }
             }
         }
@@ -87,11 +94,14 @@ fun TableBlockRenderer(
                             val cell = remember(rawCell) { parseCell(rawCell) }
                             val isFocused = focusedCell == (rIndex to cIndex)
 
-                            Box(modifier = Modifier.width(colWidths.getOrElse(cIndex) { 120f }.dp).height(rowHeights.getOrElse(rIndex) { 48f }.dp)) {
+                            // Rows grow with their text (the set height is the minimum)
+                            Box(modifier = Modifier.width(colWidths.getOrElse(cIndex) { 120f }.dp).heightIn(min = rowHeights.getOrElse(rIndex) { 48f }.dp).fillMaxHeight()) {
                                 if (cell.isDeleted) {
                                     Box(modifier = Modifier.fillMaxSize().padding(4.dp))
                                 } else {
-                                    val bgColor = cell.colorHex?.let { try { Color(it.toColorInt()) } catch(_: Exception){Color.Transparent} } ?: Color.Transparent
+                                    val isHeader = block.isChecked && rIndex == 0
+                                    val bgColor = cell.colorHex?.let { try { Color(it.toColorInt()) } catch(_: Exception){Color.Transparent} }
+                                        ?: if (isHeader) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else Color.Transparent
                                     Surface(
                                         modifier = Modifier.fillMaxSize().border(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
                                         color = bgColor
@@ -125,7 +135,6 @@ fun TableBlockRenderer(
                                                     }
                                                 },
                                                 modifier = Modifier.fillMaxSize()
-                                                    .verticalScroll(rememberScrollState())
                                                     .onFocusChanged {
                                                         if (it.isFocused) {
                                                             focusedCell = rIndex to cIndex
@@ -133,7 +142,11 @@ fun TableBlockRenderer(
                                                         }
                                                     }
                                                     .padding(8.dp),
-                                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onBackground),
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = MaterialTheme.colorScheme.onBackground,
+                                                    fontWeight = if (isHeader) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                                                    textDirection = androidx.compose.ui.text.style.TextDirection.Content
+                                                ),
                                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
                                             )
 
@@ -209,9 +222,13 @@ fun TableBlockRenderer(
         }
     }
 
-    if (cellOptionsTarget != null) {
-        val (r, c) = cellOptionsTarget!!
-        val currentCell = parseCell(block.tableData[r][c])
+    // The table can change under the open dialog (undo, a row removed): close it instead of crashing
+    val target = cellOptionsTarget
+    val targetCell = target?.let { (r, c) -> block.tableData.getOrNull(r)?.getOrNull(c) }
+    if (target != null && targetCell == null) cellOptionsTarget = null
+    if (target != null && targetCell != null) {
+        val (r, c) = target
+        val currentCell = parseCell(targetCell)
         var showColorWheel by remember { mutableStateOf(false) }
 
         AlertDialog(

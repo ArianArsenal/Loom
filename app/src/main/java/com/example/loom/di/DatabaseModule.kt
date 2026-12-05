@@ -49,4 +49,12 @@ object DatabaseModule {
     fun provideSandboxDao(database: AppDatabase): SandboxDao {
         return database.sandboxDao
     }
+
+    @Provides
+    fun provideHabitDao(database: AppDatabase): com.example.loom.data.local.dao.HabitDao {
+        return database.habitDao
+    }
+
+    @Provides
+    fun provideBirthdayDao(database: AppDatabase): com.example.loom.data.local.dao.BirthdayDao = database.birthdayDao
 }

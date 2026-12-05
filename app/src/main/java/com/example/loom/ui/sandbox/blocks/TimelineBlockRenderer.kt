@@ -20,9 +20,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -100,13 +109,14 @@ fun TimelineBlockRenderer(
     recentTableColors: MutableList<Color>,
     focusRequesters: MutableMap<String, androidx.compose.ui.focus.FocusRequester>, // --- FIX: Retained type mapping ---
     onUpdate: (SandboxBlock) -> Unit,
-    onDeleteBlock: (String, Boolean) -> Unit
+    onDeleteBlock: (String, Boolean) -> Unit,
+    isReadOnly: Boolean = false
 ) {
     val currentBlock by rememberUpdatedState(block)
 
     var showSettings by remember { mutableStateOf(false) }
 
-    val settings = remember(currentBlock.secondaryContent) { try { Json.decodeFromString<TimelineSettings>(currentBlock.secondaryContent) } catch (_: Exception) { TimelineSettings() } }
+    val settings = remember(currentBlock.secondaryContent) { try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineSettings>(currentBlock.secondaryContent) } catch (_: Exception) { TimelineSettings() } }
 
     val rowHeight = 60.dp
     val hourWidth = 120.dp
@@ -144,7 +154,7 @@ fun TimelineBlockRenderer(
     // --- EVENT PROPERTIES DIALOG ---
     val propsCard = cardToEditProps
     if (propsCard != null) {
-        val meta = try { Json.decodeFromString<TimelineCardMeta>(propsCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() } // --- FIX: Unused 'e' ---
+        val meta = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineCardMeta>(propsCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() } // --- FIX: Unused 'e' ---
 
         var title by remember { mutableStateOf(propsCard.content.replace("\u200B", "")) }
         var dayIndex by remember { mutableIntStateOf(meta.dayIndex) }
@@ -490,7 +500,7 @@ fun TimelineBlockRenderer(
     // --- FULL SCREEN CANVAS DIALOG ---
     val canvasCard = currentBlock.children.find { it.id == activeCanvasCardId }
     if (canvasCard != null) {
-        val meta = try { Json.decodeFromString<TimelineCardMeta>(canvasCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() } // --- FIX: Unused e ---
+        val meta = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineCardMeta>(canvasCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() } // --- FIX: Unused e ---
         val cardColor = try { Color(meta.colorHex.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.primary } // --- FIX: KTX Color & Unused e ---
 
         Dialog(
@@ -555,7 +565,7 @@ fun TimelineBlockRenderer(
                                     BlockRenderer(
                                         block = childBlock, numberIndex = cNumberedIndex, allSpaces = allSpaces, currentSpaceId = currentSpaceId, recentTableColors = recentTableColors,
                                         focusRequesters = focusRequesters, focusTargetId = canvasFocusedBlockId, allBlocks = childrenBlocks,
-                                        isWidgetMode = false, isReadOnly = false,
+                                        isWidgetMode = false, isReadOnly = isReadOnly,
                                         onScrollToBlock = {}, onScrollToTop = {}, onNavigateToSpace = {}, onCreateLinkedSpace = { "" },
                                         onFocusRequest = { canvasFocusedBlockId = it },
                                         onMove = { offset ->
@@ -692,7 +702,16 @@ fun TimelineBlockRenderer(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(currentBlock.content.replace("\u200B", "").ifEmpty { "Weekly Schedule" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                val titleText = currentBlock.content.replace("\u200B", "")
+                BasicTextField(
+                    value = titleText,
+                    onValueChange = { onUpdate(currentBlock.copy(content = "\u200B" + it.replace("\n", " "))) },
+                    textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, textDirection = androidx.compose.ui.text.style.TextDirection.Content),
+                    singleLine = true,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner -> Box { if (titleText.isEmpty()) Text("Weekly Schedule", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = Color.Gray); inner() } }
+                )
                 Row {
                     IconButton(onClick = {
                         val newEvent = SandboxBlock(type = BlockType.TIMELINE_CARD, content = "\u200BNew Event", secondaryContent = Json.encodeToString(TimelineCardMeta(startTimeMin = settings.startHour * 60)))
@@ -766,28 +785,100 @@ fun TimelineBlockRenderer(
                                 }
                             }
 
-                            currentBlock.children.forEach { childCard ->
-                                val meta = try { Json.decodeFromString<TimelineCardMeta>(childCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() }
+                            // Parsed once per change, not on every frame
+                            // Only real events (the empty placeholder child every block gets is not one)
+                            val events = remember(currentBlock.children) { currentBlock.children.filter { it.type == BlockType.TIMELINE_CARD } }
+                            val metas = remember(events) {
+                                events.associate { it.id to (try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineCardMeta>(it.secondaryContent) } catch (_: Exception) { TimelineCardMeta() }) }
+                            }
+                            val lanes = remember(metas) { timelineLanes(metas) }
+                            val density = LocalDensity.current
+                            val minutePx = with(density) { minuteWidthDp.toPx() }
+                            val rowPx = with(density) { rowHeight.toPx() }
+                            val step = settings.granularityMin.coerceIn(1, 60)
+                            fun saveMeta(id: String, meta: TimelineCardMeta) {
+                                onUpdate(currentBlock.copy(children = currentBlock.children.map { if (it.id == id) it.copy(secondaryContent = Json.encodeToString(meta)) else it }))
+                            }
+                            var movingId by remember { mutableStateOf<String?>(null) }
+                            var moveOffset by remember { mutableStateOf(Offset.Zero) }
+                            var resizingId by remember { mutableStateOf<String?>(null) }
+                            var resizeDx by remember { mutableFloatStateOf(0f) }
+
+                            events.forEach { childCard ->
+                                val meta = metas[childCard.id] ?: TimelineCardMeta()
                                 val cardStartTotalMin = meta.startTimeMin
                                 val visibleStartMin = settings.startHour * 60
 
-                                if (cardStartTotalMin >= visibleStartMin && cardStartTotalMin < settings.endHour * 60) {
+                                val cardEndTotalMin = cardStartTotalMin + meta.durationMin.coerceAtLeast(step)
+                                if (cardEndTotalMin > visibleStartMin && cardStartTotalMin < settings.endHour * 60) {
+                                    key(childCard.id) {
                                     val cardColor = try { Color(meta.colorHex.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.primary }
+                                    val (lane, laneCount) = lanes[childCard.id] ?: (0 to 1)
+                                    val laneHeight = (rowHeight - 14.dp) / laneCount
 
-                                    val cardXDp = minuteWidthDp * (cardStartTotalMin - visibleStartMin)
-                                    val cardYDp = rowHeight * meta.dayIndex
-                                    val cardWidthDp = minuteWidthDp * meta.durationMin
+                                    val hiddenBefore = (visibleStartMin - cardStartTotalMin).coerceAtLeast(0)
+                                    val cardXDp = minuteWidthDp * (cardStartTotalMin - visibleStartMin + hiddenBefore)
+                                    val cardYDp = rowHeight * meta.dayIndex + 8.dp + laneHeight * lane
+                                    val extraMin = if (resizingId == childCard.id) (resizeDx / minutePx).roundToInt() else 0
+                                    val cardWidthDp = minuteWidthDp * ((meta.durationMin + extraMin).coerceAtLeast(step) - hiddenBefore).coerceAtLeast(step)
+                                    val latestMeta by rememberUpdatedState(meta)
 
                                     Box(
                                         modifier = Modifier
                                             .offset(x = cardXDp, y = cardYDp)
+                                            .zIndex(if (movingId == childCard.id) 1f else 0f)
+                                            .graphicsLayer {
+                                                if (movingId == childCard.id) { translationX = moveOffset.x; translationY = moveOffset.y; shadowElevation = 10f }
+                                            }
                                             .width(cardWidthDp)
-                                            .height(rowHeight - 8.dp)
-                                            .padding(top = 8.dp)
+                                            .height(laneHeight)
+                                            .padding(bottom = 2.dp)
                                             .background(cardColor, RoundedCornerShape(8.dp))
+                                            .pointerInput(childCard.id, isReadOnly) {
+                                                if (isReadOnly) return@pointerInput
+                                                // Hold, then drag: sideways changes the time, up/down the day
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = { movingId = childCard.id; moveOffset = Offset.Zero },
+                                                    onDrag = { change, amount -> change.consume(); moveOffset += amount },
+                                                    onDragEnd = {
+                                                        val m = latestMeta
+                                                        val minutes = ((moveOffset.x / minutePx) / step).roundToInt() * step
+                                                        val days = (moveOffset.y / rowPx).roundToInt()
+                                                        val latestStart = settings.endHour * 60 - m.durationMin.coerceAtLeast(step)
+                                                        val start = (m.startTimeMin + minutes).coerceIn(settings.startHour * 60, latestStart.coerceAtLeast(settings.startHour * 60))
+                                                        val day = (m.dayIndex + days).coerceIn(0, 6)
+                                                        movingId = null; moveOffset = Offset.Zero
+                                                        if (start != m.startTimeMin || day != m.dayIndex) saveMeta(childCard.id, m.copy(startTimeMin = start, dayIndex = day))
+                                                    },
+                                                    onDragCancel = { movingId = null; moveOffset = Offset.Zero }
+                                                )
+                                            }
                                             .clickable { activeCanvasCardId = childCard.id }
                                     ) {
-                                        Text(text = childCard.content.replace("\u200B", ""), style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(6.dp), maxLines = 1)
+                                        Text(text = childCard.content.replace("\u200B", ""), style = MaterialTheme.typography.labelSmall, color = if (cardColor.luminance() > 0.55f) Color.Black else Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp).padding(end = 10.dp), maxLines = 1)
+                                        // Right edge: drag to make it longer or shorter
+                                        Box(
+                                            modifier = Modifier.align(Alignment.CenterEnd).width(14.dp).fillMaxHeight()
+                                                .pointerInput(childCard.id, isReadOnly) {
+                                                    if (isReadOnly) return@pointerInput
+                                                    detectHorizontalDragGestures(
+                                                        onDragStart = { resizingId = childCard.id; resizeDx = 0f },
+                                                        onHorizontalDrag = { change, amount -> change.consume(); resizeDx += amount },
+                                                        onDragEnd = {
+                                                            val m = latestMeta
+                                                            val minutes = ((resizeDx / minutePx) / step).roundToInt() * step
+                                                            val maxDuration = settings.endHour * 60 - m.startTimeMin
+                                                            val duration = (m.durationMin + minutes).coerceIn(step, maxDuration.coerceAtLeast(step))
+                                                            resizingId = null; resizeDx = 0f
+                                                            if (duration != m.durationMin) saveMeta(childCard.id, m.copy(durationMin = duration))
+                                                        },
+                                                        onDragCancel = { resizingId = null; resizeDx = 0f }
+                                                    )
+                                                }
+                                        ) {
+                                            Box(modifier = Modifier.align(Alignment.Center).width(3.dp).height(16.dp).background(Color.White.copy(alpha = 0.6f), RoundedCornerShape(2.dp)))
+                                        }
+                                    }
                                     }
                                 }
                             }
@@ -797,4 +888,23 @@ fun TimelineBlockRenderer(
             }
         }
     }
+}
+/**
+ * Side-by-side lanes for events that overlap on the same day: id -> (lane, lanes in that day).
+ * Each event takes the first lane free at its start time.
+ */
+internal fun timelineLanes(metas: Map<String, TimelineCardMeta>): Map<String, Pair<Int, Int>> {
+    val result = mutableMapOf<String, Pair<Int, Int>>()
+    metas.entries.groupBy { it.value.dayIndex }.forEach { (_, events) ->
+        val laneEnds = mutableListOf<Int>()
+        val laneOf = mutableMapOf<String, Int>()
+        events.sortedWith(compareBy({ it.value.startTimeMin }, { -it.value.durationMin })).forEach { (id, m) ->
+            val end = m.startTimeMin + m.durationMin.coerceAtLeast(1)
+            val lane = laneEnds.indexOfFirst { it <= m.startTimeMin }.takeIf { it >= 0 } ?: laneEnds.size.also { laneEnds.add(0) }
+            laneEnds[lane] = end
+            laneOf[id] = lane
+        }
+        laneOf.forEach { (id, lane) -> result[id] = lane to laneEnds.size }
+    }
+    return result
 }

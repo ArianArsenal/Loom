@@ -1,6 +1,5 @@
 package com.example.loom.ui.notes
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,147 +25,96 @@ import androidx.compose.material.icons.filled.Window
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager // --- FIX ---
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.toColorInt // --- FIX ---
+import androidx.core.graphics.toColorInt
 import com.example.loom.data.local.entity.DiaryNote
 import com.example.loom.data.local.entity.NoteTag
-import com.example.loom.ui.home.HomeViewModel
-import com.example.loom.util.SecurityManager // --- FIX ---
-import kotlinx.coroutines.delay
+import com.example.loom.ui.home.components.homeDateLabel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import java.text.SimpleDateFormat // --- FIX ---
-import java.util.Date // --- FIX ---
-import java.util.Locale // --- FIX ---
-import kotlin.time.Duration.Companion.milliseconds
+import java.time.LocalDate
+
+private val listJson = Json { ignoreUnknownKeys = true }
+
+/** Readable text of an entry for previews and search (checklist items marked). */
+internal fun entryPreview(note: DiaryNote): String {
+    if (com.example.loom.util.NoteCrypto.isEncrypted(note.blocksJson)) return "Private entry that can't be opened on this phone"
+    val blocks = try { listJson.decodeFromString<List<NoteBlock>>(note.blocksJson) } catch (_: Exception) { emptyList() }
+    return blocks.filter { it.type == "text" || it.type == "check" }
+        .joinToString("\n") { (if (it.type == "check") (if (it.isChecked) "[x] " else "[ ] ") else "") + it.content.replace(ZWSP, "") }
+        .ifBlank { note.content }
+}
+
+/** "Friday, 4 December" (Persian when Jalali is on). */
+internal fun entryDateLabel(dateId: String, jalali: Boolean): String = runCatching {
+    val date = LocalDate.parse(dateId)
+    // The Jalali label has the year; add it to Gregorian ones from other years
+    homeDateLabel(date, jalali) + if (!jalali && date.year != LocalDate.now().year) ", ${date.year}" else ""
+}.getOrDefault(dateId)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun NoteListScreen(
-    notes: List<DiaryNote>, allTags: List<NoteTag>, viewMode: Int, viewModel: HomeViewModel,
-    onAddClick: () -> Unit, onNoteClick: (DiaryNote) -> Unit, onDeleteNote: (DiaryNote) -> Unit
+    notes: List<DiaryNote>, allTags: List<NoteTag>, viewMode: Int, jalali: Boolean, viewModel: DiaryViewModel,
+    onWriteToday: () -> Unit, onNoteClick: (DiaryNote) -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var noteToUnlock by remember { mutableStateOf<DiaryNote?>(null) }
-    var showPinFallback by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var tagFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var tagToDeleteName by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var showNoSecurityDialog by remember { mutableStateOf(false) }
-    var isCardLocked by remember { mutableStateOf(false) }
-
-    var passwordInput by remember { mutableStateOf("") }
-    var passwordError by remember { mutableStateOf(false) }
-    var tagToDelete by remember { mutableStateOf<NoteTag?>(null) }
-
-    val context = LocalContext.current
-    val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsStateWithLifecycle()
-
-    // Note bodies now live in blocksJson (content is empty), so search the decoded block text.
-    // Private note bodies are left out so search can't reveal what they contain.
-    val searchableText = remember(notes) {
-        notes.associate { note ->
-            note.id to if (note.isPrivate) "" else {
-                val blockText = try {
-                    Json.decodeFromString<List<NoteBlock>>(note.blocksJson).filter { it.type != "image" }.joinToString(" ") { it.content }
-                } catch (_: Exception) { "" }
-                note.content + " " + blockText
-            }
-        }
+    // Private bodies are left out so search can't reveal what they contain; ی/ي and ک/ك match
+    val searchable = remember(notes) {
+        notes.associate { n -> n.id to JournalMerge.normalize(if (n.isPrivate) "" else n.title + " " + entryPreview(n)) }
     }
-    val filteredNotes = notes.filter {
-        it.title.contains(searchQuery, true) || searchableText[it.id].orEmpty().contains(searchQuery, true) || it.tag.contains(searchQuery, true)
+    val filteredNotes = remember(notes, searchQuery, tagFilter, searchable) {
+        val q = JournalMerge.normalize(searchQuery.trim())
+        notes.filter { n -> (tagFilter == null || n.tag == tagFilter) && (q.isEmpty() || searchable[n.id].orEmpty().contains(q) || JournalMerge.normalize(n.tag).contains(q)) }
     }
+    val pinnedNotes = remember(filteredNotes) { filteredNotes.filter { it.isPinned } }
+    val unpinnedNotes = remember(filteredNotes) { filteredNotes.filter { !it.isPinned } }
 
-    // Swipe-delete is instant, so offer an undo
     val snackbarHostState = remember { SnackbarHostState() }
-    val undoScope = rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     val deleteWithUndo: (DiaryNote) -> Unit = { note ->
-        onDeleteNote(note)
-        undoScope.launch {
-            val result = snackbarHostState.showSnackbar("Note deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
-            if (result == SnackbarResult.ActionPerformed) viewModel.restoreDiaryNote(note)
+        viewModel.deleteEntry(note)
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar("Entry deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) viewModel.restoreEntry(note)
         }
     }
 
-    val pinnedNotes = filteredNotes.filter { it.isPinned }
-    val unpinnedNotes = filteredNotes.filter { !it.isPinned }
-
-    if (showNoSecurityDialog) {
-        AlertDialog(
-            onDismissRequest = { showNoSecurityDialog = false; isCardLocked = false },
-            title = { Text("Security Not Configured", fontWeight = FontWeight.Bold) },
-            text = { Text("This note is private, but you haven't set up an App PIN or Biometric unlock. Please go to Settings to configure your security.") },
-            confirmButton = {
-                Button(onClick = { showNoSecurityDialog = false; isCardLocked = false }) { Text("OK") }
-            }
-        )
-    }
-
-    if (showPinFallback && noteToUnlock != null) {
-        val savedPin = SecurityManager.getPin(context)
-
-        AlertDialog(
-            onDismissRequest = { noteToUnlock = null; passwordInput = ""; passwordError = false; showPinFallback = false; isCardLocked = false },
-            title = { Text("Private Note") },
-            text = {
-                Column {
-                    if (savedPin.isNullOrBlank()) {
-                        Text("No PIN has been configured. Please go to Settings to set up an App PIN.", color = MaterialTheme.colorScheme.error)
-                    } else {
-                        Text("Enter your custom PIN to unlock:", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = passwordInput, onValueChange = { passwordInput = it; passwordError = false },
-                            isError = passwordError, visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true, modifier = Modifier.fillMaxWidth()
-                        )
-                        if (passwordError) Text("Incorrect PIN", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                if (!savedPin.isNullOrBlank()) {
-                    Button(onClick = {
-                        if (SecurityManager.verifyPin(context, passwordInput)) {
-                            onNoteClick(noteToUnlock!!)
-                            noteToUnlock = null
-                            passwordInput = ""
-                            passwordError = false
-                            showPinFallback = false
-                            isCardLocked = false
-                        } else passwordError = true
-                    }) { Text("Unlock") }
-                }
-            },
-            dismissButton = { TextButton(onClick = { noteToUnlock = null; passwordInput = ""; passwordError = false; showPinFallback = false; isCardLocked = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (tagToDelete != null) {
-        AlertDialog(
-            onDismissRequest = { tagToDelete = null },
-            title = { Text("Delete Tag & Notes?") },
-            text = { Text("Are you sure you want to delete '${tagToDelete?.name}'? This will permanently delete ALL notes associated with this tag.") },
+    tagToDeleteName?.let { name ->
+        val tag = allTags.firstOrNull { it.name == name }
+        if (tag == null) tagToDeleteName = null else AlertDialog(
+            onDismissRequest = { tagToDeleteName = null },
+            title = { Text("Delete tag \"${tag.name}\"?") },
+            text = { Text("Entries with this tag keep their text and move to \"Personal\".") },
             confirmButton = {
                 Button(onClick = {
-                    val associatedNotes = notes.filter { it.tag == tagToDelete!!.name }
-                    associatedNotes.forEach { viewModel.deleteDiaryNote(it) }
-                    viewModel.deleteNoteTag(tagToDelete!!)
-                    if (searchQuery == tagToDelete?.name) searchQuery = ""
-                    tagToDelete = null
-                }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete All") }
+                    tagToDeleteName = null
+                    if (tagFilter == tag.name) tagFilter = null
+                    scope.launch {
+                        val affected = viewModel.deleteTag(tag)
+                        val r = snackbarHostState.showSnackbar("Tag deleted", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                        if (r == SnackbarResult.ActionPerformed) viewModel.restoreTag(tag, affected)
+                    }
+                }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { tagToDelete = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { tagToDeleteName = null }) { Text("Cancel") } }
         )
     }
 
@@ -174,42 +122,47 @@ fun NoteListScreen(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddClick, containerColor = MaterialTheme.colorScheme.primary) { Icon(Icons.Default.Add, "Add Note", tint = MaterialTheme.colorScheme.onPrimary) }
+            FloatingActionButton(onClick = onWriteToday, containerColor = MaterialTheme.colorScheme.primary) { Icon(Icons.Default.Add, "Write today's entry", tint = MaterialTheme.colorScheme.onPrimary) }
         }
     ) { paddingValues ->
         Column(modifier = Modifier.fillMaxSize().padding(paddingValues).padding(horizontal = 16.dp)) {
             Spacer(modifier = Modifier.height(24.dp))
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Diary & Notes", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                Text("Diary", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
 
-                IconButton(onClick = { viewModel.setDiaryViewMode((viewMode + 1) % 3) }) {
+                IconButton(onClick = { viewModel.setViewMode((viewMode + 1) % 3) }) {
                     val icon = when (viewMode) { 0 -> Icons.Default.ViewAgenda; 1 -> Icons.Default.GridView; else -> Icons.Default.Window }
-                    Icon(icon, contentDescription = "Toggle View")
+                    Icon(icon, contentDescription = "Change layout")
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
             OutlinedTextField(
                 value = searchQuery, onValueChange = { searchQuery = it },
-                placeholder = { Text("Search notes...") }, leadingIcon = { Icon(Icons.Default.Search, "Search") },
+                placeholder = { Text("Search entries...") }, leadingIcon = { Icon(Icons.Default.Search, null) },
                 modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(50), singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
                 colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outline, focusedBorderColor = MaterialTheme.colorScheme.primary)
             )
             Spacer(modifier = Modifier.height(16.dp))
 
             LazyRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(allTags) { tag ->
+                items(allTags, key = { it.name }) { tag ->
                     val tagColor = try { Color(tag.colorHex.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.primary }
+                    val isOn = tagFilter == tag.name
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (searchQuery == tag.name) tagColor.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.combinedClickable(
-                            onClick = { searchQuery = if (searchQuery == tag.name) "" else tag.name },
-                            onLongClick = { tagToDelete = tag }
-                        )
+                        color = if (isOn) tagColor.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .combinedClickable(
+                                onClickLabel = "Filter", onLongClickLabel = "Delete tag",
+                                onClick = { tagFilter = if (isOn) null else tag.name },
+                                onLongClick = { tagToDeleteName = tag.name }
+                            )
+                            .semantics { selected = isOn }
                     ) {
-                        Text(tag.name, style = MaterialTheme.typography.labelMedium, color = if (searchQuery == tag.name) tagColor else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                        Text(tag.name, style = MaterialTheme.typography.labelMedium, color = if (isOn) tagColor else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                     }
                 }
             }
@@ -217,51 +170,13 @@ fun NoteListScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             if (notes.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("It's quiet here. Tap + to start.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No entries yet. Tap + to write about today.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } else if (filteredNotes.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No entries match.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } else {
                 val gridColumns = when (viewMode) { 0 -> 1; 1 -> 2; else -> 3 }
                 val cardHeight = when (viewMode) { 0 -> 140.dp; 1 -> 180.dp; else -> 160.dp }
-
-                val savedPin = SecurityManager.getPin(context)
-                val focusManager = LocalFocusManager.current
-                val scope = rememberCoroutineScope()
-
-                val handleUnlockRequest: (DiaryNote) -> Unit = { note ->
-                    if (!isCardLocked) {
-                        isCardLocked = true
-                        focusManager.clearFocus()
-
-                        val hasPin = !savedPin.isNullOrBlank()
-                        val hasBio = isBiometricEnabled && SecurityManager.hasBiometricHardware(context)
-
-                        if (!hasPin && !hasBio) {
-                            showNoSecurityDialog = true
-                        } else if (hasBio) {
-                            scope.launch {
-                                delay(100.milliseconds) // --- FIX ---
-                                SecurityManager.authenticate(
-                                    context = context,
-                                    title = "Unlock Private Note",
-                                    onSuccess = {
-                                        onNoteClick(note)
-                                        isCardLocked = false
-                                    },
-                                    onFallback = {
-                                        if (hasPin) {
-                                            noteToUnlock = note
-                                            showPinFallback = true
-                                        } else {
-                                            showNoSecurityDialog = true
-                                        }
-                                    }
-                                )
-                            }
-                        } else {
-                            noteToUnlock = note
-                            showPinFallback = true
-                        }
-                    }
-                }
+                val tagColors = remember(allTags) { allTags.associate { t -> t.name to runCatching { Color(t.colorHex.toColorInt()) }.getOrNull() } }
 
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(gridColumns),
@@ -274,18 +189,14 @@ fun NoteListScreen(
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Text("Pinned", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                         }
-                        items(pinnedNotes, key = { it.id }) { note ->
-                            NoteCard(note, allTags, cardHeight, onNoteClick, deleteWithUndo, handleUnlockRequest)
-                        }
+                        items(pinnedNotes, key = { it.id }) { note -> NoteCard(note, tagColors[note.tag], cardHeight, jalali, onNoteClick, deleteWithUndo) }
                     }
 
                     if (unpinnedNotes.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text("Notes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                            Text("Entries", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
                         }
-                        items(unpinnedNotes, key = { it.id }) { note ->
-                            NoteCard(note, allTags, cardHeight, onNoteClick, deleteWithUndo, handleUnlockRequest)
-                        }
+                        items(unpinnedNotes, key = { it.id }) { note -> NoteCard(note, tagColors[note.tag], cardHeight, jalali, onNoteClick, deleteWithUndo) }
                     }
                 }
             }
@@ -295,14 +206,16 @@ fun NoteListScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NoteCard(note: DiaryNote, allTags: List<NoteTag>, height: androidx.compose.ui.unit.Dp, onNoteClick: (DiaryNote) -> Unit, onDeleteNote: (DiaryNote) -> Unit, onUnlockRequest: (DiaryNote) -> Unit) {
-    val tagObj = allTags.find { it.name == note.tag }
-    val tagColor = try { tagObj?.colorHex?.let { Color(it.toColorInt()) } } catch (_: Exception) { null } // --- FIX ---
+fun NoteCard(note: DiaryNote, tagColor: Color?, height: androidx.compose.ui.unit.Dp, jalali: Boolean, onNoteClick: (DiaryNote) -> Unit, onDeleteNote: (DiaryNote) -> Unit) {
     val containerColor = tagColor?.copy(alpha = 0.2f) ?: MaterialTheme.colorScheme.primaryContainer
+    val dateLabel = remember(note.dateId, jalali) { entryDateLabel(note.dateId, jalali) }
+    val preview = remember(note.blocksJson, note.isPrivate) { if (note.isPrivate) "" else entryPreview(note) }
 
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) { onDeleteNote(note); true } else false }
-    )
+    // Deleted only once the swipe has settled (Undo in the list's message bar)
+    val dismissState = rememberSwipeToDismissBoxState()
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) onDeleteNote(note)
+    }
 
     SwipeToDismissBox(
         state = dismissState, enableDismissFromStartToEnd = false, enableDismissFromEndToStart = !note.isPrivate,
@@ -314,33 +227,38 @@ fun NoteCard(note: DiaryNote, allTags: List<NoteTag>, height: androidx.compose.u
         }
     ) {
         ElevatedCard(
-            modifier = Modifier.fillMaxWidth().height(height).clickable { if (note.isPrivate) onUnlockRequest(note) else onNoteClick(note) },
+            modifier = Modifier.fillMaxWidth().height(height)
+                .clickable(onClickLabel = if (note.isPrivate) "Unlock" else "Open") { onNoteClick(note) }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = dateLabel + (Moods.label(note.mood)?.let { ", mood $it" } ?: "") + if (note.isPrivate) ", private" else ""
+                },
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp).fillMaxSize()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        if (note.isPinned) Icon(Icons.Default.PushPin, "Pinned", modifier = Modifier.size(16.dp).padding(end = 4.dp), tint = MaterialTheme.colorScheme.primary)
-                        if (note.isFavorite) Icon(Icons.Default.Favorite, "Fav", tint = Color.Red, modifier = Modifier.size(16.dp).padding(end = 4.dp))
-                        Text(note.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) // --- FIX ---
-                    }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (note.isPinned) Icon(Icons.Default.PushPin, null, modifier = Modifier.size(16.dp).padding(end = 4.dp), tint = MaterialTheme.colorScheme.primary)
+                    if (note.isFavorite) Icon(Icons.Default.Favorite, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp).padding(end = 4.dp))
+                    Text(
+                        dateLabel, style = MaterialTheme.typography.titleMedium.merge(if (jalali) TextStyle(textDirection = TextDirection.Rtl) else TextStyle()),
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                    )
+                    Moods.face(note.mood)?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
                 if (note.isPrivate) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Lock, "Private", modifier = Modifier.size(14.dp))
+                        Icon(Icons.Outlined.Lock, null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Locked", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic)
                     }
                 } else {
-                    val blocks = try { Json.decodeFromString<List<NoteBlock>>(note.blocksJson) } catch (_: Exception) { emptyList() }
-                    val previewText = blocks.filter { it.type == "text" || it.type == "check" }
-                        .joinToString("\n") { if (it.type == "check") (if (it.isChecked) "[x] " else "[ ] ") + it.content.replace(ZWSP, "") else it.content.replace(ZWSP, "") }
-
-                    Text(previewText.ifBlank { note.content }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis) // --- FIX ---
+                    if (note.title.isNotBlank() && !com.example.loom.util.NoteCrypto.isEncrypted(note.title)) {
+                        Text(note.title, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(preview, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
@@ -349,9 +267,6 @@ fun NoteCard(note: DiaryNote, allTags: List<NoteTag>, height: androidx.compose.u
                     Surface(color = containerColor, shape = RoundedCornerShape(8.dp)) {
                         Text(note.tag, style = MaterialTheme.typography.labelSmall, color = tagColor ?: MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                     }
-
-                    val timeStr = SimpleDateFormat("MMM d • h:mm a", Locale.getDefault()).format(Date(note.timestamp)) // --- FIX ---
-                    Text(timeStr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=0.6f))
                 }
             }
         }

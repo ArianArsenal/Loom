@@ -3,7 +3,6 @@ package com.example.loom.ui.calendar
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.loom.util.TextPatterns
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -77,14 +75,42 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material.icons.outlined.Straighten
+import androidx.compose.material.icons.outlined.Cake
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
+import com.example.loom.data.repository.decodeList
+import com.example.loom.data.repository.skincareProducts
+import com.example.loom.ui.health.HealthMessenger
+import com.example.loom.ui.health.HealthViewModel
+import com.example.loom.ui.health.LocalHealthMessenger
+import com.example.loom.ui.health.LogWorkoutDialog
+import com.example.loom.ui.health.MeasurementMath
+import com.example.loom.ui.health.MeasurementsDialog
+import com.example.loom.ui.health.SupplementInterval
+import com.example.loom.ui.health.WorkoutSets
+import com.example.loom.ui.home.components.LoomSnackbarHost
+import com.example.loom.ui.home.components.homeDateLabel
+import com.example.loom.util.DateUtils
+import com.example.loom.util.NumberInput
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -101,7 +127,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -110,12 +135,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.loom.data.local.entity.ConsumedFoodLog
 import com.example.loom.data.local.entity.Exercise
 import com.example.loom.data.local.entity.FoodItem
-import com.example.loom.data.local.entity.PresetExercise
 import com.example.loom.data.local.entity.SkincareProduct
 import com.example.loom.data.local.entity.SkincareRoutine
 import com.example.loom.ui.health.ProductProfileDialog
@@ -144,6 +166,9 @@ private val fullDateFormatter = DateTimeFormatter.ofPattern("EEEE, MMMM d")
 private fun Float.formatWeight(): String {
     return if (this % 1f == 0f) this.toInt().toString() else this.toString()
 }
+
+private fun dayDescription(date: LocalDate, jalali: Boolean, hasData: Boolean): String =
+    (if (jalali) homeDateLabel(date, true) else date.format(fullDateFormatter)) + if (hasData) ", has logs" else ""
 
 @Composable
 fun SimpleMacroRing(calories: Int, target: Int, modifier: Modifier = Modifier) {
@@ -187,9 +212,25 @@ fun AnalyticsBox(title: String, value: String, icon: ImageVector, modifier: Modi
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun CalendarScreen(viewModel: CalendarViewModel) {
-    val context = LocalContext.current
+fun CalendarScreen(
+    viewModel: CalendarViewModel,
+    openDate: LocalDate? = null,
+    onOpenDateHandled: () -> Unit = {},
+    onOpenJournal: (LocalDate) -> Unit = {},
+    health: HealthViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+) {
     val focusManager = LocalFocusManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    // Messages and Undo, same bar as Home and Health
+    fun showMessage(text: String, undo: (() -> Unit)? = null) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(text, actionLabel = if (undo != null) "Undo" else null, duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) undo?.invoke()
+        }
+    }
+    val messenger = remember { HealthMessenger { text, undo -> showMessage(text, undo) } }
     val visibleMonth by viewModel.visibleMonth.collectAsStateWithLifecycle()
     val weekStart by viewModel.weekStart.collectAsStateWithLifecycle()
     val targetCalories by viewModel.targetCalories.collectAsStateWithLifecycle()
@@ -204,25 +245,28 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
 
     var showFoodDialog by rememberSaveable { mutableStateOf(false) }
     var showFoodPantryDialog by rememberSaveable { mutableStateOf(false) }
-    var foodToLog by remember { mutableStateOf<FoodItem?>(null) }
+    var foodToLog by viewModel::foodToLog
     var showNewFoodDialog by rememberSaveable { mutableStateOf(false) }
-    var foodToDelete by remember { mutableStateOf<FoodItem?>(null) }
-    var logDetailsToShow by remember { mutableStateOf<ConsumedFoodLog?>(null) }
+    var foodToDelete by viewModel::foodToDelete
+    var logDetailsId by rememberSaveable { mutableStateOf<String?>(null) }
+    val dayMeals = remember(record?.consumedFoodsJson) { decodeList<ConsumedFoodLog>(record?.consumedFoodsJson) }
+    val waterStep by viewModel.waterStep.collectAsStateWithLifecycle()
+    val jalali = visibleMonth.isJalali
 
-    val allPresets by viewModel.allPresets.collectAsStateWithLifecycle()
-    val globalTemplates by viewModel.exerciseTemplates.collectAsStateWithLifecycle()
     var showMacroEditDialog by rememberSaveable { mutableStateOf(false) }
     var showDetailedExerciseDialog by rememberSaveable { mutableStateOf(false) }
-    var exerciseToDelete by remember { mutableStateOf<Exercise?>(null) }
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var showMeasurementsDialog by rememberSaveable { mutableStateOf(false) }
 
     val skincareRoutines by viewModel.allSkincareRoutines.collectAsStateWithLifecycle()
     val skincareProducts by viewModel.allSkincareProducts.collectAsStateWithLifecycle()
     var showSkincareDialog by rememberSaveable { mutableStateOf(false) }
-    var routineToEdit by remember { mutableStateOf<SkincareRoutine?>(null) }
+    // Ids, not objects, so dialogs survive rotation and always show the stored routine
+    var routineEditId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val routineToEdit = skincareRoutines.firstOrNull { it.id == routineEditId }
+    var routineEditorKey by rememberSaveable { mutableIntStateOf(0) }
     var showDeleteConfirmDialog by rememberSaveable { mutableStateOf(false) }
-    var editingProductContext by remember { mutableStateOf<Pair<SkincareRoutine, SkincareProduct>?>(null) }
-    var skincareRoutineToRemove by remember { mutableStateOf<String?>(null) }
+    var productEdit by rememberSaveable { mutableStateOf<String?>(null) } // "routineId:index"
+    var skincareRoutineToRemove by rememberSaveable { mutableStateOf<Int?>(null) }
 
     val baseWeight by viewModel.weightFlow.collectAsStateWithLifecycle()
     var showWeightLogDialog by rememberSaveable { mutableStateOf(false) }
@@ -233,19 +277,57 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
     val categories by viewModel.supplementCategories.collectAsStateWithLifecycle()
     var showSupplementManageDialog by rememberSaveable { mutableStateOf(false) }
     var showCategoryDialog by rememberSaveable { mutableStateOf(false) }
-    var editingSupplementItem by remember { mutableStateOf<SupplementItem?>(null) }
-    var categoryToDelete by remember { mutableStateOf<String?>(null) }
+    var editingSupplementJson by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingSupplementItem = remember(editingSupplementJson) { editingSupplementJson?.let { runCatching { Json.decodeFromString<SupplementItem>(it) }.getOrNull() } }
+    fun editSupplement(item: SupplementItem?) { editingSupplementJson = item?.let { Json.encodeToString(it) } }
+    var supplementToDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var categoryToDelete by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var selectedDate by rememberSaveable { mutableStateOf(LocalDate.now()) }
+    var selectedDate by rememberSaveable { mutableStateOf(DateUtils.getLogicalToday()) }
+    // Closing the day card keeps it closed when coming back to this tab
+    var dayCardClosed by rememberSaveable { mutableStateOf(false) }
+    fun pick(date: LocalDate, moveMonth: Boolean = false) {
+        selectedDate = date
+        dayCardClosed = false
+        if (moveMonth) viewModel.showMonthOf(date)
+        viewModel.selectDate(date.format(dayMonthYearFormatter))
+    }
 
     LaunchedEffect(Unit) {
-        viewModel.selectDate(selectedDate.format(dayMonthYearFormatter))
+        if (!dayCardClosed) viewModel.selectDate(selectedDate.format(dayMonthYearFormatter))
+    }
+
+    // A day tapped elsewhere (the week strip on Home) opens here, in its month
+    LaunchedEffect(openDate) {
+        if (openDate != null) {
+            pick(openDate, moveMonth = true)
+            onOpenDateHandled()
+        }
+    }
+
+    val upcomingBirthdays by viewModel.upcomingBirthdays.collectAsStateWithLifecycle()
+    val birthdaysInMonth by viewModel.birthdaysInMonth.collectAsStateWithLifecycle()
+    var showBirthdays by rememberSaveable { mutableStateOf(false) }
+    if (showBirthdays) BirthdaysSheet(viewModel, onDismiss = { showBirthdays = false })
+
+    val measurementHistory by health.measurementHistory.collectAsStateWithLifecycle()
+    if (showMeasurementsDialog) {
+        val dayValues = remember(record?.measurementsJson) {
+            try { Json.decodeFromString<Map<String, Float>>(record?.measurementsJson?.ifBlank { "{}" } ?: "{}") } catch (_: Exception) { emptyMap() }
+        }
+        MeasurementsDialog(
+            today = dayValues,
+            latest = remember(measurementHistory) { MeasurementMath.latest(measurementHistory) },
+            onSave = { health.logMeasurements(it, selectedDateId); showMeasurementsDialog = false },
+            onDismiss = { showMeasurementsDialog = false },
+            title = "Measurements"
+        )
     }
 
     if (showWeightLogDialog) {
         val currentLoggedWeight = record?.weightLogKg ?: 0f
-        var sliderWeight by remember { mutableFloatStateOf(if (currentLoggedWeight > 0f) currentLoggedWeight else baseWeight) }
-        val listState = rememberLazyListState(initialFirstVisibleItemIndex = (sliderWeight.toInt() - 20).coerceAtLeast(0))
+        var sliderWeight by rememberSaveable { mutableFloatStateOf((if (currentLoggedWeight > 0f) currentLoggedWeight else baseWeight).coerceIn(20f, 250f)) }
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = (sliderWeight.toInt() - 20).coerceIn(0, 230))
 
         AlertDialog(
             onDismissRequest = { showWeightLogDialog = false },
@@ -299,8 +381,8 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                     ) {
                         OutlinedButton(onClick = { sliderWeight = (sliderWeight - 1f).coerceAtLeast(20f) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("-1") }
                         OutlinedButton(onClick = { sliderWeight = (sliderWeight - 0.1f).coerceAtLeast(20f) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("-.1") }
-                        OutlinedButton(onClick = { sliderWeight += 0.1f }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("+.1") }
-                        OutlinedButton(onClick = { sliderWeight += 1f }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("+1") }
+                        OutlinedButton(onClick = { sliderWeight = (sliderWeight + 0.1f).coerceAtMost(250f) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("+.1") }
+                        OutlinedButton(onClick = { sliderWeight = (sliderWeight + 1f).coerceAtMost(250f) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("+1") }
                     }
                 }
             },
@@ -314,7 +396,11 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (currentLoggedWeight > 0f) {
-                        TextButton(onClick = { viewModel.deleteDailyWeight(); showWeightLogDialog = false }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                        TextButton(onClick = {
+                            val dateId = selectedDateId
+                            viewModel.deleteDailyWeight(); showWeightLogDialog = false
+                            if (dateId != null) showMessage("Weight removed") { viewModel.restoreDailyWeight(currentLoggedWeight, dateId) }
+                        }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                     }
                     TextButton(onClick = { showWeightLogDialog = false }) { Text("Cancel") }
                 }
@@ -325,9 +411,10 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
     if (showSleepDialog) {
         val currentSleep = record?.sleepHours ?: 0f
         val currentRating = record?.sleepRating ?: 0
-        var sliderHours by remember { mutableFloatStateOf(if (currentSleep > 0f) currentSleep else 7.5f) }
-        var rating by remember { mutableIntStateOf(if (currentRating > 0) currentRating else 3) }
-        val listState = rememberLazyListState(initialFirstVisibleItemIndex = (sliderHours * 2).toInt() - 4)
+        // Half-hour steps from 1 to 16 h (as in Health); other stored values snap to the nearest step
+        var sliderHours by rememberSaveable { mutableFloatStateOf(((if (currentSleep > 0f) currentSleep else 7.5f) * 2).roundToInt().coerceIn(2, 32) / 2f) }
+        var rating by rememberSaveable { mutableIntStateOf(if (currentRating > 0) currentRating else 3) }
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = ((sliderHours - 1f) * 2).toInt().coerceIn(0, 30))
 
         AlertDialog(
             onDismissRequest = { showSleepDialog = false },
@@ -337,8 +424,8 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                     Text("${String.format(Locale.US, "%.1f", sliderHours)} Hours", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
 
                     LazyRow(state = listState, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(horizontal = 60.dp)) {
-                        items(24, key = { it }) { index ->
-                            val itemHours = 2f + (index * 0.5f)
+                        items(31, key = { it }) { index ->
+                            val itemHours = 1f + (index * 0.5f)
                             val isSelected = itemHours == sliderHours
                             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { sliderHours = itemHours }.padding(8.dp)) {
                                 Text(itemHours.toString(), style = if (isSelected) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium, color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
@@ -368,7 +455,11 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (currentSleep > 0f) {
-                        TextButton(onClick = { viewModel.deleteSleep(); showSleepDialog = false }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                        TextButton(onClick = {
+                            val dateId = selectedDateId
+                            viewModel.deleteSleep(); showSleepDialog = false
+                            if (dateId != null) showMessage("Sleep removed") { viewModel.restoreSleep(currentSleep, currentRating, dateId) }
+                        }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                     }
                     TextButton(onClick = { showSleepDialog = false }) { Text("Cancel") }
                 }
@@ -380,14 +471,10 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
         AlertDialog(
             onDismissRequest = { skincareRoutineToRemove = null },
             title = { Text("Remove Routine") },
-            text = { Text("Remove '$skincareRoutineToRemove' from this day's logs?") },
+            text = { Text("Remove '${skincareRoutines.firstOrNull { it.id == skincareRoutineToRemove }?.name ?: ""}' from this day's logs?") },
             confirmButton = {
                 Button(onClick = {
-                    val routineObj = skincareRoutines.find { it.name == skincareRoutineToRemove }
-                    val products = routineObj?.let {
-                        try { Json.decodeFromString<List<SkincareProduct>>(it.productsJson).map { p -> p.name } } catch(_: Exception) { emptyList() }
-                    } ?: emptyList()
-                    viewModel.removeLoggedSkincareRoutine(skincareRoutineToRemove!!, products)
+                    skincareRoutines.firstOrNull { it.id == skincareRoutineToRemove }?.let { viewModel.setSkincareRoutineDone(it, false) }
                     skincareRoutineToRemove = null
                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Remove") }
             },
@@ -399,9 +486,9 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
         AlertDialog(
             onDismissRequest = { categoryToDelete = null },
             title = { Text("Delete Category") },
-            text = { Text("Are you sure you want to delete '$categoryToDelete'?\n(Items in this category will still exist but should be updated)") },
+            text = { Text("Are you sure you want to delete '$categoryToDelete'?\n(Items in this category move to \"Other\")") },
             confirmButton = {
-                Button(onClick = { viewModel.deleteCategory(categoryToDelete!!); categoryToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))) { Text("Delete") }
+                Button(onClick = { categoryToDelete?.let(health::deleteCategory); categoryToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { categoryToDelete = null }) { Text("Cancel") } }
         )
@@ -417,8 +504,8 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                     Text("Hold a category to delete it.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(8.dp))
                     LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
-                        items(categories, key = { it }) { cat ->
-                            Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { categoryToDelete = cat }).padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        items(categories.distinct(), key = { it }) { cat ->
+                            Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClickLabel = "Delete category", onLongClick = { categoryToDelete = cat }).padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(cat, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
@@ -427,33 +514,57 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                     OutlinedTextField(value = newCategoryName, onValueChange = { newCategoryName = it }, label = { Text("New Category") }, modifier = Modifier.fillMaxWidth())
                 }
             },
-            confirmButton = { Button(onClick = { if (newCategoryName.isNotBlank()) { viewModel.saveCategory(newCategoryName.trim()); newCategoryName = "" } }) { Text("Add") } },
+            confirmButton = { Button(onClick = { if (newCategoryName.isNotBlank()) { health.saveCategory(newCategoryName.trim()); newCategoryName = "" } }) { Text("Add") } },
             dismissButton = { TextButton(onClick = { showCategoryDialog = false }) { Text("Close") } }
         )
     }
 
+    supplementToDeleteId?.let { id ->
+        val item = supplementsRoster.firstOrNull { it.id == id }
+        AlertDialog(
+            onDismissRequest = { supplementToDeleteId = null },
+            title = { Text("Delete ${item?.name ?: "item"}?") },
+            text = { Text("It is removed from your whole stack, not just this day.") },
+            confirmButton = {
+                Button(onClick = { health.deleteSupplementItem(id); supplementToDeleteId = null; editSupplement(null) }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { supplementToDeleteId = null }) { Text("Cancel") } }
+        )
+    }
+
     if (editingSupplementItem != null) {
-        var editName by remember { mutableStateOf(editingSupplementItem!!.name) }
-        var editDosage by remember { mutableStateOf(editingSupplementItem!!.dosage) }
-        var editCategory by remember { mutableStateOf(editingSupplementItem!!.category.ifBlank { categories.firstOrNull() ?: "Supplement" }) }
-        var editTime by remember { mutableStateOf(editingSupplementItem!!.timeOfUse.ifBlank { "Anytime" }) }
-        var editRecurrenceType by remember { mutableStateOf(editingSupplementItem!!.recurrenceType.ifBlank { "DAILY" }) }
-        var editRecurrenceVal by remember { mutableStateOf(editingSupplementItem!!.recurrenceValue) }
-        var editInstruction by remember { mutableStateOf(editingSupplementItem!!.instruction.ifBlank { "None" }) }
+        val editing = editingSupplementItem
+        val key = editing.id.ifEmpty { "new" }
+        var editName by rememberSaveable(key) { mutableStateOf(editing.name) }
+        var editDosage by rememberSaveable(key) { mutableStateOf(editing.dosage) }
+        var editCategory by rememberSaveable(key) { mutableStateOf(editing.category.ifBlank { categories.firstOrNull() ?: "Supplement" }) }
+        var editTime by rememberSaveable(key) { mutableStateOf(editing.timeOfUse.ifBlank { "Anytime" }) }
+        var editRecurrenceType by rememberSaveable(key) { mutableStateOf(editing.recurrenceType.ifBlank { "DAILY" }) }
+        // Each schedule keeps its own value, so switching between them doesn't mix "MON,TUE" and "every 3 days"
+        var editDays by rememberSaveable(key) { mutableStateOf(if (editing.recurrenceType == "SPECIFIC_DAYS") editing.recurrenceValue else "") }
+        var editEvery by rememberSaveable(key) { mutableStateOf(if (editing.recurrenceType == "INTERVAL") SupplementInterval.days(editing.recurrenceValue).toString() else "2") }
+        var editInstruction by rememberSaveable(key) { mutableStateOf(editing.instruction.ifBlank { "None" }) }
         var showSuggestions by rememberSaveable { mutableStateOf(false) }
         var catExpanded by rememberSaveable { mutableStateOf(false) }
         var timeExpanded by rememberSaveable { mutableStateOf(false) }
         var instExpanded by rememberSaveable { mutableStateOf(false) }
 
-        val allOptions = (supplementTemplates + supplementsRoster).distinctBy { it.name.lowercase(Locale.getDefault()) }
+        val allOptions = remember(supplementsRoster) { (supplementTemplates + supplementsRoster).distinctBy { it.name.lowercase(Locale.getDefault()) } }
+        val selectedDayList = editDays.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val every = NumberInput.whole(editEvery, 1, 365)
+        val canSave = editName.isNotBlank() && when (editRecurrenceType) {
+            "SPECIFIC_DAYS" -> selectedDayList.isNotEmpty()
+            "INTERVAL" -> every != null
+            else -> true
+        }
 
         AlertDialog(
-            onDismissRequest = { editingSupplementItem = null },
-            title = { Text(if (editingSupplementItem!!.id.isEmpty()) "Add Item" else "Edit Item") },
+            onDismissRequest = { editSupplement(null) },
+            title = { Text(if (editing.id.isEmpty()) "Add Item" else "Edit Item") },
             text = {
                 Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(value = editName, onValueChange = { editName = it; showSuggestions = true }, label = { Text("Name") }, modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) showSuggestions = true })
-                    val filtered = if (editName.isBlank()) allOptions else allOptions.filter { it.name.contains(editName, ignoreCase = true) }
+                    val filtered = remember(allOptions, editName) { if (editName.isBlank()) allOptions else allOptions.filter { it.name.contains(editName, ignoreCase = true) } }
                     if (filtered.isNotEmpty() && showSuggestions) {
                         ElevatedCard(modifier = Modifier.fillMaxWidth().height(160.dp), elevation = CardDefaults.elevatedCardElevation(defaultElevation = 4.dp)) {
                             LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -486,31 +597,49 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                     SegmentedControl(options = listOf("DAILY", "DAYS", "INTERVAL"), selectedOption = if(editRecurrenceType == "SPECIFIC_DAYS") "DAYS" else editRecurrenceType, onOptionSelected = { editRecurrenceType = if(it == "DAYS") "SPECIFIC_DAYS" else it })
                     if (editRecurrenceType == "SPECIFIC_DAYS") {
                         val daysOfWeek = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
-                        val selectedDays = editRecurrenceVal.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            daysOfWeek.forEach { day ->
-                                val isSel = selectedDays.contains(day)
-                                Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant).clickable { if (isSel) selectedDays.remove(day) else selectedDays.add(day); editRecurrenceVal = selectedDays.joinToString(",") }, contentAlignment = Alignment.Center) { Text(day.take(1), color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            daysOfWeek.forEachIndexed { i, day ->
+                                val isSel = selectedDayList.contains(day)
+                                val fullName = java.time.DayOfWeek.of(i + 1).getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault())
+                                Box(
+                                    modifier = Modifier.size(32.dp).clip(CircleShape).background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable(role = Role.Checkbox) { editDays = (if (isSel) selectedDayList - day else selectedDayList + day).let { sel -> daysOfWeek.filter { it in sel } }.joinToString(",") }
+                                        .semantics { contentDescription = fullName; toggleableState = ToggleableState(isSel) },
+                                    contentAlignment = Alignment.Center
+                                ) { Text(day.take(1), color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                             }
                         }
                     } else if (editRecurrenceType == "INTERVAL") {
-                        OutlinedTextField(value = editRecurrenceVal, onValueChange = { editRecurrenceVal = it }, label = { Text("Every X Days (e.g. 2)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = editEvery, onValueChange = { editEvery = it }, label = { Text("Every X Days (e.g. 2)") }, isError = every == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                     }
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    val idToSave = editingSupplementItem!!.id.ifEmpty { java.util.UUID.randomUUID().toString() }
-                    viewModel.saveSupplementItem(SupplementItem(idToSave, editName, editDosage, editCategory, editTime, editRecurrenceType, editRecurrenceVal, editInstruction))
-                    editingSupplementItem = null
-                }) { Text("Save") }
+                    val value = when (editRecurrenceType) {
+                        "SPECIFIC_DAYS" -> selectedDayList.joinToString(",")
+                        "INTERVAL" -> {
+                            // Same interval as before keeps its start day; a new one starts on the day shown
+                            val oldStart = editing.takeIf { it.recurrenceType == "INTERVAL" && SupplementInterval.days(it.recurrenceValue) == every }?.let { SupplementInterval.start(it.recurrenceValue) }
+                            SupplementInterval.encode(every ?: 2, oldStart ?: selectedDate)
+                        }
+                        else -> ""
+                    }
+                    health.saveSupplementItem(
+                        editing.copy(
+                            id = editing.id.ifEmpty { java.util.UUID.randomUUID().toString() }, name = editName, dosage = editDosage, category = editCategory,
+                            timeOfUse = editTime, recurrenceType = editRecurrenceType, recurrenceValue = value, instruction = editInstruction
+                        )
+                    )
+                    editSupplement(null)
+                }, enabled = canSave) { Text("Save") }
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (editingSupplementItem!!.id.isNotEmpty()) {
-                        TextButton(onClick = { viewModel.deleteSupplementItem(editingSupplementItem!!.id); editingSupplementItem = null }) { Text("Delete", color = Color(0xFFE53935)) }
+                    if (editing.id.isNotEmpty()) {
+                        TextButton(onClick = { supplementToDeleteId = editing.id }) { Text("Delete", color = Color(0xFFE53935)) }
                     }
-                    TextButton(onClick = { editingSupplementItem = null }) { Text("Cancel") }
+                    TextButton(onClick = { editSupplement(null) }) { Text("Cancel") }
                 }
             }
         )
@@ -526,7 +655,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                     item {
                         TextButton(
                             onClick = {
-                                editingSupplementItem = SupplementItem(id = "", name = "", dosage = "", category = categories.firstOrNull() ?: "Supplement", timeOfUse = "Anytime", recurrenceType = "DAILY", recurrenceValue = "", instruction = "None")
+                                editSupplement(SupplementItem(id = "", name = "", dosage = "", category = categories.firstOrNull() ?: "Supplement", timeOfUse = "Anytime", recurrenceType = "DAILY", recurrenceValue = "", instruction = "None", isActive = true))
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -541,7 +670,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
                         }
                         items(items, key = { it.id }) { item ->
-                            Row(modifier = Modifier.fillMaxWidth().clickable { editingSupplementItem = item }.padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(modifier = Modifier.fillMaxWidth().clickable { editSupplement(item) }.padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.name, fontWeight = FontWeight.Bold)
                                     Text("${item.dosage} • ${if(item.recurrenceType=="DAILY") "Daily" else "Scheduled"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -561,16 +690,21 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
             onDismissRequest = { foodToDelete = null },
             title = { Text("Delete Food?") },
             text = { Text("Permanently delete '${foodToDelete?.name}' from the pantry?") },
-            confirmButton = { Button(onClick = { viewModel.deleteFoodItem(foodToDelete!!); foodToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
+            confirmButton = { Button(onClick = { foodToDelete?.let(viewModel::deleteFoodItem); foodToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { foodToDelete = null }) { Text("Cancel") } }
         )
     }
 
-    if (logDetailsToShow != null) {
-        val log = logDetailsToShow!!
+    fun removeMeal(log: ConsumedFoodLog) {
+        val dateId = selectedDateId ?: return
+        viewModel.removeConsumedFoodLog(log)
+        showMessage("${log.foodName} removed") { viewModel.restoreConsumedFoodLog(log, dateId) }
+    }
+
+    dayMeals.firstOrNull { it.id == logDetailsId }?.let { log ->
         val timeStr = timelineDateFormatter.get()?.format(Date(log.timestamp)) ?: ""
         AlertDialog(
-            onDismissRequest = { logDetailsToShow = null },
+            onDismissRequest = { logDetailsId = null },
             title = { Text("Meal Details") },
             text = {
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -613,8 +747,8 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                     }
                 }
             },
-            confirmButton = { Button(onClick = { logDetailsToShow = null }) { Text("Close") } },
-            dismissButton = { TextButton(onClick = { viewModel.removeConsumedFoodLog(log); logDetailsToShow = null }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete Log") } }
+            confirmButton = { Button(onClick = { logDetailsId = null }) { Text("Close") } },
+            dismissButton = { TextButton(onClick = { removeMeal(log); logDetailsId = null }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete Log") } }
         )
     }
 
@@ -625,7 +759,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
             title = { Text("Log ${foodToLog!!.name}") },
             text = {
                 Column {
-                    val currentMultiplier = servingsStr.toFloatOrNull() ?: 1f
+                    val currentMultiplier = NumberInput.positive(servingsStr) ?: 1f
                     val dynamicCals = foodToLog!!.calories * currentMultiplier
                     val unitText = foodToLog!!.servingUnit.trim()
                     val matchResult = TextPatterns.NUMBER.find(unitText)
@@ -653,10 +787,10 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                         }
                     }
                     Spacer(modifier = Modifier.height(16.dp))
-                    OutlinedTextField(value = servingsStr, onValueChange = { servingsStr = it }, label = { Text("Multiplier (e.g., 2 for double, 0.5 for half)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = servingsStr, onValueChange = { servingsStr = it }, label = { Text("Multiplier (e.g., 2 for double, 0.5 for half)") }, isError = NumberInput.positive(servingsStr) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 }
             },
-            confirmButton = { Button(onClick = { viewModel.logFoodItemToPast(foodToLog!!, servingsStr.toFloatOrNull() ?: 1f); showFoodDialog = false; foodToLog = null }) { Text("Log Meal") } },
+            confirmButton = { Button(onClick = { val food = foodToLog; NumberInput.positive(servingsStr)?.let { if (food != null) viewModel.logFoodItemToPast(food, it) }; showFoodDialog = false; foodToLog = null }, enabled = NumberInput.positive(servingsStr) != null) { Text("Log Meal") } },
             dismissButton = { TextButton(onClick = { showFoodDialog = false; foodToLog = null }) { Text("Cancel") } }
         )
     }
@@ -677,7 +811,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                         items(searchedFoods, key = { it.id }) { food ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { foodToLog = food; showFoodDialog = true; showFoodPantryDialog = false }, onLongClick = { foodToDelete = food })
+                                modifier = Modifier.fillMaxWidth().combinedClickable(onClickLabel = "Log", onLongClickLabel = "Delete from pantry", onClick = { foodToLog = food; showFoodDialog = true; showFoodPantryDialog = false }, onLongClick = { foodToDelete = food })
                             ) {
                                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("🍽️", fontSize = 24.sp); Spacer(modifier = Modifier.width(12.dp))
@@ -736,234 +870,91 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                         OutlinedTextField(value = inputServing, onValueChange = { inputServing = it }, label = { Text("Serving Unit (e.g. Plate, Scoop, 100g)") }, modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = inputCals, onValueChange = { inputCals = it }, label = { Text("Kcal") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = inputPro, onValueChange = { inputPro = it }, label = { Text("Pro (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = inputCals, onValueChange = { inputCals = it }, label = { Text("Kcal") }, isError = NumberInput.amount(inputCals) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = inputPro, onValueChange = { inputPro = it }, label = { Text("Pro (g)") }, isError = NumberInput.amount(inputPro) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = inputCarbs, onValueChange = { inputCarbs = it }, label = { Text("Carb (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = inputFats, onValueChange = { inputFats = it }, label = { Text("Fat (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = inputCarbs, onValueChange = { inputCarbs = it }, label = { Text("Carb (g)") }, isError = NumberInput.amount(inputCarbs) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = inputFats, onValueChange = { inputFats = it }, label = { Text("Fat (g)") }, isError = NumberInput.amount(inputFats) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
                         }
                     }
                 }
             },
             confirmButton = {
+                val cals = NumberInput.amount(inputCals)
+                val pro = NumberInput.amount(inputPro)
+                val carbs = NumberInput.amount(inputCarbs)
+                val fats = NumberInput.amount(inputFats)
+                val valid = inputName.isNotBlank() && inputCals.isNotBlank() && cals != null && pro != null && carbs != null && fats != null
                 Button(onClick = {
-                    if (inputName.isNotBlank() && inputCals.isNotBlank()) {
-                        viewModel.addFoodItem(FoodItem(name = inputName, servingUnit = inputServing, calories = inputCals.toFloatOrNull() ?: 0f, protein = inputPro.toFloatOrNull() ?: 0f, carbs = inputCarbs.toFloatOrNull() ?: 0f, fats = inputFats.toFloatOrNull() ?: 0f))
+                    if (valid) {
+                        viewModel.addFoodItem(FoodItem(name = inputName, servingUnit = inputServing, calories = cals!!, protein = pro!!, carbs = carbs!!, fats = fats!!))
                         showNewFoodDialog = false
                     }
-                }) { Text("Save Food") }
+                }, enabled = valid) { Text("Save Food") }
             },
             dismissButton = { TextButton(onClick = { showNewFoodDialog = false }) { Text("Cancel") } }
         )
     }
 
     if (showMacroEditDialog) {
-        var editCals by remember(record) { mutableStateOf(record?.calories?.toString() ?: "0") }
-        var editPro by remember(record) { mutableStateOf(record?.protein?.toString() ?: "0") }
-        var editCarbs by remember(record) { mutableStateOf(record?.carbs?.toString() ?: "0") }
-        var editFats by remember(record) { mutableStateOf(record?.fats?.toString() ?: "0") }
+        var editCals by rememberSaveable { mutableStateOf(record?.calories?.toString() ?: "0") }
+        var editPro by rememberSaveable { mutableStateOf(record?.protein?.toString() ?: "0") }
+        var editCarbs by rememberSaveable { mutableStateOf(record?.carbs?.toString() ?: "0") }
+        var editFats by rememberSaveable { mutableStateOf(record?.fats?.toString() ?: "0") }
+        val macroValues = listOf(editCals, editPro, editCarbs, editFats).map { NumberInput.amount(it)?.roundToInt() }
 
         AlertDialog(
             onDismissRequest = { showMacroEditDialog = false },
-            title = { Text("Edit Macros for ${selectedDate.format(DateTimeFormatter.ofPattern("MMM d"))}") },
+            title = { Text("Edit Macros for ${if (jalali) homeDateLabel(selectedDate, true) else selectedDate.format(DateTimeFormatter.ofPattern("MMM d"))}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editCals, onValueChange = { editCals = it }, label = { Text("Calories") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = editPro, onValueChange = { editPro = it }, label = { Text("Protein (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = editCarbs, onValueChange = { editCarbs = it }, label = { Text("Carbs (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = editFats, onValueChange = { editFats = it }, label = { Text("Fats (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editCals, onValueChange = { editCals = it }, label = { Text("Calories") }, isError = macroValues[0] == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editPro, onValueChange = { editPro = it }, label = { Text("Protein (g)") }, isError = macroValues[1] == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editCarbs, onValueChange = { editCarbs = it }, label = { Text("Carbs (g)") }, isError = macroValues[2] == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = editFats, onValueChange = { editFats = it }, label = { Text("Fats (g)") }, isError = macroValues[3] == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    viewModel.updatePastMacros(editCals.toIntOrNull() ?: 0, editPro.toIntOrNull() ?: 0, editCarbs.toIntOrNull() ?: 0, editFats.toIntOrNull() ?: 0)
+                    val (c, p, cb, f) = macroValues.map { it ?: 0 }
+                    viewModel.setPastTotals(c, p, cb, f)
                     showMacroEditDialog = false
-                }) { Text("Save") }
+                }, enabled = macroValues.all { it != null }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showMacroEditDialog = false }) { Text("Cancel") } }
         )
     }
 
-    if (exerciseToDelete != null) {
-        AlertDialog(
-            onDismissRequest = { exerciseToDelete = null },
-            title = { Text("Delete Exercise") },
-            text = { Text("Remove '${exerciseToDelete?.exerciseName}' from this day?") },
-            confirmButton = { Button(onClick = { viewModel.deletePastExercise(exerciseToDelete!!); exerciseToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { exerciseToDelete = null }) { Text("Cancel") } }
-        )
-    }
-
     if (showDetailedExerciseDialog) {
-        Dialog(
-            onDismissRequest = { showDetailedExerciseDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            Surface(modifier = Modifier.fillMaxWidth(0.95f).imePadding().padding(vertical = 24.dp).heightIn(max = 750.dp), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    TabRow(selectedTabIndex = selectedTabIndex) {
-                        Tab(selected = selectedTabIndex == 0, onClick = { selectedTabIndex = 0 }, text = { Text("Single Log") })
-                        Tab(selected = selectedTabIndex == 1, onClick = { selectedTabIndex = 1 }, text = { Text("Presets") })
-                    }
-
-                    Box(modifier = Modifier.padding(16.dp).weight(1f)) {
-                        if (selectedTabIndex == 0) {
-                            var inputName by rememberSaveable { mutableStateOf("") }
-                            var expanded by rememberSaveable { mutableStateOf(false) }
-                            var isTimeBased by rememberSaveable { mutableStateOf(false) }
-                            var inputSets by rememberSaveable { mutableStateOf("3") }
-                            var inputReps by rememberSaveable { mutableStateOf("10") }
-                            var inputDuration by rememberSaveable { mutableStateOf("60") }
-                            var varyWeight by rememberSaveable { mutableStateOf(false) }
-                            var inputWeight by rememberSaveable { mutableStateOf("60") }
-                            var advancedWeights by remember { mutableStateOf(mapOf<Int, String>()) }
-
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                                    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-                                        OutlinedTextField(value = inputName, onValueChange = { inputName = it; expanded = true }, label = { Text("Search Exercise") }, leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") }, modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, true).fillMaxWidth())
-                                        val filtered = globalTemplates.filter { it.name.contains(inputName, true) }
-                                        val exactMatch = globalTemplates.any { it.name.equals(inputName, ignoreCase = true) }
-
-                                        if ((filtered.isNotEmpty() || (inputName.isNotBlank() && !exactMatch)) && expanded) {
-                                            ExposedDropdownMenu(expanded = true, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 200.dp)) {
-                                                filtered.forEach { option -> Box(modifier = Modifier.fillMaxWidth().clickable { inputName = option.name; expanded = false }.padding(16.dp)) { Text(option.name) } }
-                                                if (inputName.isNotBlank() && !exactMatch) { Box(modifier = Modifier.fillMaxWidth().clickable { viewModel.createExerciseTemplate(inputName); expanded = false }.padding(16.dp)) { Text("Create new exercise: \"$inputName\"", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) } }
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Switch(checked = isTimeBased, onCheckedChange = { isTimeBased = it }, modifier = Modifier.scale(0.8f))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Time-based (e.g., Plank)", style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(value = inputSets, onValueChange = { inputSets = it }, label = { Text("Sets") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                                        if (isTimeBased) { OutlinedTextField(value = inputDuration, onValueChange = { inputDuration = it }, label = { Text("Seconds") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f)) }
-                                        else { OutlinedTextField(value = inputReps, onValueChange = { inputReps = it }, label = { Text("Reps") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f)) }
-                                    }
-
-                                    if (!isTimeBased) {
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) { Switch(checked = varyWeight, onCheckedChange = { varyWeight = it }, modifier = Modifier.scale(0.8f)); Spacer(modifier = Modifier.width(8.dp)); Text("Different weight per set", style = MaterialTheme.typography.bodySmall) }
-
-                                        if (varyWeight) {
-                                            val setCount = inputSets.toIntOrNull() ?: 0
-                                            if (setCount > 0) {
-                                                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    for (i in 0 until setCount) { OutlinedTextField(value = advancedWeights[i] ?: "", onValueChange = { newVal -> advancedWeights = advancedWeights.toMutableMap().apply { put(i, newVal) } }, label = { Text("Set ${i + 1} (kg)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().height(56.dp)) }
-                                                }
-                                            }
-                                        } else {
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            OutlinedTextField(value = inputWeight, onValueChange = { inputWeight = it }, label = { Text("Weight (kg)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(onClick = { showDetailedExerciseDialog = false }) { Text("Cancel") }
-                                    Button(onClick = {
-                                        if (inputName.isNotBlank()) {
-                                            val wList = if (varyWeight) { val setCount = inputSets.toIntOrNull() ?: 0; (0 until setCount).map { advancedWeights[it]?.toFloatOrNull() ?: 0f } } else emptyList()
-                                            viewModel.addPastExercise(name = inputName, sets = inputSets.toIntOrNull() ?: 0, reps = inputReps.toIntOrNull() ?: 0, weight = inputWeight.toFloatOrNull() ?: 0f, weightListJson = Json.encodeToString(wList), isTimeBased = isTimeBased, duration = inputDuration.toIntOrNull() ?: 0)
-                                        }
-                                        showDetailedExerciseDialog = false
-                                    }) { Text("Log Past Exercise") }
-                                }
-                            }
-                        } else {
-                            var presetDropdownExpanded by rememberSaveable { mutableStateOf(false) }
-                            var activePresetName by rememberSaveable { mutableStateOf("") }
-                            var activeExercises by remember { mutableStateOf(listOf<PresetExercise>()) }
-
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                                    ExposedDropdownMenuBox(expanded = presetDropdownExpanded, onExpandedChange = { presetDropdownExpanded = it }, modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedTextField(
-                                            value = activePresetName.ifEmpty { "Select a Preset..." },
-                                            onValueChange = {},
-                                            readOnly = true,
-                                            modifier = Modifier
-                                                .menuAnchor(MenuAnchorType.PrimaryNotEditable, true)
-                                                .fillMaxWidth(),
-                                            trailingIcon = {
-                                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = presetDropdownExpanded)
-                                            },
-                                            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors()
-                                        )
-
-                                        ExposedDropdownMenu(
-                                            expanded = presetDropdownExpanded,
-                                            onDismissRequest = { presetDropdownExpanded = false }
-                                        ) {
-                                            allPresets.forEach { preset ->
-                                                DropdownMenuItem(
-                                                    text = { Text(preset.presetName) },
-                                                    onClick = {
-                                                        activePresetName = preset.presetName
-                                                        activeExercises = preset.exercises
-                                                        presetDropdownExpanded = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(12.dp))
-
-                                    Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f), RoundedCornerShape(12.dp)).padding(8.dp)) {
-                                        if (activeExercises.isEmpty()) { Text("No exercises selected.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp)) }
-                                        activeExercises.forEach { ex ->
-                                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(ex.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                                                    if (ex.isTimeBased) { Text("${ex.sets} Sets × ${ex.durationInSeconds} Secs", style = MaterialTheme.typography.bodySmall) }
-                                                    else { val wList = try { Json.decodeFromString<List<Float>>(ex.weightListJson) } catch(_:Exception){ emptyList() }; if (wList.isNotEmpty()) { Text("${ex.sets} Sets × ${ex.reps} Reps @ ${wList.joinToString(", ") { it.formatWeight() }}kg", style = MaterialTheme.typography.bodySmall) } else { Text("${ex.sets} Sets × ${ex.reps} Reps @ ${ex.weight.formatWeight()}kg", style = MaterialTheme.typography.bodySmall) } }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    TextButton(onClick = { showDetailedExerciseDialog = false }) { Text("Cancel") }
-                                    Button(onClick = { if (activePresetName.isNotBlank() && activeExercises.isNotEmpty()) { viewModel.logPresetExercisesToPast(activePresetName, activeExercises); Toast.makeText(context, "Preset Logged!", Toast.LENGTH_SHORT).show(); showDetailedExerciseDialog = false } }) { Text("Log Entire Preset") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        CompositionLocalProvider(LocalHealthMessenger provides messenger) {
+            LogWorkoutDialog(health, initialTab = 0, initialRoutineId = null, onDismiss = { showDetailedExerciseDialog = false }, dateId = selectedDateId)
         }
     }
 
-    if (editingProductContext != null) {
-        val routineContext = editingProductContext!!.first
-        val oldProduct = editingProductContext!!.second
-        ProductProfileDialog(
-            initialProduct = oldProduct,
-            onDismiss = { editingProductContext = null },
-            onSave = { updatedProduct ->
-                val currentProducts = try { Json.decodeFromString<List<SkincareProduct>>(routineContext.productsJson) } catch (_: Exception) { emptyList() }
-                val updatedList = currentProducts.map { if (it.name == oldProduct.name) updatedProduct else it }
-                viewModel.saveSkincareRoutine(routineContext.copy(productsJson = Json.encodeToString(updatedList)))
-                editingProductContext = null
-            },
-            onDelete = {
-                val currentProducts = try { Json.decodeFromString<List<SkincareProduct>>(routineContext.productsJson) } catch (_: Exception) { emptyList() }
-                val updatedList = currentProducts.filter { it.name != oldProduct.name }
-                viewModel.saveSkincareRoutine(routineContext.copy(productsJson = Json.encodeToString(updatedList)))
-                editingProductContext = null
-            }
-        )
+    productEdit?.let { ref ->
+        val routine = skincareRoutines.firstOrNull { it.id == ref.substringBefore(':').toIntOrNull() }
+        val index = ref.substringAfter(':').toIntOrNull() ?: -1
+        val products = routine?.let { skincareProducts(it.productsJson) } ?: emptyList()
+        val oldProduct = products.getOrNull(index)
+        if (routine != null && oldProduct != null) {
+            ProductProfileDialog(
+                initialProduct = oldProduct,
+                onDismiss = { productEdit = null },
+                onSave = { updated ->
+                    val clean = updated.copy(name = updated.name.trim())
+                    val renames = if (clean.name != oldProduct.name) mapOf(oldProduct.name to clean.name) else emptyMap()
+                    viewModel.updateLibraryProduct(oldProduct.name, clean)
+                    viewModel.saveSkincareRoutine(routine.copy(productsJson = Json.encodeToString(products.toMutableList().also { it[index] = clean })), routine, renames)
+                    productEdit = null
+                },
+                onDelete = {
+                    viewModel.saveSkincareRoutine(routine.copy(productsJson = Json.encodeToString(products.filterIndexed { i, _ -> i != index })), routine, emptyMap())
+                    productEdit = null
+                }
+            )
+        }
     }
 
     if (showDeleteConfirmDialog && routineToEdit != null) {
@@ -971,44 +962,82 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
             onDismissRequest = { showDeleteConfirmDialog = false },
             title = { Text("Delete Preset?") },
             text = { Text("This will permanently delete the '${routineToEdit?.name}' template. If you just want to remove it from this day's list, swipe it away on the home screen instead.") },
-            confirmButton = { Button(onClick = { viewModel.deleteSkincareRoutine(routineToEdit!!); showDeleteConfirmDialog = false; showSkincareDialog = false; routineToEdit = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete Template") } },
+            confirmButton = { Button(onClick = { routineToEdit?.let(viewModel::deleteSkincareRoutine); showDeleteConfirmDialog = false; showSkincareDialog = false; routineEditId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete Template") } },
             dismissButton = { TextButton(onClick = { showDeleteConfirmDialog = false }) { Text("Cancel") } }
         )
     }
 
     if (showSkincareDialog) {
-        var inputRoutineName by remember(routineToEdit) { mutableStateOf(routineToEdit?.name ?: "") }
-        var isPinnedToHome by remember(routineToEdit) { mutableStateOf(routineToEdit?.isPinnedToHome ?: true) }
-        val initialProducts = remember(routineToEdit) {
-            try { Json.decodeFromString<List<SkincareProduct>>(routineToEdit?.productsJson ?: "[]") } catch(_: Exception){ try { Json.decodeFromString<List<String>>(routineToEdit?.productsJson ?: "[]").map { SkincareProduct(name = it) } } catch (_: Exception) { emptyList() } }
-        }
-        var selectedProducts by remember(routineToEdit) { mutableStateOf(initialProducts) }
+        // Fields start from the routine when the editor opens (or another routine is picked), then stay as typed
+        var inputRoutineName by rememberSaveable(routineEditorKey) { mutableStateOf(routineToEdit?.name ?: "") }
+        var isPinnedToHome by rememberSaveable(routineEditorKey) { mutableStateOf(routineToEdit?.isPinnedToHome ?: true) }
+        var selectedProductsJson by rememberSaveable(routineEditorKey) { mutableStateOf(Json.encodeToString(skincareProducts(routineToEdit?.productsJson ?: "[]"))) }
+        val selectedProducts = remember(selectedProductsJson) { skincareProducts(selectedProductsJson) }
+        fun setProducts(list: List<SkincareProduct>) { selectedProductsJson = Json.encodeToString(list) }
+        // Old name -> new name of products renamed here, so the day's ticks follow them
+        var renamesJson by rememberSaveable(routineEditorKey) { mutableStateOf("{}") }
+        val renames = remember(renamesJson) { try { Json.decodeFromString<Map<String, String>>(renamesJson) } catch (_: Exception) { emptyMap() } }
         var routineDropdownExpanded by rememberSaveable { mutableStateOf(false) }
         var productSearchText by rememberSaveable { mutableStateOf("") }
         var productDropdownExpanded by rememberSaveable { mutableStateOf(false) }
-        var dialogProductToEdit by remember { mutableStateOf<SkincareProduct?>(null) }
+        var dialogProductIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+        val nameClash = skincareRoutines.any { it.id != routineEditId && it.name.equals(inputRoutineName.trim(), ignoreCase = true) }
+        val canSave = inputRoutineName.isNotBlank() && !nameClash
 
-        if (dialogProductToEdit != null) {
-            ProductProfileDialog(
-                initialProduct = dialogProductToEdit!!,
-                onDismiss = { dialogProductToEdit = null },
-                onSave = { updated -> selectedProducts = selectedProducts.map { if (it.name == dialogProductToEdit!!.name) updated else it }; dialogProductToEdit = null },
-                onDelete = { selectedProducts = selectedProducts.filter { it.name != dialogProductToEdit!!.name }; dialogProductToEdit = null }
-            )
+        fun addProduct(name: String) {
+            val trimmed = name.trim()
+            if (trimmed.isBlank() || selectedProducts.any { it.name.equals(trimmed, ignoreCase = true) }) return
+            scope.launch { setProducts(selectedProducts + viewModel.skincareProduct(trimmed)) }
+            productSearchText = ""; productDropdownExpanded = false
+        }
+        fun save(log: Boolean) {
+            if (!canSave) return
+            val previous = routineToEdit
+            val routine = SkincareRoutine(id = previous?.id ?: 0, name = inputRoutineName.trim(), isPinnedToHome = isPinnedToHome, productsJson = selectedProductsJson)
+            viewModel.saveSkincareRoutine(routine, previous, renames) { id ->
+                routineEditId = id
+                renamesJson = "{}"
+                if (log) viewModel.setSkincareRoutineDone(routine.copy(id = id), true)
+            }
+            if (log) { showSkincareDialog = false; routineEditId = null } else showMessage("Routine saved")
+        }
+
+        dialogProductIndex?.let { idx ->
+            selectedProducts.getOrNull(idx)?.let { product ->
+                ProductProfileDialog(
+                    initialProduct = product,
+                    onDismiss = { dialogProductIndex = null },
+                    onSave = { updated ->
+                        val clean = updated.copy(name = updated.name.trim())
+                        if (clean.name != product.name) {
+                            // Chain renames back to the name the stored routine has
+                            val original = renames.entries.firstOrNull { it.value == product.name }?.key ?: product.name
+                            renamesJson = Json.encodeToString(renames + (original to clean.name))
+                        }
+                        setProducts(selectedProducts.toMutableList().also { it[idx] = clean })
+                        dialogProductIndex = null
+                    },
+                    onDelete = { setProducts(selectedProducts.filterIndexed { i, _ -> i != idx }); dialogProductIndex = null }
+                )
+            }
         }
 
         AlertDialog(
-            onDismissRequest = { showSkincareDialog = false; routineToEdit = null },
+            onDismissRequest = { showSkincareDialog = false; routineEditId = null },
             title = { Text(if (routineToEdit == null) "New Skincare Routine" else "Edit Routine", fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn {
                     item {
                         ExposedDropdownMenuBox(expanded = routineDropdownExpanded, onExpandedChange = { routineDropdownExpanded = it }) {
-                            OutlinedTextField(value = inputRoutineName, onValueChange = { inputRoutineName = it; routineDropdownExpanded = true }, label = { Text("Routine Name (e.g., Morning Wash)") }, modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryEditable, true), trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = routineDropdownExpanded) }, colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(), singleLine = true)
-                            val filteredRoutines = skincareRoutines.filter { it.name.contains(inputRoutineName, true) }
+                            OutlinedTextField(
+                                value = inputRoutineName, onValueChange = { inputRoutineName = it; routineDropdownExpanded = true }, label = { Text("Routine Name (e.g., Morning Wash)") },
+                                isError = nameClash, supportingText = if (nameClash) { { Text("Another routine has this name. Pick it from the list to edit it.") } } else null,
+                                modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryEditable, true), trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = routineDropdownExpanded) }, colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(), singleLine = true
+                            )
+                            val filteredRoutines = remember(skincareRoutines, inputRoutineName) { skincareRoutines.filter { it.name.contains(inputRoutineName.trim(), true) } }
                             if (filteredRoutines.isNotEmpty() && routineDropdownExpanded) {
                                 ExposedDropdownMenu(expanded = true, onDismissRequest = { routineDropdownExpanded = false }, modifier = Modifier.heightIn(max = 200.dp)) {
-                                    filteredRoutines.forEach { routine -> DropdownMenuItem(text = { Text(routine.name) }, onClick = { routineToEdit = routine; routineDropdownExpanded = false }) }
+                                    filteredRoutines.forEach { routine -> DropdownMenuItem(text = { Text(routine.name) }, onClick = { routineEditId = routine.id; routineEditorKey++; routineDropdownExpanded = false }) }
                                 }
                             }
                         }
@@ -1020,27 +1049,28 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                         Text("Products (Application Order):", style = MaterialTheme.typography.labelMedium)
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        ReorderableProductList(products = selectedProducts, onReorder = { newOrder -> selectedProducts = newOrder }, onRemove = { removedProduct -> selectedProducts = selectedProducts.filter { it.name != removedProduct.name } }, onLongClick = { dialogProductToEdit = it })
+                        ReorderableProductList(
+                            products = selectedProducts, onReorder = { newOrder -> setProducts(newOrder) },
+                            onRemove = { removed -> setProducts(selectedProducts.filter { it !== removed && it.name != removed.name }) },
+                            onLongClick = { p -> dialogProductIndex = selectedProducts.indexOf(p).takeIf { it >= 0 } }
+                        )
 
                         Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             ExposedDropdownMenuBox(expanded = productDropdownExpanded, onExpandedChange = { productDropdownExpanded = it }, modifier = Modifier.weight(1f)) {
                                 OutlinedTextField(value = productSearchText, onValueChange = { productSearchText = it; productDropdownExpanded = true }, placeholder = { Text("Search or add...") }, modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, true).fillMaxWidth(), singleLine = true)
-                                val filteredProducts = skincareProducts.filter { it.name.contains(productSearchText, true) && !selectedProducts.any { sp -> sp.name == it.name } }
+                                val filteredProducts = remember(skincareProducts, selectedProducts, productSearchText) { skincareProducts.filter { it.name.contains(productSearchText.trim(), true) && !selectedProducts.any { sp -> sp.name.equals(it.name, ignoreCase = true) } } }
                                 val exactMatch = skincareProducts.any { it.name.equals(productSearchText.trim(), ignoreCase = true) }
                                 if ((filteredProducts.isNotEmpty() || (productSearchText.isNotBlank() && !exactMatch)) && productDropdownExpanded) {
                                     ExposedDropdownMenu(expanded = true, onDismissRequest = { productDropdownExpanded = false }, modifier = Modifier.heightIn(max = 200.dp)) {
-                                        filteredProducts.forEach { product -> Box(modifier = Modifier.fillMaxWidth().clickable(onClick = { selectedProducts = selectedProducts + product; productSearchText = ""; productDropdownExpanded = false }).padding(16.dp)) { Text(product.name) } }
+                                        filteredProducts.forEach { product -> Box(modifier = Modifier.fillMaxWidth().clickable(onClick = { setProducts(selectedProducts + product); productSearchText = ""; productDropdownExpanded = false }).padding(16.dp)) { Text(product.name) } }
                                         if (productSearchText.isNotBlank() && !exactMatch) {
-                                            DropdownMenuItem(text = { Text("Create new: \"${productSearchText.trim()}\"", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }, onClick = { val trimmed = productSearchText.trim(); viewModel.addSkincareProduct(trimmed); selectedProducts = selectedProducts + SkincareProduct(name = trimmed); productSearchText = ""; productDropdownExpanded = false })
+                                            DropdownMenuItem(text = { Text("Create new: \"${productSearchText.trim()}\"", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }, onClick = { addProduct(productSearchText) })
                                         }
                                     }
                                 }
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            IconButton(onClick = {
-                                val trimmed = productSearchText.trim()
-                                if (trimmed.isNotBlank() && !selectedProducts.any { it.name == trimmed }) { viewModel.addSkincareProduct(trimmed); selectedProducts = selectedProducts + SkincareProduct(name = trimmed); productSearchText = ""; productDropdownExpanded = false }
-                            }) { Icon(Icons.Default.Add, "Add Product", tint = MaterialTheme.colorScheme.primary) }
+                            IconButton(onClick = { addProduct(productSearchText) }) { Icon(Icons.Default.Add, "Add Product", tint = MaterialTheme.colorScheme.primary) }
                         }
                     }
                 }
@@ -1048,42 +1078,19 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
             confirmButton = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                if (inputRoutineName.isNotBlank()) {
-                                    val existingId = routineToEdit?.id ?: skincareRoutines.find { it.name.equals(inputRoutineName, ignoreCase = true) }?.id ?: 0
-                                    val savedRoutine = SkincareRoutine(id = existingId, name = inputRoutineName, isPinnedToHome = isPinnedToHome, productsJson = Json.encodeToString(selectedProducts))
-                                    viewModel.saveSkincareRoutine(savedRoutine)
-                                    routineToEdit = savedRoutine
-                                    Toast.makeText(context, "Preset Saved!", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Save Preset") }
-
-                        Button(
-                            onClick = {
-                                if (inputRoutineName.isNotBlank()) {
-                                    val existingId = routineToEdit?.id ?: skincareRoutines.find { it.name.equals(inputRoutineName, ignoreCase = true) }?.id ?: 0
-                                    val savedRoutine = SkincareRoutine(id = existingId, name = inputRoutineName, isPinnedToHome = isPinnedToHome, productsJson = Json.encodeToString(selectedProducts))
-                                    viewModel.saveSkincareRoutine(savedRoutine)
-                                    viewModel.logSkincareRoutine(inputRoutineName)
-                                    showSkincareDialog = false
-                                    routineToEdit = null
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Log Now") }
+                        OutlinedButton(onClick = { save(log = false) }, enabled = canSave, modifier = Modifier.weight(1f)) { Text("Save Preset") }
+                        Button(onClick = { save(log = true) }, enabled = canSave, modifier = Modifier.weight(1f)) { Text("Log Now") }
                     }
                     Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         if (routineToEdit != null) { TextButton(onClick = { showDeleteConfirmDialog = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete Preset") } } else { Spacer(modifier = Modifier.width(8.dp)) }
-                        TextButton(onClick = { showSkincareDialog = false; routineToEdit = null }) { Text("Cancel") }
+                        TextButton(onClick = { showSkincareDialog = false; routineEditId = null }) { Text("Cancel") }
                     }
                 }
             }
         )
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1098,8 +1105,8 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                 modifier = Modifier.align(Alignment.Center),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { viewModel.previousMonth() }) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous Month")
+                IconButton(onClick = { if (isMonthView) viewModel.previousMonth() else pick(selectedDate.minusWeeks(1), moveMonth = true) }) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = if (isMonthView) "Previous Month" else "Previous Week")
                 }
                 Text(
                     text = visibleMonth.title,
@@ -1108,8 +1115,19 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
-                IconButton(onClick = { viewModel.nextMonth() }) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next Month")
+                IconButton(onClick = { if (isMonthView) viewModel.nextMonth() else pick(selectedDate.plusWeeks(1), moveMonth = true) }) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = if (isMonthView) "Next Month" else "Next Week")
+                }
+            }
+
+            val birthdayToday = upcomingBirthdays.firstOrNull()?.daysLeft == 0
+            IconButton(
+                onClick = { showBirthdays = true },
+                modifier = Modifier.align(Alignment.CenterStart).semantics { contentDescription = if (birthdayToday) "Birthdays, one is today" else "Birthdays" }
+            ) {
+                Box {
+                    Icon(Icons.Outlined.Cake, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    if (birthdayToday) Box(Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error))
                 }
             }
 
@@ -1119,7 +1137,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
             ) {
                 Icon(
                     imageVector = if (isMonthView) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = "Toggle View",
+                    contentDescription = if (isMonthView) "Show week" else "Show month",
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
@@ -1174,10 +1192,8 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                                         else -> MaterialTheme.colorScheme.surface
                                     }
                                 )
-                                .clickable {
-                                    selectedDate = date
-                                    viewModel.selectDate(dateIdStr)
-                                },
+                                .clickable(onClickLabel = "Open day") { pick(date) }
+                                .semantics { contentDescription = dayDescription(date, jalali, hasData) + (birthdaysInMonth[date]?.let { b -> ", birthday: " + b.joinToString { it.name } } ?: ""); selected = isSelected },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1185,6 +1201,13 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 fontWeight = if (isSelected || hasData) FontWeight.Bold else FontWeight.Normal
                             )
+                            if (birthdaysInMonth[date] != null) {
+                                Icon(
+                                    Icons.Outlined.Cake, contentDescription = null,
+                                    tint = (if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(12.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1213,10 +1236,8 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                                         else -> MaterialTheme.colorScheme.surface
                                     }
                                 )
-                                .clickable {
-                                    selectedDate = date
-                                    viewModel.selectDate(dateIdStr)
-                                },
+                                .clickable(onClickLabel = "Open day") { pick(date) }
+                                .semantics { contentDescription = dayDescription(date, jalali, hasData) + (birthdaysInMonth[date]?.let { b -> ", birthday: " + b.joinToString { it.name } } ?: ""); selected = isSelected },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1224,6 +1245,13 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 fontWeight = if (isSelected || hasData) FontWeight.Bold else FontWeight.Normal
                             )
+                            if (birthdaysInMonth[date] != null) {
+                                Icon(
+                                    Icons.Outlined.Cake, contentDescription = null,
+                                    tint = (if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(12.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1267,14 +1295,21 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = selectedDate.format(fullDateFormatter),
-                                style = MaterialTheme.typography.titleMedium,
+                                text = if (jalali) homeDateLabel(selectedDate, true) else selectedDate.format(fullDateFormatter),
+                                style = MaterialTheme.typography.titleMedium.merge(if (jalali) TextStyle(textDirection = TextDirection.Rtl) else TextStyle()),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            IconButton(onClick = { viewModel.clearSelectedDate() }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            IconButton(onClick = { viewModel.clearSelectedDate(); dayCardClosed = true }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close day", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+
+                        birthdaysInMonth[selectedDate]?.let { people ->
+                            Text(
+                                people.joinToString(" · ") { b -> "🎂 ${b.name}" + (com.example.loom.data.birthdays.BirthdayMath.turns(b, selectedDate)?.let { " turns $it" } ?: "") },
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
@@ -1287,7 +1322,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text("Fuel", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                         IconButton(onClick = { showMacroEditDialog = true }, modifier = Modifier.size(20.dp).padding(start = 4.dp)) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Icon(Icons.Default.Edit, contentDescription = "Edit macros", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                     Text("P: ${record?.protein ?: 0}g  C: ${record?.carbs ?: 0}g  F: ${record?.fats ?: 0}g", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1296,16 +1331,16 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
 
                             Column(horizontalAlignment = Alignment.End) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { viewModel.removePastWater(250) }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Remove, "Less", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
+                                    IconButton(onClick = { viewModel.removePastWater() }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Remove, "Remove last drink", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
                                     Icon(Icons.Outlined.WaterDrop, contentDescription = "Water", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 4.dp).size(18.dp))
-                                    IconButton(onClick = { viewModel.addPastWater(250) }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Add, "More", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
+                                    IconButton(onClick = { viewModel.addPastWater() }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Add, "Add $waterStep ml water", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
                                 }
                                 val waterLiters = (record?.waterIntakeMl ?: 0) / 1000f
                                 Text("${String.format(Locale.US, "%.2f", waterLiters)} L", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 2.dp))
                             }
                         }
 
-                        val consumedList = remember(record?.consumedFoodsJson) { try { Json.decodeFromString<List<ConsumedFoodLog>>(record?.consumedFoodsJson ?: "[]") } catch(_: Exception){ emptyList() } }
+                        val consumedList = dayMeals
                         val completedSupplements = remember(record?.completedSupplementsJson) { try { Json.decodeFromString<List<String>>(record?.completedSupplementsJson ?: "[]") } catch(_: Exception){ emptyList() } }
                         val completedRoutines = remember(record?.completedSkincareRoutinesJson) { try { Json.decodeFromString<List<String>>(record?.completedSkincareRoutinesJson ?: "[]") } catch(_: Exception){ emptyList() } }
                         val completedSteps = remember(record?.completedSkincareStepsJson) { try { Json.decodeFromString<List<String>>(record?.completedSkincareStepsJson ?: "[]") } catch(_: Exception){ emptyList() } }
@@ -1322,9 +1357,13 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                         if (consumedList.isEmpty()) {
                             Text("No meals logged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
-                            consumedList.sortedByDescending { it.timestamp }.forEach { log ->
+                            remember(consumedList) { consumedList.sortedByDescending { it.timestamp } }.forEach { log ->
                                 key(log.id) {
-                                    val dismissState = rememberSwipeToDismissBoxState(confirmValueChange = { if (it == SwipeToDismissBoxValue.EndToStart) { viewModel.removeConsumedFoodLog(log); true } else false })
+                                    // Deleted only once the swipe has fully settled, with Undo
+                                    val dismissState = rememberSwipeToDismissBoxState()
+                                    LaunchedEffect(dismissState.currentValue) {
+                                        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) removeMeal(log)
+                                    }
                                     SwipeToDismissBox(
                                         state = dismissState, enableDismissFromStartToEnd = false,
                                         backgroundContent = {
@@ -1336,7 +1375,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                                         }
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).combinedClickable(onClick = { logDetailsToShow = log }, onLongClick = { logDetailsToShow = log }).padding(vertical = 4.dp),
+                                            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).combinedClickable(onClickLabel = "Details", onClick = { logDetailsId = log.id }, onLongClick = { logDetailsId = log.id }).padding(vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(log.emoji, fontSize = 14.sp)
@@ -1367,17 +1406,17 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                         if (todayScheduled.isEmpty() && completedSupplements.isEmpty()) {
                             Text("No supplements scheduled.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
-                            val itemsToDisplay = (todayScheduled + supplementsRoster.filter { completedSupplements.contains(it.id) }).distinctBy { it.id }
+                            val itemsToDisplay = remember(todayScheduled, supplementsRoster, completedSupplements) { (todayScheduled + supplementsRoster.filter { completedSupplements.contains(it.id) }).distinctBy { it.id } }
                             itemsToDisplay.forEach { item ->
                                 key(item.id) {
                                     val isDone = completedSupplements.contains(item.id)
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).combinedClickable(onClick = { viewModel.toggleSupplement(item.id) }, onLongClick = { editingSupplementItem = item }).padding(vertical = 4.dp),
+                                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).combinedClickable(role = Role.Checkbox, onLongClickLabel = "Edit", onClick = { viewModel.toggleSupplement(item.id) }, onLongClick = { editSupplement(item) }).semantics { toggleableState = ToggleableState(isDone) }.padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(if (isDone) Icons.Outlined.CheckCircle else Icons.Outlined.Circle, contentDescription = null, modifier = Modifier.size(14.dp), tint = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("${item.name} · ${item.dosage}", style = MaterialTheme.typography.bodySmall, textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None, color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                                        Text(if (item.dosage.isBlank()) item.name else "${item.name} · ${item.dosage}", style = MaterialTheme.typography.bodySmall, textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None, color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                                         if (item.timeOfUse != "Anytime") {
                                             Spacer(modifier = Modifier.weight(1f))
                                             Text(item.timeOfUse, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1400,48 +1439,54 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                         if (exercises.isEmpty()) {
                             Text("Rest day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
-                            exercises.forEach { ex ->
+                            exercises.forEach { ex -> key(ex.id) {
                                 val wList = remember(ex.weightListJson) { try { Json.decodeFromString<List<Float>>(ex.weightListJson) } catch(_:Exception){ emptyList() } }
                                 val weightStr = if (wList.isNotEmpty()) wList.joinToString(",") { it.formatWeight() } else ex.weight.formatWeight()
-                                val details = if (ex.isTimeBased) "${ex.sets}x${ex.durationInSeconds}s" else "${ex.sets}x${ex.reps} | ${weightStr}kg"
+                                val sets = remember(ex) { WorkoutSets.of(ex) }
+                                val setsDone = if (sets.isNotEmpty()) " · ${sets.count { it.done }}/${sets.size} sets" else ""
+                                val details = (if (ex.isTimeBased) "${ex.sets}x${ex.durationInSeconds}s" else "${ex.sets}x${ex.reps} | ${weightStr}kg") + setsDone
 
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { viewModel.toggleExerciseCompletion(ex) }, onLongClick = { exerciseToDelete = ex }).padding(vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth().combinedClickable(role = Role.Checkbox, onLongClickLabel = "Delete", onClick = { health.toggleExerciseCompletion(ex) }, onLongClick = {
+                                        viewModel.deletePastExercise(ex)
+                                        showMessage("${ex.exerciseName} removed") { viewModel.restorePastExercise(ex) }
+                                    }).semantics { toggleableState = ToggleableState(ex.isCompleted) }.padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(if (ex.isCompleted) Icons.Outlined.CheckCircle else Icons.Outlined.Circle, contentDescription = null, modifier = Modifier.size(14.dp), tint = if (ex.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("${ex.exerciseName} · $details", style = MaterialTheme.typography.bodySmall, textDecoration = if (ex.isCompleted) TextDecoration.LineThrough else TextDecoration.None, color = if (ex.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                                 }
-                            }
+                            } }
                         }
 
-                        val visibleRoutines = skincareRoutines.filter { completedRoutines.contains(it.name) }
+                        val visibleRoutines = remember(skincareRoutines, completedRoutines) { skincareRoutines.filter { completedRoutines.contains(it.name) } }
                         Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Skincare", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            TextButton(onClick = { routineToEdit = null; showSkincareDialog = true }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(20.dp)) { Text("Manage", fontSize = 12.sp) }
+                            TextButton(onClick = { routineEditId = null; routineEditorKey++; showSkincareDialog = true }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(20.dp)) { Text("Manage", fontSize = 12.sp) }
                         }
 
                         if (visibleRoutines.isEmpty()) {
                             Text("No routines logged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
-                            visibleRoutines.forEach { routine ->
-                                val products = remember(routine.productsJson) { try { Json.decodeFromString<List<SkincareProduct>>(routine.productsJson) } catch (_: Exception) { emptyList() } }
-                                Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { skincareRoutineToRemove = routine.name }).padding(top = 4.dp, bottom = 2.dp)) {
+                            visibleRoutines.forEach { routine -> key(routine.id) {
+                                val products = remember(routine.productsJson) { skincareProducts(routine.productsJson) }
+                                Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClickLabel = "Remove from this day", onLongClick = { skincareRoutineToRemove = routine.id }).padding(top = 4.dp, bottom = 2.dp)) {
                                     Text(routine.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                products.forEach { product ->
-                                    val stepId = "${routine.name}_${product.name}"
+                                products.forEachIndexed { index, product ->
+                                    val stepId = com.example.loom.data.repository.stepId(routine.name, product.name)
                                     val isStepDone = completedSteps.contains(stepId)
                                     Row(
                                         modifier = Modifier.fillMaxWidth().combinedClickable(
-                                            onClick = { viewModel.toggleSkincareStep(routine.name, product.name) },
-                                            onLongClick = { editingProductContext = Pair(routine, product) }
-                                        ).padding(vertical = 4.dp),
+                                            role = Role.Checkbox, onLongClickLabel = "Edit product",
+                                            onClick = { viewModel.toggleSkincareStep(routine, product.name) },
+                                            onLongClick = { productEdit = "${routine.id}:$index" }
+                                        ).semantics { toggleableState = ToggleableState(isStepDone) }.padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(if (isStepDone) Icons.Outlined.CheckCircle else Icons.Outlined.Circle, contentDescription = null, modifier = Modifier.size(14.dp), tint = if (isStepDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1450,7 +1495,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                                         Text(product.name, style = MaterialTheme.typography.bodySmall, textDecoration = if (isStepDone) TextDecoration.LineThrough else TextDecoration.None, color = if (isStepDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                                     }
                                 }
-                            }
+                            } }
                         }
 
                         val loggedHours = record?.sleepHours ?: 0f
@@ -1463,7 +1508,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                             Text("Daily Metrics", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
 
-                        Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { if (loggedHours == 0f) showSleepDialog = true }, onLongClick = { showSleepDialog = true }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClickLabel = if (loggedHours > 0f) "Edit sleep" else "Log sleep", onClick = { showSleepDialog = true }, onLongClick = { showSleepDialog = true }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (loggedHours > 0f) "Sleep · ${String.format(Locale.US, "%.1f", loggedHours)}h" else "Log Sleep...", style = MaterialTheme.typography.bodySmall, color = if (loggedHours > 0f) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
@@ -1474,14 +1519,27 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                             }
                         }
 
-                        Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { if (loggedWeight == 0f) showWeightLogDialog = true }, onLongClick = { showWeightLogDialog = true }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClickLabel = if (loggedWeight > 0f) "Edit weight" else "Log weight", onClick = { showWeightLogDialog = true }, onLongClick = { showWeightLogDialog = true }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Scale, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (loggedWeight > 0f) "Weight · ${loggedWeight.formatWeight()} kg" else "Log Weight...", style = MaterialTheme.typography.bodySmall, color = if (loggedWeight > 0f) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
                         }
 
+                        val dayMeasurements = remember(record?.measurementsJson) {
+                            try { Json.decodeFromString<Map<String, Float>>(record?.measurementsJson?.ifBlank { "{}" } ?: "{}") } catch (_: Exception) { emptyMap() }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (dayMeasurements.isEmpty()) "Log measurements" else "Edit measurements") { showMeasurementsDialog = true }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Straighten, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            val summary = MeasurementMath.FIELDS.filter { it in dayMeasurements }.joinToString(", ") { "$it ${dayMeasurements.getValue(it).formatWeight()} ${MeasurementMath.unit(it)}" }
+                            Text(
+                                if (dayMeasurements.isNotEmpty()) "Measurements · $summary" else "Log Measurements...", style = MaterialTheme.typography.bodySmall,
+                                color = if (dayMeasurements.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
                         val tasks = snapshot?.tasks ?: emptyList()
-                        val diaryEntry = record?.diaryEntry ?: ""
+                        val journal by viewModel.journalEntry.collectAsStateWithLifecycle()
                         Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1491,7 +1549,7 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                             Text("No tasks scheduled.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             tasks.forEach { task ->
-                                Row(modifier = Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(modifier = Modifier.padding(vertical = 4.dp).semantics(mergeDescendants = true) { toggleableState = ToggleableState(task.isCompleted) }, verticalAlignment = Alignment.CenterVertically) {
                                     Icon(if (task.isCompleted) Icons.Outlined.CheckCircle else Icons.Outlined.Circle, contentDescription = null, modifier = Modifier.size(14.dp), tint = if (task.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(task.title, style = MaterialTheme.typography.bodySmall, textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None, color = if (task.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1499,14 +1557,38 @@ fun CalendarScreen(viewModel: CalendarViewModel) {
                             }
                         }
 
-                        if (diaryEntry.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text("Note", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp))
-                            Text("\"$diaryEntry\"", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // The day's journal entry (opens it in Diary; private ones stay hidden here)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Journal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 4.dp))
+                        val entry = journal
+                        val firstLine = remember(entry) {
+                            entry?.takeIf { !it.isPrivate }?.let { e -> e.title.ifBlank { com.example.loom.ui.notes.entryPreview(e).lineSequence().firstOrNull { it.isNotBlank() } ?: "" } } ?: ""
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (entry == null) "Write about this day" else "Open entry") { onOpenJournal(selectedDate) }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(entry?.let { com.example.loom.ui.notes.Moods.face(it.mood) } ?: "📔", fontSize = 14.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                when {
+                                    entry == null -> "Write about this day..."
+                                    entry.isPrivate -> "Private entry"
+                                    firstLine.isNotBlank() -> firstLine
+                                    else -> com.example.loom.ui.notes.Moods.label(entry.mood)?.let { "Feeling ${it.lowercase()}" } ?: "Entry"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
+                                color = if (entry == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
         }
+    }
+    Box(Modifier.align(Alignment.BottomCenter).padding(16.dp)) { LoomSnackbarHost(snackbarHostState) }
     }
 }

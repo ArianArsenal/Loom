@@ -44,6 +44,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -57,6 +58,7 @@ interface WidgetEntryPoint {
     fun trackerRepository(): TrackerRepository
     fun trackerDao(): TrackerDao
     fun userPreferences(): UserPreferences
+    fun habitDao(): com.example.loom.data.local.dao.HabitDao
 }
 
 private fun deps(context: Context) = EntryPointAccessors.fromApplication(context.applicationContext, WidgetEntryPoint::class.java)
@@ -65,18 +67,20 @@ private fun deps(context: Context) = EntryPointAccessors.fromApplication(context
 private data class WidgetData(
     val waterMl: Int, val waterGoal: Int, val waterIncrement: Int,
     val calories: Int, val calorieTarget: Int, val protein: Int, val proteinTarget: Int,
-    val fastingText: String?, val nextTask: Task?
+    val fastingText: String?, val nextTask: Task?,
+    val habitsDone: Int = 0, val habitsTotal: Int = 0
 ) {
     companion object {
         suspend fun load(context: Context): WidgetData {
             val d = deps(context)
             val prefs = d.userPreferences()
             val record = d.trackerDao().getDailyRecordSync(DateUtils.getTodayDateId())
+            val habitsToday = d.habitDao().getActiveHabitsOnce().filter { it.isScheduledOn(DateUtils.getLogicalToday()) }
+            val checkedToday = d.habitDao().getChecksForDate(DateUtils.getTodayDateId()).mapTo(HashSet()) { it.habitId }
             val fastingText = if (prefs.isFastingFlow.first()) {
                 val start = prefs.fastingStartTimeFlow.first()
                 val goal = prefs.fastingGoalHoursFlow.first()
-                val fmt = DateTimeFormatter.ofPattern("HH:mm")
-                fun t(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(fmt)
+                fun t(ms: Long) = com.example.loom.ui.home.components.formatClock(ms)
                 "Fasting since ${t(start)} · ${goal}h goal ends ${t(start + goal * 3_600_000L)}"
             } else null
             return WidgetData(
@@ -88,7 +92,9 @@ private data class WidgetData(
                 protein = record?.protein ?: 0,
                 proteinTarget = prefs.targetProteinFlow.first(),
                 fastingText = fastingText,
-                nextTask = d.trackerDao().getNextOpenTask()
+                nextTask = d.trackerDao().getNextOpenTask(),
+                habitsDone = habitsToday.count { it.id in checkedToday },
+                habitsTotal = habitsToday.size
             )
         }
     }
@@ -153,6 +159,10 @@ private fun TodayContent(data: WidgetData) {
         MacroLine("Calories", data.calories, data.calorieTarget, "kcal")
         Spacer(GlanceModifier.height(6.dp))
         MacroLine("Protein", data.protein, data.proteinTarget, "g")
+        if (data.habitsTotal > 0) {
+            Spacer(GlanceModifier.height(6.dp))
+            MacroLine("Habits", data.habitsDone, data.habitsTotal, "done")
+        }
         Spacer(GlanceModifier.height(8.dp))
         data.fastingText?.let {
             Text(it, style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 12.sp), maxLines = 2)
@@ -160,7 +170,7 @@ private fun TodayContent(data: WidgetData) {
         }
         val task = data.nextTask
         Text(
-            if (task == null) "No open tasks" else "Next: ${task.title}" + (if (task.targetDate.isNotBlank()) " · ${task.targetDate}" else ""),
+            if (task == null) "No open tasks" else "Next: ${task.title}" + (if (task.targetDate.isNotBlank()) " · ${com.example.loom.ui.home.components.shortDateLabel(task.targetDate)}" else ""),
             style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp),
             maxLines = 2
         )
@@ -191,7 +201,7 @@ object LoomWidgets {
     }
 
     /** While the app process is alive, keep widgets in sync with every change to today's data. */
-    @OptIn(FlowPreview::class)
+    @OptIn(FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun keepUpdated(context: Context, scope: CoroutineScope) {
         val d = deps(context)
         val prefs = d.userPreferences()
@@ -201,7 +211,11 @@ object LoomWidgets {
                 d.trackerDao().getAllTasks(),
                 prefs.isFastingFlow,
                 prefs.waterDailyGoalFlow,
-                prefs.targetCaloriesFlow
+                // Today's checks follow the day change; habits added or archived refresh too
+                combine(
+                    DateUtils.todayDateIdFlow.flatMapLatest { day -> d.habitDao().observeChecksBetween(day, day) },
+                    d.habitDao().observeHabits()
+                ) { _, _ -> Unit }
             ) { _, _, _, _, _ -> Unit }
                 .debounce(500)
                 .collect { runCatching { refresh(context) } }

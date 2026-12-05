@@ -1,6 +1,22 @@
 package com.example.loom.ui.home
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.loom.util.TextPatterns
 import androidx.compose.foundation.Canvas
@@ -99,72 +115,90 @@ fun ServingUnitDisplay(servingUnit: String, textStyle: androidx.compose.ui.text.
     }
 }
 
+/** A macro amount typed by the user: blank is 0, decimals are rounded, negatives/garbage are invalid (null). */
+private fun parseAmount(text: String): Float? = com.example.loom.util.NumberInput.amount(text)
+
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateToSettings: () -> Unit,
-    onNavigateToSpace: (String) -> Unit
+    onNavigateToSpace: (String) -> Unit,
+    onNavigateToHabits: () -> Unit = {},
+    onOpenDay: (java.time.LocalDate) -> Unit = {},
+    habitsViewModel: com.example.loom.ui.habits.HabitsViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 ) {
 
     val userName by viewModel.userName.collectAsStateWithLifecycle()
-    var showWelcomeDialog by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(userName) {
-        if (userName.isNotBlank()) {
-            showWelcomeDialog = false
-        } else {
-            delay(150.milliseconds)
-            if (userName.isBlank()) {
-                showWelcomeDialog = true
-            }
-        }
-    }
+    // null while loading, so the dialog only appears once we know no name was saved
+    val loadedUserName by viewModel.loadedUserName.collectAsStateWithLifecycle()
+    var welcomeDismissed by rememberSaveable { mutableStateOf(false) }
+    val showWelcomeDialog = loadedUserName?.isBlank() == true && !welcomeDismissed
 
     val hiddenHomeCards by viewModel.hiddenHomeCards.collectAsStateWithLifecycle()
-    val agendaText by viewModel.agendaText.collectAsStateWithLifecycle()
 
     val pinnedCards by viewModel.pinnedHomeCards.collectAsStateWithLifecycle()
-    val allSpaces by viewModel.allSpaces.collectAsStateWithLifecycle()
+    val savedCardOrder by viewModel.homeCardOrder.collectAsStateWithLifecycle()
+    val cardOrder = remember(savedCardOrder, pinnedCards) { HomeCardOrder.resolve(savedCardOrder, pinnedCards.map { "pinned_${it.second.id}" }) }
 
-    val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+    val calendarSystem by viewModel.calendarSystem.collectAsStateWithLifecycle()
+    val todayId by com.example.loom.util.DateUtils.todayDateIdFlow.collectAsStateWithLifecycle(com.example.loom.util.DateUtils.getTodayDateId())
+    val todayLabel = remember(todayId, calendarSystem) { homeDateLabel(java.time.LocalDate.parse(todayId), calendarSystem == "Jalali") }
+
     val allTasks by viewModel.allTasks.collectAsStateWithLifecycle()
     val sections by viewModel.allTaskSections.collectAsStateWithLifecycle()
     val tags by viewModel.allNoteTags.collectAsStateWithLifecycle()
 
-    val pinnedRoutines by viewModel.pinnedSkincareRoutines.collectAsStateWithLifecycle()
-    val completedRoutines by viewModel.completedSkincareRoutines.collectAsStateWithLifecycle()
-    val completedSteps by viewModel.completedSkincareSteps.collectAsStateWithLifecycle()
-    val consumedList by viewModel.consumedFoods.collectAsStateWithLifecycle()
-
-    val targetCaloriesInt by viewModel.targetCalories.collectAsStateWithLifecycle()
-    val targetProteinInt by viewModel.targetProtein.collectAsStateWithLifecycle()
-    val targetCarbsInt by viewModel.targetCarbs.collectAsStateWithLifecycle()
-    val targetFatsInt by viewModel.targetFats.collectAsStateWithLifecycle()
-    val defaultWaterIncrement by viewModel.defaultWaterIncrement.collectAsStateWithLifecycle()
-    val dailyGoal by viewModel.waterDailyGoal.collectAsStateWithLifecycle()
 
     var showNutritionDialog by rememberSaveable { mutableStateOf(false) }
-    var isManualEntry by rememberSaveable { mutableStateOf(false) }
-    var showNewFoodDialog by rememberSaveable { mutableStateOf(false) }
     var showDashboardConfig by rememberSaveable { mutableStateOf(false) }
 
     var showTaskDialog by rememberSaveable { mutableStateOf(false) }
-    var taskToEdit by remember { mutableStateOf<Task?>(null) }
-    var isKanbanView by rememberSaveable { mutableStateOf(false) }
+    // Only the id is saved: after rotation the task is looked up again, so an edit never becomes a new task
+    var taskToEditId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val taskToEdit = taskToEditId?.let { id -> allTasks.find { it.id == id } }
+    val isKanbanView by viewModel.tasksKanban.collectAsStateWithLifecycle()
     var sectionToDelete by remember { mutableStateOf<TaskSection?>(null) }
 
     val shortcutAction by viewModel.shortcutAction.collectAsStateWithLifecycle()
 
     LaunchedEffect(shortcutAction) {
         if (shortcutAction == "com.example.loom.ACTION_QUICK_TASK") {
+            taskToEditId = null
             showTaskDialog = true
             viewModel.clearShortcutAction()
         }
     }
 
-    val currentHour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    // Re-read every minute so the greeting follows the clock while Home stays open
+    val currentHour by produceState(java.time.LocalTime.now().hour) {
+        while (true) { delay(60_000); value = java.time.LocalTime.now().hour }
+    }
+
+    // When a popup closes, Android hands focus back to the screen and Compose may give it to the
+    // first text field (a pinned Space card), opening the keyboard. Drop that focus instead.
+    val focusManager = LocalFocusManager.current
+    val windowInfo = LocalWindowInfo.current
+    LaunchedEffect(windowInfo) {
+        snapshotFlow { windowInfo.isWindowFocused }.collect { focused ->
+            if (focused) { delay(50); focusManager.clearFocus() }
+        }
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
+    val showUndo: (String, () -> Unit) -> Unit = { message, undo ->
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            if (snackbarHostState.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+    // Recurring tasks spawn their next copy when done, so only plain tasks get an undo
+    val toggleTaskWithUndo: (Task) -> Unit = { task ->
+        viewModel.toggleTaskCompletion(task)
+        if (!task.isCompleted && !task.isRecurring) showUndo("Completed \"${task.title}\"") { viewModel.updateTask(task) }
+    }
     val greeting = remember(currentHour, userName) {
         val nameDisplay = if (userName.isNotBlank()) ", $userName" else ""
         when (currentHour) {
@@ -179,8 +213,8 @@ fun HomeScreen(
         var nameInput by rememberSaveable { mutableStateOf("") }
 
         AlertDialog(
-            onDismissRequest = { },
-            title = { Text("Welcome to Loom 👋", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { welcomeDismissed = true },
+            title = { DialogTitle("Welcome to Loom 👋") },
             text = {
                 Column {
                     Text(
@@ -189,493 +223,66 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(16.dp))
-                    OutlinedTextField(
+                    OutlinedTextField(shape = LoomFieldShape, 
                         value = nameInput,
                         onValueChange = { nameInput = it },
                         label = { Text("Your Name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val finalName = if (nameInput.isNotBlank()) nameInput.trim() else "User"
-                        viewModel.saveUserName(finalName)
-                        showWelcomeDialog = false
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                DialogButton(onClick = { viewModel.saveUserName(nameInput.trim()); welcomeDismissed = true }, enabled = nameInput.isNotBlank()) {
                     Text("Get Started")
                 }
-            }
+            },
+            dismissButton = { TextButton(onClick = { welcomeDismissed = true }) { Text("Later") } }
         )
     }
 
     if (showDashboardConfig) {
-        ModalBottomSheet(
-            onDismissRequest = { showDashboardConfig = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp
-        ) {
-            LazyColumn(modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
-                item {
-                    Text(
-                        "Customize Dashboard",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        "Select which modules appear on your Home tab.",
-                        color = Color.Gray,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
-
-                val availableCards = listOf("Agenda", "Nutrition", "Hydration", "Skincare", "Tasks")
-                items(availableCards) { card ->
-                    val isVisible = !hiddenHomeCards.contains(card)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.toggleHomeCardVisibility(card, !isVisible) }
-                            .padding(vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(card, style = MaterialTheme.typography.bodyLarge)
-                        Icon(
-                            imageVector = if (isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                            contentDescription = null,
-                            tint = if (isVisible) MaterialTheme.colorScheme.primary else Color.Gray
-                        )
-                    }
-                }
-
-                if (pinnedCards.isNotEmpty()) {
-                    item {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
-                        Text(
-                            "Pinned Space Cards",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-
-                    items(pinnedCards, key = { "sheet_${it.second.id}" }) { (_, card) ->
-                        val cardKey = "pinned_${card.id}"
-                        val isVisible = !hiddenHomeCards.contains(cardKey)
-                        val cardTitle = card.content.ifBlank { "Untitled Card" }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.toggleHomeCardVisibility(
-                                        cardKey,
-                                        !isVisible
-                                    )
-                                }
-                                .padding(vertical = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Space Card: $cardTitle",
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Icon(
-                                imageVector = if (isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = null,
-                                tint = if (isVisible) MaterialTheme.colorScheme.primary else Color.Gray
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        com.example.loom.ui.home.components.CardOrderSheet(
+            title = "Customize Home",
+            order = cardOrder,
+            hidden = hiddenHomeCards,
+            label = { id ->
+                if (id.startsWith("pinned_")) "Space card: " + (pinnedCards.find { "pinned_${it.second.id}" == id }?.second?.content?.ifBlank { null } ?: "Untitled")
+                else HomeCardOrder.title(id)
+            },
+            onToggle = { id, visible -> viewModel.toggleHomeCardVisibility(id, visible) },
+            onSaveOrder = { viewModel.saveHomeCardOrder(it) },
+            onDismiss = { showDashboardConfig = false }
+        )
     }
 
     if (showNutritionDialog) {
-        var foodDropdownExpanded by rememberSaveable { mutableStateOf(false) }
-        var localSearchText by rememberSaveable { mutableStateOf("") }
-        var selectedFoodName by remember { mutableStateOf<String?>(null) }
-        var selectedVariant by remember { mutableStateOf<FoodItem?>(null) }
-        var servingsStr by rememberSaveable { mutableStateOf("1") }
-
-        val variants by viewModel.selectedFoodVariants.collectAsStateWithLifecycle()
-
-        AlertDialog(
-            onDismissRequest = { showNutritionDialog = false },
-            title = { Text("Log Meal") },
-            text = {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            if (isManualEntry) "Manual Entry" else "From Pantry",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        TextButton(onClick = {
-                            isManualEntry = !isManualEntry
-                        }) { Text(if (isManualEntry) "Use Pantry" else "Manual Entry") }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    if (isManualEntry) {
-                        var inputCalories by rememberSaveable { mutableStateOf("") }
-                        var inputProtein by rememberSaveable { mutableStateOf("") }
-                        var inputCarbs by rememberSaveable { mutableStateOf("") }
-                        var inputFats by rememberSaveable { mutableStateOf("") }
-
-                        OutlinedTextField(
-                            value = inputCalories,
-                            onValueChange = { inputCalories = it },
-                            label = { Text("Calories") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = inputProtein,
-                            onValueChange = { inputProtein = it },
-                            label = { Text("Protein (g)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = inputCarbs,
-                                onValueChange = { inputCarbs = it },
-                                label = { Text("Carbs (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = inputFats,
-                                onValueChange = { inputFats = it },
-                                label = { Text("Fats (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(onClick = {
-                            viewModel.logManualMeal(
-                                inputCalories.toIntOrNull() ?: 0,
-                                inputProtein.toIntOrNull() ?: 0,
-                                inputCarbs.toIntOrNull() ?: 0,
-                                inputFats.toIntOrNull() ?: 0
-                            )
-                            showNutritionDialog = false
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Add Macros") }
-                    } else {
-                        val searchedFoods by viewModel.searchedFoodItems.collectAsStateWithLifecycle()
-
-                        ExposedDropdownMenuBox(
-                            expanded = foodDropdownExpanded,
-                            onExpandedChange = { foodDropdownExpanded = it }) {
-                            OutlinedTextField(
-                                value = localSearchText,
-                                onValueChange = {
-                                    localSearchText = it
-                                    viewModel.updateFoodSearchQuery(it)
-                                    foodDropdownExpanded = true
-                                    selectedFoodName = null
-                                    selectedVariant = null
-                                    viewModel.clearFoodVariants()
-                                },
-                                placeholder = { Text("Search Persian & global foods...") },
-                                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, true)
-                                    .fillMaxWidth(),
-                                singleLine = true,
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = foodDropdownExpanded) }
-                            )
-
-                            if (searchedFoods.isNotEmpty() && foodDropdownExpanded) {
-                                ExposedDropdownMenu(
-                                    expanded = true,
-                                    onDismissRequest = { foodDropdownExpanded = false },
-                                    modifier = Modifier.heightIn(max = 280.dp)
-                                ) {
-                                    searchedFoods.forEachIndexed { index, food ->
-                                        DropdownMenuItem(
-                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                                            text = {
-                                                val isNamePersian = TextPatterns.PERSIAN.containsMatchIn(food.name)
-                                                Text(
-                                                    text = food.name,
-                                                    style = MaterialTheme.typography.titleMedium.copy(
-                                                        textDirection = if (isNamePersian) TextDirection.Rtl else TextDirection.Ltr
-                                                    ),
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            },
-                                            onClick = {
-                                                localSearchText = food.name
-                                                selectedFoodName = food.name
-                                                viewModel.fetchFoodVariants(food.name)
-                                                foodDropdownExpanded = false
-                                            }
-                                        )
-                                        if (index < searchedFoods.size - 1) HorizontalDivider(
-                                            modifier = Modifier.padding(horizontal = 16.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (selectedFoodName != null) {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                "Select Serving Size",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(variants) { variant ->
-                                    FilterChip(
-                                        selected = selectedVariant == variant,
-                                        onClick = { selectedVariant = variant },
-                                        label = { ServingUnitDisplay(variant.servingUnit, MaterialTheme.typography.labelMedium) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        if (selectedVariant != null) {
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            val currentMultiplier = servingsStr.toFloatOrNull() ?: 1f
-                            val dynamicCals = selectedVariant!!.calories * currentMultiplier
-                            val dynamicPro = selectedVariant!!.protein * currentMultiplier
-                            val dynamicCarbs = selectedVariant!!.carbs * currentMultiplier
-                            val dynamicFats = selectedVariant!!.fats * currentMultiplier
-
-                            OutlinedTextField(
-                                value = servingsStr,
-                                onValueChange = { servingsStr = it },
-                                label = { Text("Multiplier (e.g., 2 or 0.5)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(text = currentMultiplier.formatWeight(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(text = "×", style = MaterialTheme.typography.titleMedium)
-                                        Spacer(modifier = Modifier.width(6.dp))
-
-                                        ServingUnitDisplay(selectedVariant!!.servingUnit, MaterialTheme.typography.titleMedium)
-
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Text(text = "=", style = MaterialTheme.typography.titleMedium)
-                                        Spacer(modifier = Modifier.width(12.dp))
-
-                                        Text(
-                                            text = "${dynamicCals.formatWeight()} kcal",
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicPro.formatWeight()}g", fontWeight = FontWeight.Bold, color = Color(0xFFE57373))
-                                            Text("Protein", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicCarbs.formatWeight()}g", fontWeight = FontWeight.Bold, color = Color(0xFF64B5F6))
-                                            Text("Carbs", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text("${dynamicFats.formatWeight()}g", fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D))
-                                            Text("Fats", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(onClick = {
-                                viewModel.logFoodItem(
-                                    selectedVariant!!,
-                                    servingsStr.toFloatOrNull() ?: 1f
-                                ); showNutritionDialog = false
-                            }, modifier = Modifier.fillMaxWidth()) { Text("Log Food") }
-                        } else {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            TextButton(
-                                onClick = { showNewFoodDialog = true },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("+ Add New Food to Pantry") }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = {
-                    showNutritionDialog = false
-                }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (showNewFoodDialog) {
-        var inputName by rememberSaveable { mutableStateOf("") }
-        var inputServing by rememberSaveable { mutableStateOf("Plate") }
-        var inputCals by rememberSaveable { mutableStateOf("") }
-        var inputPro by rememberSaveable { mutableStateOf("") }
-        var inputCarbs by rememberSaveable { mutableStateOf("") }
-        var inputFats by rememberSaveable { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = { showNewFoodDialog = false }, title = { Text("Add to Pantry") },
-            text = {
-                LazyColumn {
-                    item {
-                        OutlinedTextField(
-                            value = inputName,
-                            onValueChange = { inputName = it },
-                            label = { Text("Food Name") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = inputServing,
-                            onValueChange = { inputServing = it },
-                            label = { Text("Serving Unit") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = inputCals,
-                                onValueChange = { inputCals = it },
-                                label = { Text("Kcal") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = inputPro,
-                                onValueChange = { inputPro = it },
-                                label = { Text("Pro (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = inputCarbs,
-                                onValueChange = { inputCarbs = it },
-                                label = { Text("Carb (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = inputFats,
-                                onValueChange = { inputFats = it },
-                                label = { Text("Fat (g)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (inputName.isNotBlank() && inputCals.isNotBlank()) {
-                        viewModel.addFoodItemToPantry(
-                            FoodItem(
-                                name = inputName,
-                                servingUnit = inputServing,
-                                calories = inputCals.toFloatOrNull() ?: 0f,
-                                protein = inputPro.toFloatOrNull() ?: 0f,
-                                carbs = inputCarbs.toFloatOrNull() ?: 0f,
-                                fats = inputFats.toFloatOrNull() ?: 0f
-                            )
-                        )
-                        showNewFoodDialog = false
-                    }
-                }) { Text("Save Food") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showNewFoodDialog = false
-                }) { Text("Cancel") }
-            }
-        )
+        com.example.loom.ui.food.LogMealDialog(logging = viewModel, onDismiss = { showNutritionDialog = false })
     }
 
     if (sectionToDelete != null) {
         AlertDialog(
-            onDismissRequest = { sectionToDelete = null }, title = { Text("Delete Section?") },
-            text = { Text("Are you sure you want to delete '${sectionToDelete?.name}'? Tasks in this section will be orphaned.") },
+            onDismissRequest = { sectionToDelete = null }, title = { DialogTitle("Delete section?") },
+            text = { Text("\"${sectionToDelete?.name}\" will be deleted. Its tasks stay and move to \"Unsectioned\".") },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.deleteTaskSection(sectionToDelete!!); sectionToDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Delete") }
+                DialogButton(onClick = { viewModel.deleteTaskSection(sectionToDelete!!); sectionToDelete = null }, destructive = true) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { sectionToDelete = null }) { Text("Cancel") } }
         )
     }
 
-    if (showTaskDialog) {
+    // While an edited task is still loading (e.g. after process death) wait instead of opening a blank "New Task"
+    if (showTaskDialog && (taskToEditId == null || taskToEdit != null)) {
         CreateTaskDialog(
             sections = sections, tags = tags, initialTask = taskToEdit,
-            onDismiss = { showTaskDialog = false; taskToEdit = null },
+            onDismiss = { showTaskDialog = false; taskToEditId = null },
             onSave = { newTask ->
                 if (taskToEdit != null) viewModel.saveEditedTask(taskToEdit!!, newTask) else viewModel.addTask(
                     newTask
-                ); showTaskDialog = false; taskToEdit = null
+                ); showTaskDialog = false; taskToEditId = null
             },
             onDelete = { taskToDelete ->
-                viewModel.deleteTask(taskToDelete); showTaskDialog = false; taskToEdit = null
+                viewModel.deleteTask(taskToDelete); showTaskDialog = false; taskToEditId = null
             },
             onAddSection = { name -> viewModel.addTaskSection(name) },
             onDeleteSection = { section -> viewModel.deleteTaskSection(section) },
@@ -686,38 +293,27 @@ fun HomeScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { LoomSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(greeting, fontWeight = FontWeight.Bold) },
+                title = {
+                    Column {
+                        Text(greeting, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // A Persian date is one right-to-left line
+                        Text(
+                            todayLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(textDirection = if (calendarSystem == "Jalali") TextDirection.Rtl else TextDirection.Content),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
                 actions = {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        IconButton(onClick = { showDashboardConfig = true }) {
-                            Icon(
-                                Icons.Default.Tune,
-                                "Dashboard Config",
-                                modifier = Modifier.size(20.dp)
-                            )
+                    listOf(Triple(Icons.Default.Tune, "Customize Home") { showDashboardConfig = true }, Triple(Icons.Default.Settings, "Settings", onNavigateToSettings)).forEach { (icon, label, onClick) ->
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 8.dp).size(40.dp)) {
+                            IconButton(onClick = onClick) { Icon(icon, label, modifier = Modifier.size(20.dp)) }
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        IconButton(onClick = onNavigateToSettings) {
-                            Icon(
-                                Icons.Default.Settings,
-                                "Settings",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -733,12 +329,7 @@ fun HomeScreen(
             pinnedCards.filter { (_, card) -> !hiddenHomeCards.contains("pinned_${card.id}") }
         }
 
-        val isDashboardEmpty = visiblePinnedCards.isEmpty() &&
-                hiddenHomeCards.contains("Agenda") &&
-                hiddenHomeCards.contains("Nutrition") &&
-                hiddenHomeCards.contains("Hydration") &&
-                hiddenHomeCards.contains("Skincare") &&
-                hiddenHomeCards.contains("Tasks")
+        val isDashboardEmpty = cardOrder.all { it in hiddenHomeCards }
 
         if (isDashboardEmpty) {
             Box(
@@ -752,20 +343,20 @@ fun HomeScreen(
                         imageVector = Icons.Default.Dashboard,
                         contentDescription = null,
                         modifier = Modifier.size(64.dp),
-                        tint = Color.Gray.copy(alpha = 0.3f)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = "Your dashboard is clear",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.Gray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Tap the tune icon above to customize",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.Gray.copy(alpha = 0.7f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     )
                 }
             }
@@ -773,160 +364,82 @@ fun HomeScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(paddingValues)
                     .padding(horizontal = 20.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 80.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
-                if (!hiddenHomeCards.contains("Agenda")) {
-                    item {
-                        AgendaCard(
-                            agendaText = agendaText,
-                            onUpdateText = { viewModel.updateAgendaText(it) })
-                    }
+                item(key = "week") {
+                    com.example.loom.ui.habits.WeekStrip(habitsViewModel, jalali = calendarSystem == "Jalali", onOpenDay = onOpenDay)
                 }
 
-                if (visiblePinnedCards.isNotEmpty()) {
-                    items(visiblePinnedCards, key = { it.second.id }) { (space, card) ->
-                        PinnedCardWidget(
-                            space = space,
-                            cardBlock = card,
-                            allSpaces = allSpaces,
-                            tabName = "Home",
-                            onUpdateSpace = { viewModel.updateSpaceFromWidget(it) },
-                            onNavigateToSpace = onNavigateToSpace
-                        )
-                    }
-                }
-
-                if (!hiddenHomeCards.contains("Nutrition")) {
-                    item {
-                        NutritionLogCard(
-                            todayRecord = todayRecord,
-                            targetCaloriesInt = targetCaloriesInt,
-                            targetProteinInt = targetProteinInt,
-                            targetCarbsInt = targetCarbsInt,
-                            targetFatsInt = targetFatsInt,
-                            consumedList = consumedList,
-                            viewModel = viewModel,
-                            onLogMealClick = { showNutritionDialog = true }
-                        )
-                    }
-                }
-
-                if (!hiddenHomeCards.contains("Hydration")) {
-                    item {
-                        HydrationCard(
-                            todayRecord = todayRecord,
-                            dailyGoal = dailyGoal,
-                            defaultWaterIncrement = defaultWaterIncrement,
-                            viewModel = viewModel
-                        )
-                    }
-                }
-
-                if (!hiddenHomeCards.contains("Skincare")) {
-                    item {
-                        SkincareRoutinesCard(
-                            pinnedRoutines = pinnedRoutines,
-                            completedRoutines = completedRoutines,
-                            completedSteps = completedSteps,
-                            viewModel = viewModel
-                        )
-                    }
-                }
-
-                if (!hiddenHomeCards.contains("Tasks")) {
-                    item {
-                        TasksAndDeadlinesCard(
-                            sections = sections,
-                            allTasks = allTasks,
-                            tags = tags,
-                            isKanbanView = isKanbanView,
-                            viewModel = viewModel,
-                            onToggleKanban = { isKanbanView = !isKanbanView },
-                            onAddTask = { taskToEdit = null; showTaskDialog = true },
-                            onEditTask = { taskToEdit = it; showTaskDialog = true },
-                            onDeleteSection = { sectionToDelete = it }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AgendaCard(agendaText: String, onUpdateText: (String) -> Unit) {
-    var isEditing by rememberSaveable { mutableStateOf(false) }
-    var editText by remember(agendaText) { mutableStateOf(agendaText) }
-
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp), // --- FIX: Updated rounded corners to match other cards ---
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface) // --- FIX: Updated container color ---
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Daily Agenda", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                IconButton(onClick = {
-                    if (isEditing) {
-                        onUpdateText(editText)
-                    }
-                    isEditing = !isEditing
-                }, modifier = Modifier.size(24.dp)) {
-                    Icon(if (isEditing) Icons.Default.Check else Icons.Default.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (isEditing) {
-                OutlinedTextField(
-                    value = editText,
-                    onValueChange = { editText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("What's the plan for today?\n- Chapter 1 Notes\n- Gym @ 6PM") },
-                    minLines = 3
-                )
-            } else {
-                if (agendaText.isBlank()) {
-                    Text("No agenda set for today. Tap the edit icon to plan your day!", color = Color.Gray, fontStyle = FontStyle.Italic)
-                } else {
-                    val lines = agendaText.split("\n").filter { it.isNotBlank() }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        lines.forEachIndexed { index, line ->
-                            val isDone = line.trim().startsWith("✓")
-                            val displayText = if (isDone) line.replaceFirst("✓", "").trim() else line.trim()
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    val newLines = lines.toMutableList()
-                                    if (isDone) {
-                                        newLines[index] = displayText
-                                    } else {
-                                        newLines[index] = "✓ $displayText"
-                                    }
-                                    onUpdateText(newLines.joinToString("\n"))
-                                },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    if (isDone) Icons.Default.CheckCircle else Icons.Outlined.Circle,
-                                    contentDescription = null,
-                                    tint = if (isDone) MaterialTheme.colorScheme.primary else Color.Gray,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = displayText,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                                    ),
-                                    color = if (isDone) Color.Gray else MaterialTheme.colorScheme.onSurface
+                // Cards in the user's order (Customize Home), skipping hidden ones
+                cardOrder.filter { it !in hiddenHomeCards }.forEach { id ->
+                    when (id) {
+                        "Today" -> item(key = "today") {
+                            com.example.loom.ui.habits.TodayTimelineCard(habitsViewModel, onToggleTask = toggleTaskWithUndo)
+                        }
+                        "Habits" -> item(key = "habits") {
+                            com.example.loom.ui.habits.HabitsCard(habitsViewModel, onOpenHabits = onNavigateToHabits)
+                        }
+                        "Nutrition" -> item(key = "nutrition") {
+                            // Collected here, not at the top, so a new meal only redraws this card
+                            val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+                            val consumedList by viewModel.consumedFoods.collectAsStateWithLifecycle()
+                            val targetCaloriesInt by viewModel.targetCalories.collectAsStateWithLifecycle()
+                            val targetProteinInt by viewModel.targetProtein.collectAsStateWithLifecycle()
+                            val targetCarbsInt by viewModel.targetCarbs.collectAsStateWithLifecycle()
+                            val targetFatsInt by viewModel.targetFats.collectAsStateWithLifecycle()
+                            NutritionLogCard(
+                                todayRecord = todayRecord,
+                                targetCaloriesInt = targetCaloriesInt,
+                                targetProteinInt = targetProteinInt,
+                                targetCarbsInt = targetCarbsInt,
+                                targetFatsInt = targetFatsInt,
+                                consumedList = consumedList,
+                                viewModel = viewModel,
+                                onLogMealClick = { showNutritionDialog = true },
+                                onDeleteLog = { log -> viewModel.removeConsumedFoodLog(log); showUndo("Removed ${log.foodName}") { viewModel.restoreConsumedFoodLog(log) } }
+                            )
+                        }
+                        "Hydration" -> item(key = "hydration") {
+                            val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+                            val dailyGoal by viewModel.waterDailyGoal.collectAsStateWithLifecycle()
+                            val defaultWaterIncrement by viewModel.defaultWaterIncrement.collectAsStateWithLifecycle()
+                            HydrationCard(todayRecord = todayRecord, dailyGoal = dailyGoal, defaultWaterIncrement = defaultWaterIncrement, viewModel = viewModel)
+                        }
+                        "Skincare" -> item(key = "skincare") {
+                            val pinnedRoutines by viewModel.pinnedSkincareRoutines.collectAsStateWithLifecycle()
+                            val completedRoutines by viewModel.completedSkincareRoutines.collectAsStateWithLifecycle()
+                            val completedSteps by viewModel.completedSkincareSteps.collectAsStateWithLifecycle()
+                            SkincareRoutinesCard(pinnedRoutines = pinnedRoutines, completedRoutines = completedRoutines, completedSteps = completedSteps, viewModel = viewModel)
+                        }
+                        "Tasks" -> item(key = "tasks") {
+                            TasksAndDeadlinesCard(
+                                sections = sections,
+                                allTasks = allTasks,
+                                tags = tags,
+                                isKanbanView = isKanbanView,
+                                viewModel = viewModel,
+                                onToggleKanban = { viewModel.setTasksKanban(!isKanbanView) },
+                                onQuickAdd = { viewModel.addQuickTask(it) },
+                                onToggleTask = toggleTaskWithUndo,
+                                onDeleteTask = { task -> viewModel.deleteTask(task); showUndo("Deleted \"${task.title}\"") { viewModel.restoreTask(task) } },
+                                onAddTask = { taskToEditId = null; showTaskDialog = true },
+                                onEditTask = { taskToEditId = it.id; showTaskDialog = true },
+                                onDeleteSection = { sectionToDelete = it }
+                            )
+                        }
+                        else -> visiblePinnedCards.find { "pinned_${it.second.id}" == id }?.let { (space, card) ->
+                            item(key = card.id) {
+                                val allSpaces by viewModel.allSpaces.collectAsStateWithLifecycle()
+                                PinnedCardWidget(
+                                    space = space,
+                                    cardBlock = card,
+                                    allSpaces = allSpaces,
+                                    tabName = "Home",
+                                    onSaveCard = { viewModel.saveWidgetCard(space.id, it) },
+                                    onDeleteCard = { viewModel.deleteWidgetCard(space.id, card.id) },
+                                    onNavigateToSpace = onNavigateToSpace
                                 )
                             }
                         }
@@ -947,25 +460,43 @@ fun CreateTaskDialog(
 ) {
     var title by rememberSaveable { mutableStateOf(initialTask?.title ?: "") }
     var description by rememberSaveable { mutableStateOf(initialTask?.description ?: "") }
-    var priority by remember { mutableIntStateOf(initialTask?.priority ?: 1) }
-    var selectedSectionId by remember { mutableIntStateOf(initialTask?.sectionId ?: sections.firstOrNull()?.id ?: 1) }
+    // Everything here survives turning the phone
+    var priority by rememberSaveable { mutableIntStateOf(initialTask?.priority ?: 1) }
+    var selectedSectionId by rememberSaveable { mutableIntStateOf(initialTask?.sectionId ?: sections.firstOrNull()?.id ?: -1) }
+    // Sections may still be loading when the dialog opens (e.g. from the quick-task shortcut)
+    LaunchedEffect(sections) {
+        if (initialTask == null && sections.isNotEmpty() && sections.none { it.id == selectedSectionId }) selectedSectionId = sections.first().id
+    }
     var status by rememberSaveable { mutableStateOf(initialTask?.status ?: "TO DO") }
 
-    val initialTags = try { Json.decodeFromString<List<String>>(initialTask?.tagsJson ?: "[]") } catch (_: Exception) { emptyList() }
-    var selectedTags by remember { mutableStateOf(initialTags.toSet()) }
+    val initialTags = remember { try { Json.decodeFromString<List<String>>(initialTask?.tagsJson ?: "[]") } catch (_: Exception) { emptyList() } }
+    var selectedTags by rememberSaveable(saver = listSaver(save = { it.value.toList() }, restore = { mutableStateOf(it.toSet()) })) { mutableStateOf(initialTags.toSet()) }
 
-    val initialSubtasks = try { Json.decodeFromString<List<SubTask>>(initialTask?.subtasksJson ?: "[]") } catch (_: Exception) { emptyList() }
-    var subtasks by remember { mutableStateOf(initialSubtasks) }
+    val initialSubtasks = remember { try { Json.decodeFromString<List<SubTask>>(initialTask?.subtasksJson ?: "[]") } catch (_: Exception) { emptyList() } }
+    var subtasks by rememberSaveable(saver = Saver<MutableState<List<SubTask>>, String>(
+        save = { Json.encodeToString(it.value) }, restore = { mutableStateOf(Json.decodeFromString(it)) }
+    )) { mutableStateOf(initialSubtasks) }
     var newSubtaskText by rememberSaveable { mutableStateOf("") }
 
     var isRecurring by rememberSaveable { mutableStateOf(initialTask?.isRecurring ?: false) }
     val initialRecInterval = initialTask?.recurringInterval?.split(" ")?.getOrNull(1)?.takeIf { it != "DAILY" } ?: "DAYS"
     val initialRecCount = initialTask?.recurringInterval?.split(" ")?.getOrNull(0) ?: "1"
 
-    var recurringType by remember { mutableStateOf(initialRecInterval) }
-    var recurringCount by remember { mutableStateOf(initialRecCount) }
+    var recurringType by rememberSaveable { mutableStateOf(initialRecInterval) }
+    var recurringCount by rememberSaveable { mutableStateOf(initialRecCount) }
 
-    var selectedDays by remember { mutableStateOf(setOf<Int>()) }
+    // Weekdays for weekly tasks (1 = Monday … 7 = Sunday), stored after the interval: "1 WEEKS 1,3,5"
+    var selectedDays by rememberSaveable(saver = listSaver(save = { it.value.toList() }, restore = { mutableStateOf(it.toSet()) })) { mutableStateOf(com.example.loom.util.Recurrence.weekdays(initialTask?.recurringInterval ?: "")) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    if (confirmDelete && initialTask != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false }, title = { DialogTitle("Delete task?") },
+            text = { Text("\"${initialTask.title}\" will be deleted.") },
+            confirmButton = { DialogButton(onClick = { confirmDelete = false; onDelete(initialTask) }, destructive = true) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
+    }
 
     var deadlineStr by rememberSaveable { mutableStateOf(initialTask?.targetDate ?: "") }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
@@ -978,33 +509,33 @@ fun CreateTaskDialog(
     if (showNewSectionDialog) {
         var newSecName by rememberSaveable { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showNewSectionDialog = false }, title = { Text("New Section") },
-            text = { OutlinedTextField(value = newSecName, onValueChange = { newSecName = it }, singleLine = true) },
-            confirmButton = { Button(onClick = { if (newSecName.isNotBlank()) onAddSection(newSecName); showNewSectionDialog = false }) { Text("Add") } },
+            onDismissRequest = { showNewSectionDialog = false }, title = { DialogTitle("New Section") },
+            text = { OutlinedTextField(shape = LoomFieldShape, value = newSecName, onValueChange = { newSecName = it }, label = { Text("Section name") }, singleLine = true) },
+            confirmButton = { DialogButton(onClick = { onAddSection(newSecName.trim()); showNewSectionDialog = false }, enabled = newSecName.isNotBlank()) { Text("Add") } },
             dismissButton = { TextButton(onClick = { showNewSectionDialog = false }) { Text("Cancel") } }
         )
     }
 
     if (dialogSectionToDelete != null) {
         AlertDialog(
-            onDismissRequest = { dialogSectionToDelete = null }, title = { Text("Delete Section?") },
-            text = { Text("Are you sure you want to delete '${dialogSectionToDelete?.name}'?") },
-            confirmButton = { Button(onClick = {
+            onDismissRequest = { dialogSectionToDelete = null }, title = { DialogTitle("Delete section?") },
+            text = { Text("\"${dialogSectionToDelete?.name}\" will be deleted. Its tasks stay and move to \"Unsectioned\".") },
+            confirmButton = { DialogButton(destructive = true, onClick = {
                 onDeleteSection(dialogSectionToDelete!!)
                 if (selectedSectionId == dialogSectionToDelete!!.id) {
                     selectedSectionId = sections.firstOrNull { it.id != selectedSectionId }?.id ?: 1
                 }
                 dialogSectionToDelete = null
-            }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
+            }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { dialogSectionToDelete = null }) { Text("Cancel") } }
         )
     }
 
     if (tagToDelete != null) {
         AlertDialog(
-            onDismissRequest = { tagToDelete = null }, title = { Text("Delete Tag?") },
-            text = { Text("Are you sure you want to delete '${tagToDelete?.name}'?") },
-            confirmButton = { Button(onClick = { onDeleteTag(tagToDelete!!); selectedTags = selectedTags - tagToDelete!!.name; tagToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
+            onDismissRequest = { tagToDelete = null }, title = { DialogTitle("Delete tag?") },
+            text = { Text("\"${tagToDelete?.name}\" will be removed from the tag list.") },
+            confirmButton = { DialogButton(onClick = { onDeleteTag(tagToDelete!!); selectedTags = selectedTags - tagToDelete!!.name; tagToDelete = null }, destructive = true) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { tagToDelete = null }) { Text("Cancel") } }
         )
     }
@@ -1019,10 +550,10 @@ fun CreateTaskDialog(
         val hexString = String.format("#%02X%02X%02X", (dynamicColor.red * 255).toInt(), (dynamicColor.green * 255).toInt(), (dynamicColor.blue * 255).toInt())
 
         AlertDialog(
-            onDismissRequest = { showNewTagDialog = false }, title = { Text("Create Custom Tag") },
+            onDismissRequest = { showNewTagDialog = false }, title = { DialogTitle("New Tag") },
             text = {
                 Column {
-                    OutlinedTextField(value = newTagName, onValueChange = { newTagName = it }, label = { Text("Tag Name") }, singleLine = true)
+                    OutlinedTextField(shape = LoomFieldShape, value = newTagName, onValueChange = { newTagName = it }, label = { Text("Tag Name") }, singleLine = true)
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Box(modifier = Modifier.fillMaxWidth().height(100.dp).clip(RoundedCornerShape(8.dp)).background(Color.hsv(hue, 1f, 1f))
@@ -1049,16 +580,15 @@ fun CreateTaskDialog(
                     }
                 }
             },
-            confirmButton = { Button(onClick = { if (newTagName.isNotBlank()) onAddTag(newTagName, hexString); showNewTagDialog = false }) { Text("Create") } },
+            confirmButton = { DialogButton(onClick = { onAddTag(newTagName.trim(), hexString); showNewTagDialog = false }, enabled = newTagName.isNotBlank()) { Text("Create") } },
             dismissButton = { TextButton(onClick = { showNewTagDialog = false }) { Text("Cancel") } }
         )
     }
 
     if (showDatePicker) {
+        // The picker works in UTC midnights; "today" is the app's logical day, not the UTC date
         val currentUtcDateMillis = remember {
-            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
+            com.example.loom.util.DateUtils.getLogicalToday().atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
         }
         val datePickerState = rememberDatePickerState(
             // Open on the current deadline instead of today
@@ -1074,15 +604,18 @@ fun CreateTaskDialog(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(onClick = {
+                DialogButton(onClick = {
                     datePickerState.selectedDateMillis?.let {
                         deadlineStr = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
                     }
                     showDatePicker = false
-                }) { Text("OK") }
+                }, enabled = datePickerState.selectedDateMillis != null) { Text("OK") }
             },
             dismissButton = {
-                TextButton(onClick = { deadlineStr = ""; showDatePicker = false }) { Text("Clear Date") }
+                Row {
+                    TextButton(onClick = { deadlineStr = ""; showDatePicker = false }) { Text("Clear date") }
+                    TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+                }
             }
         ) {
             DatePicker(state = datePickerState)
@@ -1098,11 +631,11 @@ fun CreateTaskDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initialTask == null) "New Task" else "Edit Task") },
+        title = { DialogTitle(if (initialTask == null) "New Task" else "Edit Task") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                item { OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
-                item { OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Details (Optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 4) }
+                item { OutlinedTextField(shape = LoomFieldShape, value = title, onValueChange = { title = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+                item { OutlinedTextField(shape = LoomFieldShape, value = description, onValueChange = { description = it }, label = { Text("Details (Optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 4) }
 
                 item {
                     Text("Subtasks:", style = MaterialTheme.typography.labelMedium)
@@ -1121,7 +654,7 @@ fun CreateTaskDialog(
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = newSubtaskText,
                                 onValueChange = { newSubtaskText = it },
                                 placeholder = { Text("New subtask...") },
@@ -1143,9 +676,9 @@ fun CreateTaskDialog(
 
                 item {
                     Text("Deadline:", style = MaterialTheme.typography.labelMedium)
-                    OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { showDatePicker = true }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)); Spacer(modifier = Modifier.width(8.dp))
-                        Text(deadlineStr.ifBlank { "No Deadline" })
+                        Text(if (deadlineStr.isBlank()) "No Deadline" else com.example.loom.ui.home.components.shortDateLabel(deadlineStr))
                     }
                 }
 
@@ -1185,7 +718,7 @@ fun CreateTaskDialog(
                     Text("Priority (1-5):", style = MaterialTheme.typography.labelMedium)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         (1..5).forEach { lvl ->
-                            val pColor = when(lvl) { 1->Color(0xFF4CAF50); 2->Color(0xFF8BC34A); 3->Color(0xFFFFEB3B); 4->Color(0xFFFF9800); 5->Color(0xFFF44336); else->Color.Gray }
+                            val pColor = when(lvl) { 1->Color(0xFF4CAF50); 2->Color(0xFF8BC34A); 3->Color(0xFFFFEB3B); 4->Color(0xFFFF9800); 5->Color(0xFFF44336); else->MaterialTheme.colorScheme.onSurfaceVariant }
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -1195,7 +728,7 @@ fun CreateTaskDialog(
                                     .clickable { priority = lvl },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("$lvl", color = if (priority == lvl) Color.White else MaterialTheme.colorScheme.onSurface)
+                                Text("$lvl", color = if (priority == lvl) (if (pColor.luminance() > 0.5f) Color.Black else Color.White) else MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
@@ -1210,9 +743,9 @@ fun CreateTaskDialog(
                     if (isRecurring) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                             Text("Repeat every ", style = MaterialTheme.typography.bodyMedium)
-                            OutlinedTextField(
+                            OutlinedTextField(shape = LoomFieldShape, 
                                 value = recurringCount,
-                                onValueChange = { recurringCount = it },
+                                onValueChange = { recurringCount = it.filter(Char::isDigit).take(3) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.width(60.dp).height(48.dp),
                                 textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center)
@@ -1236,6 +769,7 @@ fun CreateTaskDialog(
                             }
                         }
                         if (recurringType == "WEEKS") {
+                            Text("On (none = same weekday)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                             val daysOfWeek = listOf("M", "T", "W", "T", "F", "S", "S")
                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                 daysOfWeek.forEachIndexed { index, day ->
@@ -1289,16 +823,12 @@ fun CreateTaskDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                if (initialTask != null) {
-                    TextButton(onClick = { onDelete(initialTask) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
-                }
-                Button(onClick = {
+            DialogActions(onCancel = onDismiss, onDelete = if (initialTask != null) ({ confirmDelete = true }) else null) {
+                DialogButton(enabled = title.isNotBlank(), onClick = {
                     if (title.isNotBlank()) {
                         val safeCount = recurringCount.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                        val finalIntervalString = if (isRecurring) "$safeCount $recurringType" else "NONE"
+                        val weekdays = if (recurringType == "WEEKS" && selectedDays.isNotEmpty()) " " + selectedDays.sorted().joinToString(",") else ""
+                        val finalIntervalString = if (isRecurring) "$safeCount $recurringType$weekdays" else "NONE"
                         // Re-saving an already-done task must keep its original completion time
                         val completionTime = if (status == "DONE") {
                             initialTask?.completionDateMillis?.takeIf { initialTask.isCompleted && it > 0 } ?: System.currentTimeMillis()
@@ -1313,7 +843,7 @@ fun CreateTaskDialog(
                             isRecurring = isRecurring, recurringInterval = finalIntervalString,
                             completionDateMillis = completionTime
                         )
-                        onSave(task)
+                        onSave(task.copy(title = title.trim()))
                     }
                 }) { Text("Save") }
             }
@@ -1327,7 +857,8 @@ fun PinnedCardWidget(
     cardBlock: SandboxBlock,
     allSpaces: List<SandboxSpace>,
     tabName: String = "Home",
-    onUpdateSpace: (SandboxSpace) -> Unit,
+    onSaveCard: (SandboxBlock) -> Unit,
+    onDeleteCard: () -> Unit,
     onNavigateToSpace: (String) -> Unit
 ) {
     val focusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
@@ -1351,10 +882,6 @@ fun PinnedCardWidget(
         }
     }
 
-    var debounceJob by remember { mutableStateOf<Job?>(null) }
-    // Saves must apply to the newest copy of the space, not the one captured on first composition
-    val latestSpace by rememberUpdatedState(space)
-
     BlockRenderer(
         block = localCard,
         numberIndex = 1,
@@ -1374,26 +901,9 @@ fun PinnedCardWidget(
         onCreateLinkedSpace = { UUID.randomUUID().toString() },
         onUpdate = { updatedCard ->
             localCard = updatedCard
-
-            debounceJob?.cancel()
-            @OptIn(DelicateCoroutinesApi::class)
-            // GlobalScope so leaving Home doesn't drop the edit; the delay stays cancellable so
-            // only the last keystroke in a burst is written
-            debounceJob = GlobalScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                delay(500.milliseconds)
-                val cleanCard = cleanBlocksForDB(listOf(updatedCard)).first()
-                val current = latestSpace
-                val newBlocks = replaceBlockRecursively(current.blocks, cleanCard)
-                onUpdateSpace(current.copy(blocks = newBlocks, updatedAt = System.currentTimeMillis()))
-            }
+            onSaveCard(updatedCard)
         },
         onSplitBlock = { _, _, _ -> },
-        onDeleteBlock = { _, deleteEntirely ->
-            if (deleteEntirely) {
-                debounceJob?.cancel()
-                val newBlocks = removeBlockRecursively(latestSpace.blocks, localCard.id)
-                onUpdateSpace(latestSpace.copy(blocks = newBlocks, updatedAt = System.currentTimeMillis()))
-            }
-        }
+        onDeleteBlock = { _, deleteEntirely -> if (deleteEntirely) onDeleteCard() }
     )
 }

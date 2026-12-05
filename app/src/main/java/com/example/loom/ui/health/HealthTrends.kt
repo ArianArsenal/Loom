@@ -17,63 +17,61 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.loom.ui.home.components.HomeCard
 
-/** Health card: streaks plus 7/30/90-day charts of weight, sleep, calories and water. */
+/** Health card: streaks plus 7/30/90-day charts of weight, sleep, calories, protein and water. */
 @Composable
 fun TrendsCard(viewModel: HealthViewModel) {
     val trends by viewModel.trends.collectAsStateWithLifecycle()
     val streaks by viewModel.streaks.collectAsStateWithLifecycle()
+    val fasting by viewModel.fastingStreak.collectAsStateWithLifecycle()
     val days by viewModel.trendDays.collectAsStateWithLifecycle()
+    val achievements by viewModel.achievements.collectAsStateWithLifecycle()
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Text("Trends & Streaks", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(12.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                StreakChip("Workout", streaks.workout, Modifier.weight(1f))
-                StreakChip("Water", streaks.water, Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                StreakChip("Supplements", streaks.supplements, Modifier.weight(1f))
-                StreakChip("Skincare", streaks.skincare, Modifier.weight(1f))
-            }
-            Text(
-                "${streaks.workoutsLast7Days} workout day${if (streaks.workoutsLast7Days == 1) "" else "s"} in the last 7 days",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-
-            Spacer(Modifier.height(16.dp))
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                listOf(7, 30, 90).forEachIndexed { index, option ->
-                    SegmentedButton(
-                        selected = days == option,
-                        onClick = { viewModel.setTrendDays(option) },
-                        shape = SegmentedButtonDefaults.itemShape(index, 3)
-                    ) { Text("$option days") }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            TrendChart("Weight", trends.weight, "kg", Color(0xFF7E9F8A), showChange = true)
-            TrendChart("Sleep", trends.sleep, "h", Color(0xFF6C8EBF))
-            TrendChart("Calories", trends.calories, "kcal", Color(0xFFD89B5B))
-            TrendChart("Protein", trends.protein, "g", Color(0xFFB5677D))
-            TrendChart("Water", trends.water, "ml", Color(0xFF4FA3C7))
+    HomeCard(title = "Trends & Streaks") {
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            StreakChip("Workout", streaks.workout, Modifier.weight(1f))
+            StreakChip("Water", streaks.water, Modifier.weight(1f))
+            StreakChip("Supplements", streaks.supplements, Modifier.weight(1f))
         }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            StreakChip("Skincare", streaks.skincare, Modifier.weight(1f))
+            StreakChip("Fasting", fasting, Modifier.weight(1f))
+            StreakChip("Journal", trends.journal, Modifier.weight(1f))
+        }
+        Text(
+            "${streaks.workoutsLast7Days} workout day${if (streaks.workoutsLast7Days == 1) "" else "s"} in the last 7 days" +
+                (if (achievements.prsThisMonth > 0) " · 🏅 ${achievements.prsThisMonth} PR${if (achievements.prsThisMonth == 1) "" else "s"} this month" else ""),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)
+        )
+
+        Spacer(Modifier.height(16.dp))
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            listOf(7, 30, 90).forEachIndexed { index, option ->
+                SegmentedButton(
+                    selected = days == option, onClick = { viewModel.setTrendDays(option) }, shape = SegmentedButtonDefaults.itemShape(index, 3),
+                    colors = SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.primary, activeContentColor = MaterialTheme.colorScheme.onPrimary)
+                ) { Text("$option days") }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        TrendChart("Weight", trends.weight, "kg", MaterialTheme.colorScheme.primary, showChange = true)
+        TrendChart("Sleep", trends.sleep, "h", MaterialTheme.colorScheme.tertiary)
+        TrendChart("Calories", trends.calories, "kcal", com.example.loom.ui.home.components.MacroColors.carbs)
+        TrendChart("Protein", trends.protein, "g", com.example.loom.ui.home.components.MacroColors.fats)
+        TrendChart("Water", trends.water, "ml", MaterialTheme.colorScheme.secondary)
+        TrendChart("Mood", trends.mood, "/ 5", MaterialTheme.colorScheme.primary)
     }
 }
 
 @Composable
 private fun StreakChip(label: String, streak: Streak, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) {
+    Surface(modifier = modifier.semantics(mergeDescendants = true) { contentDescription = "$label streak ${streak.current} days, best ${streak.best}" }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(verticalAlignment = Alignment.Bottom) {
@@ -88,6 +86,7 @@ private fun StreakChip(label: String, streak: Streak, modifier: Modifier = Modif
 @Composable
 private fun TrendChart(title: String, series: TrendSeries, unit: String, color: Color, showChange: Boolean = false) {
     val logged = series.logged
+    var summaryForChart = ""
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
             Text(title, fontWeight = FontWeight.Bold)
@@ -100,13 +99,14 @@ private fun TrendChart(title: String, series: TrendSeries, unit: String, color: 
                 else -> "avg ${fmt(series.average)} $unit" + (series.target?.let { " · target ${fmt(it)}" } ?: "")
             }
             Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            summaryForChart = summary
         }
         Spacer(Modifier.height(6.dp))
         if (logged.size < 2) {
             Text("Log at least two days to see a chart.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
         } else {
             val gridColor = MaterialTheme.colorScheme.outlineVariant
-            Canvas(modifier = Modifier.fillMaxWidth().height(90.dp)) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(90.dp).semantics { contentDescription = "$title chart, $summaryForChart" }) {
                 val values = logged + listOfNotNull(series.target)
                 val min = values.min()
                 val max = values.max()
@@ -137,7 +137,7 @@ private fun TrendChart(title: String, series: TrendSeries, unit: String, color: 
 private fun fmt(v: Float?): String = when {
     v == null -> "–"
     v >= 100f -> v.toInt().toString()
-    else -> "%.1f".format(v)
+    else -> String.format(java.util.Locale.US, "%.1f", v)
 }
 
 /** Compact line chart for a short series (e.g. an exercise's top weight per session). */

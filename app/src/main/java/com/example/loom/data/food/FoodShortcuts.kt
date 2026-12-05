@@ -58,16 +58,18 @@ class FoodShortcuts @Inject constructor(
 
     /** Re-logs every meal from [fromDateId] onto [toDateId] (now-stamped, new ids). Returns how many were copied. */
     suspend fun copyMeals(fromDateId: String, toDateId: String = DateUtils.getTodayDateId()): Int {
-        val logs = decodeList<ConsumedFoodLog>(dao.getDailyRecordSync(fromDateId)?.consumedFoodsJson)
+        val logs = decodeList<ConsumedFoodLog>(dao.getDailyRecordSync(fromDateId)?.consumedFoodsJson).filterNot(MacroAdjustment::isAdjustment)
         addLogs(logs, toDateId)
         return logs.size
     }
 
     suspend fun saveTemplate(name: String, fromDateId: String = DateUtils.getTodayDateId()): Boolean {
-        val logs = decodeList<ConsumedFoodLog>(dao.getDailyRecordSync(fromDateId)?.consumedFoodsJson)
-        if (logs.isEmpty() || name.isBlank()) return false
-        val current = templates.first().filter { it.name != name }
-        prefs.saveMealTemplates(Json.encodeToString(current + MealTemplate(name.trim(), logs)))
+        // A day's hand-made "Adjustment" belongs to that day, not to a reusable meal
+        val logs = decodeList<ConsumedFoodLog>(dao.getDailyRecordSync(fromDateId)?.consumedFoodsJson).filterNot(MacroAdjustment::isAdjustment)
+        val clean = name.trim()
+        if (logs.isEmpty() || clean.isEmpty()) return false
+        val current = templates.first().filter { !it.name.equals(clean, ignoreCase = true) }
+        prefs.saveMealTemplates(Json.encodeToString(current + MealTemplate(clean, logs)))
         return true
     }
 
@@ -78,8 +80,8 @@ class FoodShortcuts @Inject constructor(
     }
 
     private suspend fun addLogs(logs: List<ConsumedFoodLog>, dateId: String) {
-        val now = System.currentTimeMillis()
-        logs.forEach { log -> repository.addConsumedFood(log.copy(id = UUID.randomUUID().toString(), timestamp = now), dateId) }
+        val now = FoodLogger.stamp(dateId)
+        logs.filterNot(MacroAdjustment::isAdjustment).forEach { log -> repository.addConsumedFood(log.copy(id = UUID.randomUUID().toString(), timestamp = now), dateId) }
     }
 
     companion object {

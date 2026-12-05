@@ -21,8 +21,20 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -46,10 +58,14 @@ fun KanbanBlockRenderer(
     modifier: Modifier,
     placeholderUI: @Composable (@Composable () -> Unit) -> Unit,
     onUpdate: (SandboxBlock) -> Unit,
-    onDeleteBlock: (String, Boolean) -> Unit
+    onDeleteBlock: (String, Boolean) -> Unit,
+    isReadOnly: Boolean = false
 ) {
     var showBlockMenu by remember { mutableStateOf(false) }
-    var editingCard by remember { mutableStateOf<Triple<Int, Int, KanbanCard>?>(null) }
+    // By id: positions change when cards move, and the dialog must edit the card that was tapped
+    var editingCardId by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDeleteCardId by remember { mutableStateOf<String?>(null) }
+    var confirmRemoveColumnId by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -57,31 +73,71 @@ fun KanbanBlockRenderer(
                 value = textState, onValueChange = handleTextChange,
                 textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface),
                 modifier = modifier.weight(1f), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                decorationBox = placeholderUI
+                decorationBox = placeholderUI, readOnly = isReadOnly
             )
 
-            Box {
+            if (!isReadOnly) Box {
                 IconButton(onClick = { showBlockMenu = true }) { Icon(Icons.Default.MoreVert, "Options", tint = Color.Gray) }
                 DropdownMenu(
                     expanded = showBlockMenu,
                     onDismissRequest = { showBlockMenu = false },
                     modifier = Modifier.background(MaterialTheme.colorScheme.surface)
                 ) {
-                    DropdownMenuItem(text = { Text("Delete Board", color = MaterialTheme.colorScheme.error) }, onClick = { onDeleteBlock("", true) })
+                    DropdownMenuItem(text = { Text("Delete Board", color = MaterialTheme.colorScheme.error) }, onClick = { showBlockMenu = false; onDeleteBlock("", true) })
                 }
             }
         }
 
-        val columns = block.kanbanColumns.ifEmpty { listOf(KanbanColumn(title = "To Do"), KanbanColumn(title = "In Progress"), KanbanColumn(title = "Done")) }
+        val columns = remember(block.kanbanColumns) { block.kanbanColumns.ifEmpty { listOf(KanbanColumn(title = "To Do"), KanbanColumn(title = "In Progress"), KanbanColumn(title = "Done")) } }
 
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Hold a card, then drag it to another column or place (the arrows still work too)
+        val boardScroll = rememberScrollState()
+        val columnBounds = remember { mutableStateMapOf<String, Rect>() }
+        val cardBounds = remember { mutableStateMapOf<String, Rect>() }
+        var boardBounds by remember { mutableStateOf(Rect.Zero) }
+        var dragCardId by remember { mutableStateOf<String?>(null) }
+        var dragOffset by remember { mutableStateOf(Offset.Zero) }
+        val latestColumns by rememberUpdatedState(columns)
+        val latestBlock by rememberUpdatedState(block)
+        val edgePx = with(LocalDensity.current) { 40.dp.toPx() }
+        LaunchedEffect(columns) {
+            val colIds = columns.mapTo(HashSet()) { it.id }
+            val cardIds = columns.flatMap { it.cards }.mapTo(HashSet()) { it.id }
+            columnBounds.keys.retainAll(colIds)
+            cardBounds.keys.retainAll(cardIds)
+        }
+        fun dragCenter(): Offset? = dragCardId?.let { id -> cardBounds[id]?.center?.plus(dragOffset) }
+        val dropColumnId = dragCenter()?.let { c -> columnBounds.entries.firstOrNull { c.x >= it.value.left && c.x <= it.value.right }?.key }
+        fun drop() {
+            val id = dragCardId ?: return
+            val center = dragCenter()
+            dragCardId = null
+            dragOffset = Offset.Zero
+            center ?: return
+            val cols = latestColumns
+            val targetId = columnBounds.entries.firstOrNull { center.x >= it.value.left && center.x <= it.value.right }?.key ?: return
+            val card = cols.flatMap { it.cards }.find { it.id == id } ?: return
+            val target = cols.find { it.id == targetId } ?: return
+            val others = target.cards.filter { it.id != id }
+            val index = others.count { (cardBounds[it.id]?.center?.y ?: Float.MAX_VALUE) < center.y }
+            val moved = cols.map { c ->
+                val without = c.cards.filter { it.id != id }
+                if (c.id == targetId) c.copy(cards = without.toMutableList().apply { add(index.coerceIn(0, without.size), card) }) else c.copy(cards = without)
+            }
+            if (moved != cols) onUpdate(latestBlock.copy(kanbanColumns = moved))
+        }
+
+        Row(modifier = Modifier.fillMaxWidth().onGloballyPositioned { boardBounds = it.boundsInRoot() }.horizontalScroll(boardScroll).height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             columns.forEachIndexed { colIndex, col ->
+                val isDropTarget = dragCardId != null && dropColumnId == col.id
                 Column(
                     modifier = Modifier
+                        .zIndex(if (col.cards.any { it.id == dragCardId }) 1f else 0f)
+                        .onGloballyPositioned { columnBounds[col.id] = it.unclippedBounds() }
                         .width(280.dp)
                         .fillMaxHeight()
                         .defaultMinSize(minHeight = 150.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDropTarget) 0.6f else 0.2f), RoundedCornerShape(12.dp))
                         .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
                         .padding(12.dp)
                 ) {
@@ -92,18 +148,46 @@ fun KanbanBlockRenderer(
                                 onUpdate(block.copy(kanbanColumns = newCols))
                             },
                             textStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary),
+                            readOnly = isReadOnly,
                             decorationBox = { inner -> Box{ if (col.title.isEmpty()) Text("COLUMN NAME", color = Color.Gray, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)); inner() } }
                         )
-                        IconButton(onClick = {
-                            val newCols = columns.toMutableList().apply{ removeAt(colIndex) }
-                            if (newCols.isEmpty()) { onDeleteBlock("", true) } else { onUpdate(block.copy(kanbanColumns = newCols)) }
+                        // A column with cards, or the last column (that removes the board), asks first
+                        if (!isReadOnly) IconButton(onClick = {
+                            if (col.cards.isNotEmpty() || columns.size == 1) confirmRemoveColumnId = col.id
+                            else onUpdate(block.copy(kanbanColumns = columns.filter { it.id != col.id }))
                         }, modifier = Modifier.size(20.dp)) { Icon(Icons.Default.Close, "Delete Column", tint = Color.Gray, modifier = Modifier.size(14.dp)) }
                     }
 
                     col.cards.forEachIndexed { cardIndex, card ->
                         val priorityColor = when (card.priority) { 1 -> Color(0xFF4CAF50); 2 -> Color(0xFF8BC34A); 3 -> Color(0xFFFFEB3B); 4 -> Color(0xFFFF9800); 5 -> Color(0xFFF44336); else -> Color.Gray }
+                        val dragging = dragCardId == card.id
                         ElevatedCard(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).combinedClickable(onClick = { editingCard = Triple(colIndex, cardIndex, card) }, onLongClick = { editingCard = Triple(colIndex, cardIndex, card) }),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                                .onGloballyPositioned { cardBounds[card.id] = it.unclippedBounds() }
+                                .zIndex(if (dragging) 1f else 0f)
+                                .graphicsLayer {
+                                    if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; scaleX = 1.03f; scaleY = 1.03f; shadowElevation = 12f }
+                                }
+                                .then(if (isReadOnly) Modifier else Modifier.pointerInput(card.id) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { dragCardId = card.id; dragOffset = Offset.Zero },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragOffset += amount
+                                            // Near the board's edge: scroll it, keeping the card under the finger
+                                            val x = (cardBounds[card.id]?.center?.x ?: 0f) + dragOffset.x
+                                            val step = when {
+                                                x > boardBounds.right - edgePx -> 24f
+                                                x < boardBounds.left + edgePx -> -24f
+                                                else -> 0f
+                                            }
+                                            if (step != 0f) dragOffset += Offset(boardScroll.dispatchRawDelta(step), 0f)
+                                        },
+                                        onDragEnd = { drop() },
+                                        onDragCancel = { dragCardId = null; dragOffset = Offset.Zero }
+                                    )
+                                })
+                                .clickable(enabled = !isReadOnly, onClickLabel = "Edit card") { editingCardId = card.id },
                             colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -119,7 +203,7 @@ fun KanbanBlockRenderer(
                                 if (card.subtasks.isNotEmpty()) {
                                     Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, bottom = 4.dp)) {
                                         card.subtasks.forEachIndexed { sIndex, subtask ->
-                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable(enabled = !isReadOnly) {
                                                 val newSub = card.subtasks.toMutableList().apply { set(sIndex, subtask.copy(isChecked = !subtask.isChecked)) }
                                                 val newCards = col.cards.toMutableList().apply { set(cardIndex, card.copy(subtasks = newSub)) }
                                                 val newCols = columns.toMutableList().apply { set(colIndex, col.copy(cards = newCards)) }
@@ -146,7 +230,7 @@ fun KanbanBlockRenderer(
                                         }
                                     }
 
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                                    if (!isReadOnly) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                                         if (colIndex > 0) {
                                             IconButton(onClick = {
                                                 val newCols = columns.toMutableList()
@@ -169,7 +253,7 @@ fun KanbanBlockRenderer(
                         }
                     }
 
-                    TextButton(onClick = {
+                    if (!isReadOnly) TextButton(onClick = {
                         val newCols = columns.toMutableList()
                         newCols[colIndex] = newCols[colIndex].copy(cards = newCols[colIndex].cards + KanbanCard(text = "New Card"))
                         onUpdate(block.copy(kanbanColumns = newCols))
@@ -177,7 +261,7 @@ fun KanbanBlockRenderer(
                 }
             }
 
-            Column(
+            if (!isReadOnly) Column(
                 modifier = Modifier
                     .width(50.dp)
                     .fillMaxHeight()
@@ -192,20 +276,20 @@ fun KanbanBlockRenderer(
             }
         }
 
-        if (editingCard != null) {
-            val (cIdx, rIdx, cardToEdit) = editingCard!!
+        val cardToEdit = editingCardId?.let { id -> columns.flatMap { it.cards }.find { it.id == id } }
+        if (editingCardId != null && cardToEdit == null) editingCardId = null
+        if (cardToEdit != null) {
+            var editTitle by rememberSaveable(cardToEdit.id) { mutableStateOf(cardToEdit.text) }
+            var editDesc by rememberSaveable(cardToEdit.id) { mutableStateOf(cardToEdit.description) }
+            var editPriority by rememberSaveable(cardToEdit.id) { mutableIntStateOf(cardToEdit.priority) }
 
-            var editTitle by remember { mutableStateOf(cardToEdit.text) }
-            var editDesc by remember { mutableStateOf(cardToEdit.description) }
-            var editPriority by remember { mutableIntStateOf(cardToEdit.priority) }
+            var editTags by remember(cardToEdit.id) { mutableStateOf(cardToEdit.tags) }
+            var newTagText by remember(cardToEdit.id) { mutableStateOf("") }
 
-            var editTags by remember { mutableStateOf(cardToEdit.tags) }
-            var newTagText by remember { mutableStateOf("") }
-
-            var editSubtasks by remember { mutableStateOf(cardToEdit.subtasks) }
+            var editSubtasks by remember(cardToEdit.id) { mutableStateOf(cardToEdit.subtasks) }
 
             AlertDialog(
-                onDismissRequest = { editingCard = null },
+                onDismissRequest = { editingCardId = null },
                 title = { Text("Edit Task Card") },
                 text = {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -267,26 +351,64 @@ fun KanbanBlockRenderer(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        val newCols = columns.toMutableList()
-                        val newCards = newCols[cIdx].cards.toMutableList()
-                        newCards[rIdx] = cardToEdit.copy(text = editTitle, description = editDesc, priority = editPriority, tags = editTags, subtasks = editSubtasks)
-                        newCols[cIdx] = newCols[cIdx].copy(cards = newCards)
-                        onUpdate(block.copy(kanbanColumns = newCols))
-                        editingCard = null
-                    }) { Text("Save") }
+                    com.example.loom.ui.home.components.DialogActions(
+                        onCancel = { editingCardId = null },
+                        onDelete = { confirmDeleteCardId = cardToEdit.id }
+                    ) {
+                        com.example.loom.ui.home.components.DialogButton(onClick = {
+                            val edited = cardToEdit.copy(text = editTitle.trim(), description = editDesc, priority = editPriority, tags = editTags, subtasks = editSubtasks)
+                            onUpdate(block.copy(kanbanColumns = columns.map { c -> c.copy(cards = c.cards.map { if (it.id == edited.id) edited else it }) }))
+                            editingCardId = null
+                        }) { Text("Save") }
+                    }
+                }
+            )
+        }
+
+        confirmDeleteCardId?.let { id ->
+            AlertDialog(
+                onDismissRequest = { confirmDeleteCardId = null },
+                title = { com.example.loom.ui.home.components.DialogTitle("Delete this card?") },
+                text = { Text("The page's Undo button can bring it back.") },
+                confirmButton = {
+                    com.example.loom.ui.home.components.DialogActions(onCancel = { confirmDeleteCardId = null }) {
+                        com.example.loom.ui.home.components.DialogButton(onClick = {
+                            onUpdate(block.copy(kanbanColumns = columns.map { c -> c.copy(cards = c.cards.filter { it.id != id }) }))
+                            confirmDeleteCardId = null
+                            editingCardId = null
+                        }, destructive = true) { Text("Delete") }
+                    }
+                }
+            )
+        }
+
+        confirmRemoveColumnId?.let { id ->
+            val col = columns.find { it.id == id }
+            val last = columns.size == 1
+            AlertDialog(
+                onDismissRequest = { confirmRemoveColumnId = null },
+                title = { com.example.loom.ui.home.components.DialogTitle(if (last) "Delete the board?" else "Delete this column?") },
+                text = {
+                    Text(
+                        if (last) "This is the last column, so the whole board is deleted."
+                        else "\"${col?.title.orEmpty().ifBlank { "Column" }}\" and its ${col?.cards?.size ?: 0} cards are deleted. The page's Undo button can bring them back."
+                    )
                 },
-                dismissButton = {
-                    TextButton(onClick = {
-                        val newCols = columns.toMutableList()
-                        val newCards = newCols[cIdx].cards.toMutableList()
-                        newCards.removeAt(rIdx)
-                        newCols[cIdx] = newCols[cIdx].copy(cards = newCards)
-                        onUpdate(block.copy(kanbanColumns = newCols))
-                        editingCard = null
-                    }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete Card") }
+                confirmButton = {
+                    com.example.loom.ui.home.components.DialogActions(onCancel = { confirmRemoveColumnId = null }) {
+                        com.example.loom.ui.home.components.DialogButton(onClick = {
+                            confirmRemoveColumnId = null
+                            if (last) onDeleteBlock("", true) else onUpdate(block.copy(kanbanColumns = columns.filter { it.id != id }))
+                        }, destructive = true) { Text("Delete") }
+                    }
                 }
             )
         }
     }
+}
+
+/** Where a card or column really is, even when scrolled out of view (boundsInRoot clips it to the board). */
+private fun androidx.compose.ui.layout.LayoutCoordinates.unclippedBounds(): Rect {
+    val topLeft = positionInRoot()
+    return Rect(topLeft, Size(size.width.toFloat(), size.height.toFloat()))
 }

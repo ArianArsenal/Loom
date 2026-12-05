@@ -44,14 +44,41 @@ import kotlin.time.Duration.Companion.milliseconds
 @Composable
 fun TimerBlockRenderer(
     block: SandboxBlock,
-    onDeleteBlock: (String, Boolean) -> Unit
+    onDeleteBlock: (String, Boolean) -> Unit,
+    onUpdate: (SandboxBlock) -> Unit = {},
+    isReadOnly: Boolean = false
 ) {
     val context = LocalContext.current
     var showBlockMenu by remember { mutableStateOf(false) }
-    var isWorkMode by remember { mutableStateOf(true) }
-    val maxTime = if (isWorkMode) 25 * 60 else 5 * 60
-    var timeLeft by remember { mutableIntStateOf(maxTime) }
-    var isRunning by remember { mutableStateOf(false) }
+    var showLengths by remember { mutableStateOf(false) }
+    // Lengths and the running session live in the block, so the timer keeps going while the page is closed
+    val latestBlock by rememberUpdatedState(block)
+    val meta = remember(block.secondaryContent) { TimerMeta.parse(block.secondaryContent) }
+    val isWorkMode = meta.mode != "BREAK"
+    val maxTime = (if (isWorkMode) meta.workMin else meta.breakMin) * 60
+    val isRunning = meta.endsAt > 0
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val timeLeft = when {
+        isRunning -> ((meta.endsAt - now + 999) / 1000).toInt().coerceIn(0, maxTime)
+        meta.remainingSec >= 0 -> meta.remainingSec.coerceAtMost(maxTime)
+        else -> maxTime
+    }
+    fun save(m: TimerMeta) = onUpdate(latestBlock.copy(secondaryContent = Json.encodeToString(m)))
+    fun setRunning(run: Boolean) {
+        if (run) {
+            val end = System.currentTimeMillis() + timeLeft * 1000L
+            com.example.loom.reminders.FocusTimer.schedule(context, block.id, end, if (isWorkMode) "Focus session done, time for a break" else "Break is over")
+            save(meta.copy(endsAt = end, remainingSec = -1))
+            now = System.currentTimeMillis()
+        } else {
+            com.example.loom.reminders.FocusTimer.cancel(context, block.id)
+            save(meta.copy(endsAt = 0, remainingSec = timeLeft))
+        }
+    }
+    fun switchMode(work: Boolean) {
+        com.example.loom.reminders.FocusTimer.cancel(context, block.id)
+        save(meta.copy(mode = if (work) "WORK" else "BREAK", endsAt = 0, remainingSec = -1))
+    }
 
     // --- UPDATED: Mapped to your 4 ambient tracks ---
     var selectedAmbient by remember { mutableStateOf("None") }
@@ -105,19 +132,21 @@ fun TimerBlockRenderer(
     }
 
     // --- ENGINE 2: The Countdown & Throwaway Chime Trigger ---
-    LaunchedEffect(isRunning, isWorkMode) {
-        while (isRunning && timeLeft > 0) {
-            delay(1000.milliseconds)
-            timeLeft--
+    LaunchedEffect(meta.endsAt) {
+        while (meta.endsAt > 0 && System.currentTimeMillis() < meta.endsAt) {
+            now = System.currentTimeMillis()
+            delay(250.milliseconds)
         }
+        now = System.currentTimeMillis()
 
-        // When timer hits 0 naturally while running
-        if (isRunning && timeLeft == 0) {
-            isRunning = false
+        // When timer hits 0 naturally while the page is open (the alarm covers the rest)
+        if (meta.endsAt > 0) {
+            com.example.loom.reminders.FocusTimer.cancel(context, block.id)
+            save(meta.copy(endsAt = 0, remainingSec = 0))
 
-            // Fire the completion chime using your 'chimes' file
+            // Fire the completion chime using your 'chimes' file (not when it ended while the page was closed)
             val chimeId = context.resources.getIdentifier("chimes", "raw", context.packageName)
-            if (chimeId != 0) {
+            if (chimeId != 0 && System.currentTimeMillis() - meta.endsAt < 3000) {
                 try {
                     val chimePlayer = android.media.MediaPlayer.create(context, chimeId)
                     // OPTIMIZATION: Instantly release the memory the millisecond the chime stops
@@ -133,31 +162,66 @@ fun TimerBlockRenderer(
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.3f), RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Pomodoro Timer", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            IconButton(onClick = { showBlockMenu = true }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.MoreVert, "Options", tint = Color.Gray) }
+            Box {
+                if (!isReadOnly) IconButton(onClick = { showBlockMenu = true }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.MoreVert, "Options", tint = Color.Gray) }
+                DropdownMenu(expanded = showBlockMenu, onDismissRequest = { showBlockMenu = false }) {
+                    DropdownMenuItem(text = { Text("Set lengths") }, onClick = { showBlockMenu = false; showLengths = true })
+                    DropdownMenuItem(text = { Text("Reset") }, onClick = { showBlockMenu = false; switchMode(isWorkMode) })
+                    DropdownMenuItem(text = { Text("Delete Timer", color = MaterialTheme.colorScheme.error) }, onClick = {
+                        showBlockMenu = false
+                        com.example.loom.reminders.FocusTimer.cancel(context, block.id)
+                        onDeleteBlock("", true)
+                    })
+                }
+            }
         }
 
-        DropdownMenu(expanded = showBlockMenu, onDismissRequest = { showBlockMenu = false }) {
-            DropdownMenuItem(text = { Text("Delete Timer", color = MaterialTheme.colorScheme.error) }, onClick = { onDeleteBlock("", true) })
+        if (showLengths) {
+            var work by remember { mutableStateOf(meta.workMin.toString()) }
+            var brk by remember { mutableStateOf(meta.breakMin.toString()) }
+            val workMin = com.example.loom.util.NumberInput.whole(work, 1, 240)
+            val breakMin = com.example.loom.util.NumberInput.whole(brk, 1, 120)
+            AlertDialog(
+                onDismissRequest = { showLengths = false },
+                title = { com.example.loom.ui.home.components.DialogTitle("Timer lengths") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(work, { work = it }, label = { Text("Focus (minutes)") }, singleLine = true, isError = workMin == null, shape = com.example.loom.ui.home.components.LoomFieldShape,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+                        OutlinedTextField(brk, { brk = it }, label = { Text("Break (minutes)") }, singleLine = true, isError = breakMin == null, shape = com.example.loom.ui.home.components.LoomFieldShape,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+                    }
+                },
+                confirmButton = {
+                    com.example.loom.ui.home.components.DialogActions(onCancel = { showLengths = false }) {
+                        com.example.loom.ui.home.components.DialogButton(enabled = workMin != null && breakMin != null, onClick = {
+                            com.example.loom.reminders.FocusTimer.cancel(context, block.id)
+                            save(meta.copy(workMin = workMin ?: meta.workMin, breakMin = breakMin ?: meta.breakMin, endsAt = 0, remainingSec = -1))
+                            showLengths = false
+                        }) { Text("Save") }
+                    }
+                }
+            )
         }
 
         Spacer(Modifier.height(12.dp))
 
         Row(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)).padding(4.dp)) {
-            TextButton(onClick = { isWorkMode = true; timeLeft = 25 * 60; isRunning = false }, modifier = Modifier.background(if (isWorkMode) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))) { Text("Work", color = if (isWorkMode) Color.White else Color.Gray) }
-            TextButton(onClick = { isWorkMode = false; timeLeft = 5 * 60; isRunning = false }, modifier = Modifier.background(if (!isWorkMode) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))) { Text("Break", color = if (!isWorkMode) Color.White else Color.Gray) }
+            TextButton(onClick = { switchMode(true) }, modifier = Modifier.background(if (isWorkMode) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))) { Text("Focus ${meta.workMin}m", color = if (isWorkMode) MaterialTheme.colorScheme.onPrimary else Color.Gray) }
+            TextButton(onClick = { switchMode(false) }, modifier = Modifier.background(if (!isWorkMode) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50))) { Text("Break ${meta.breakMin}m", color = if (!isWorkMode) MaterialTheme.colorScheme.onPrimary else Color.Gray) }
         }
 
         Spacer(Modifier.height(16.dp))
 
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(120.dp)) {
-            CircularProgressIndicator(progress = { timeLeft.toFloat() / maxTime.toFloat() }, modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.primary, strokeWidth = 6.dp, trackColor = MaterialTheme.colorScheme.outlineVariant)
+            CircularProgressIndicator(progress = { timeLeft.toFloat() / maxTime.coerceAtLeast(1).toFloat() }, modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.primary, strokeWidth = 6.dp, trackColor = MaterialTheme.colorScheme.outlineVariant)
             Text(String.format(Locale.US, "%02d:%02d", timeLeft / 60, timeLeft % 60), fontSize = 32.sp, fontWeight = FontWeight.Bold)
         }
 
         Spacer(Modifier.height(16.dp))
 
-        IconButton(onClick = { isRunning = !isRunning }, modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) {
-            Icon(if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/Pause", tint = Color.White)
+        IconButton(onClick = { setRunning(!isRunning) }, enabled = !isReadOnly, modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) {
+            Icon(if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow, if (isRunning) "Pause" else "Start", tint = MaterialTheme.colorScheme.onPrimary)
         }
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -221,6 +285,20 @@ fun TimerBlockRenderer(
     }
 }
 
+/** A Pomodoro block's settings and session; [endsAt] > 0 while running, [remainingSec] when paused. */
+@Serializable
+data class TimerMeta(
+    val workMin: Int = 25,
+    val breakMin: Int = 5,
+    val mode: String = "WORK",
+    val endsAt: Long = 0L,
+    val remainingSec: Int = -1
+) {
+    companion object {
+        fun parse(json: String): TimerMeta = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimerMeta>(json) } catch (_: Exception) { TimerMeta() }
+    }
+}
+
 @Serializable
 data class CountdownMeta(
     val targetTimeMillis: Long = 0L,
@@ -265,7 +343,7 @@ fun CountdownBlockRenderer(
     val meta = remember(block.secondaryContent, block.content) {
         try {
             if (block.secondaryContent.isNotBlank()) {
-                Json.decodeFromString<CountdownMeta>(block.secondaryContent)
+                com.example.loom.ui.sandbox.SpacesJson.decodeFromString<CountdownMeta>(block.secondaryContent)
             } else {
                 val legacyTime = block.content.toLongOrNull() ?: 0L
                 CountdownMeta(targetTimeMillis = legacyTime)

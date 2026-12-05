@@ -39,6 +39,8 @@ class ReminderReceiver : BroadcastReceiver() {
         fun trackerRepository(): TrackerRepository
         fun trackerDao(): TrackerDao
         fun userPreferences(): UserPreferences
+        fun habitDao(): com.example.loom.data.local.dao.HabitDao
+        fun birthdayDao(): com.example.loom.data.local.dao.BirthdayDao
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -70,8 +72,15 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
                         NotificationManagerCompat.from(app).cancel(ReminderKind.TASKS.notificationId)
                     }
+                    ACTION_TEST -> {
+                        val kind = runCatching { ReminderKind.valueOf(intent.getStringExtra(EXTRA_KIND) ?: "") }.getOrNull()
+                        if (kind != null) notify(app, kind, iconFor(kind), "${kind.channelName} (test)", "This is how Loom's ${kind.channelName.lowercase()} will look.")
+                    }
                     // Boot, app update, clock or time-zone change: alarms must be re-armed
-                    else -> ReminderScheduler.rescheduleAll(app, deps.userPreferences())
+                    else -> {
+                        ReminderScheduler.rescheduleAll(app, deps.userPreferences())
+                        FocusTimer.rearm(app)
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.e("Reminders", "Reminder handling failed", e)
@@ -98,10 +107,12 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderKind.SUPPLEMENTS -> {
-                val hour = LocalTime.now().hour
+                // Every time-of-use sharing the time that just fired (two slots can be set to the same time)
+                val slot = settings.supplementSlotAt(LocalTime.now()) ?: return
+                val slotTime = settings.timeForTimeOfUse(slot)
                 val completed = decodeList<String>(record?.completedSupplementsJson)
                 val due = decodeList<SupplementItem>(prefs.supplementsRosterFlow.first()).filter {
-                    it.isScheduledOn(DateUtils.getLogicalToday()) && settings.hourForTimeOfUse(it.timeOfUse) == hour && it.id !in completed
+                    it.isScheduledOn(DateUtils.getLogicalToday()) && settings.timeForTimeOfUse(it.timeOfUse) == slotTime && it.id !in completed
                 }
                 if (due.isEmpty()) return
                 val names = due.joinToString { if (it.dosage.isBlank()) it.name else "${it.name} (${it.dosage})" }
@@ -110,7 +121,7 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderKind.SKINCARE -> {
-                val isMorning = LocalTime.now().hour == settings.skincareAmHour
+                val isMorning = settings.isSkincareMorningAt(LocalTime.now())
                 val routines = deps.trackerDao().getAllSkincareRoutines().first()
                 val keywords = if (isMorning) listOf("am", "morning", "☀") else listOf("pm", "night", "evening", "🌙")
                 val matching = routines.filter { r -> keywords.any { r.name.contains(it, ignoreCase = true) } }.ifEmpty { routines }
@@ -140,7 +151,40 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderKind.RECAP -> notify(context, kind, R.drawable.bell, "How was your day?", "Take a minute to log water, meals and workouts.")
+
+            ReminderKind.HABITS -> {
+                val today = DateUtils.getLogicalToday()
+                val done = deps.habitDao().getChecksForDate(todayId).mapTo(HashSet()) { it.habitId }
+                val left = deps.habitDao().getActiveHabitsOnce().filter { it.isScheduledOn(today) && it.id !in done }
+                if (left.isEmpty()) return // all habits done today
+                notify(context, kind, R.drawable.checklist, "${left.size} habit${if (left.size == 1) "" else "s"} left today",
+                    left.take(6).joinToString("\n") { "${it.emoji} ${it.name}" })
+            }
+
+            ReminderKind.BIRTHDAYS -> {
+                val today = DateUtils.getLogicalToday()
+                val lines = com.example.loom.data.birthdays.BirthdayMath.sorted(deps.birthdayDao().getAllOnce(), today).mapNotNull { u ->
+                    when {
+                        u.daysLeft == 0 -> "🎂 ${u.birthday.name}" + (u.turns?.let { " turns $it" } ?: "") + " today"
+                        u.birthday.remindDaysBefore > 0 && u.daysLeft == u.birthday.remindDaysBefore ->
+                            "🎁 ${u.birthday.name}'s birthday is " + com.example.loom.data.birthdays.BirthdayMath.daysLeftLabel(u.daysLeft).lowercase()
+                        else -> null
+                    }
+                }
+                if (lines.isEmpty()) return
+                notify(context, kind, R.drawable.cake, if (lines.size == 1) lines.first() else "Birthdays", lines.joinToString("\n"))
+            }
         }
+    }
+
+    private fun iconFor(kind: ReminderKind) = when (kind) {
+        ReminderKind.BIRTHDAYS -> R.drawable.cake
+        ReminderKind.WATER -> R.drawable.bottle
+        ReminderKind.SUPPLEMENTS -> R.drawable.pills
+        ReminderKind.SKINCARE -> R.drawable.dropper
+        ReminderKind.TASKS, ReminderKind.HABITS -> R.drawable.checklist
+        ReminderKind.FASTING -> R.drawable.clock
+        ReminderKind.RECAP -> R.drawable.bell
     }
 
     @SuppressLint("MissingPermission") // checked via areNotificationsEnabled
@@ -179,6 +223,7 @@ class ReminderReceiver : BroadcastReceiver() {
         const val ACTION_ADD_WATER = "com.example.loom.reminders.ADD_WATER"
         const val ACTION_SUPPLEMENTS_TAKEN = "com.example.loom.reminders.SUPPLEMENTS_TAKEN"
         const val ACTION_TASK_DONE = "com.example.loom.reminders.TASK_DONE"
+        const val ACTION_TEST = "com.example.loom.reminders.TEST"
         const val EXTRA_KIND = "kind"
         const val EXTRA_IDS = "ids"
         const val EXTRA_TASK_ID = "taskId"

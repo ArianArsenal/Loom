@@ -70,38 +70,28 @@ fun AnimatedWaterGlassIcon(intakeMl: Int, goalMl: Int, modifier: Modifier = Modi
 
 @Composable
 fun HydrationCard(todayRecord: DailyRecord?, dailyGoal: Int, defaultWaterIncrement: Int, viewModel: HomeViewModel) {
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier.padding(20.dp).fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AnimatedWaterGlassIcon(
-                        intakeMl = todayRecord?.waterIntakeMl ?: 0,
-                        goalMl = dailyGoal,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                    Text("Hydration", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                val waterLiters = (todayRecord?.waterIntakeMl ?: 0) / 1000f
-                val formattedLiters = String.format(Locale.US, "%.3f", waterLiters).trimEnd('0').trimEnd('.')
-                Text("$formattedLiters L", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+    val intake = todayRecord?.waterIntakeMl ?: 0
+    val goal = dailyGoal.coerceAtLeast(1)
+    fun liters(ml: Int) = String.format(Locale.US, "%.2f", ml / 1000f).trimEnd('0').trimEnd('.')
+
+    HomeCard(title = "Hydration", leading = { AnimatedWaterGlassIcon(intakeMl = intake, goalMl = goal, modifier = Modifier.padding(end = 10.dp)) }) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("${liters(intake)} / ${liters(goal)} L", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    if (intake >= goal) "Goal reached 🎉" else "${liters(goal - intake)} L to go",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { viewModel.removeWater() }) {
-                    Icon(Icons.Default.Remove, "Remove Water")
-                }
-                Button(onClick = { viewModel.addWater() }, shape = RoundedCornerShape(12.dp)) {
-                    Text("+ ${defaultWaterIncrement}ml", fontWeight = FontWeight.Bold)
-                }
+            // Removes the last drink logged today (whatever its size)
+            IconButton(onClick = { viewModel.removeWater() }, enabled = intake > 0) {
+                Icon(Icons.Default.Remove, "Remove last drink")
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            HomeCardAction("+ ${defaultWaterIncrement}ml") { viewModel.addWater() }
         }
+        Spacer(modifier = Modifier.height(12.dp))
+        GaplessProgressBar(progress = intake.toFloat() / goal, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().height(8.dp))
     }
 }

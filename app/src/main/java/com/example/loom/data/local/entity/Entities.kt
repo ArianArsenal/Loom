@@ -24,7 +24,9 @@ data class DailyRecord(
     var sleepHours: Float = 0f,
     var sleepRating: Int = 0, // 1 to 5 stars
     var measurementsJson: String = "{}", // Stores a Map<String, Float> of body parts
-    var completedSupplementsJson: String = "[]"
+    var completedSupplementsJson: String = "[]",
+    // v36: the water goal this day was judged against (0 = not stamped yet, use the current goal)
+    var waterGoalMl: Int = 0
 )
 
 @Serializable
@@ -106,8 +108,23 @@ data class Exercise(
     val isTimeBased: Boolean = false,
     val durationInSeconds: Int = 0,
     val presetName: String? = null,
-    val isCompleted: Boolean = false
+    val isCompleted: Boolean = false,
+    // v36: one entry per set ({reps, weight, seconds, done}); "[]" = older row, read from sets/reps/weights
+    val setLogJson: String = "[]",
+    // v36: groups the exercises logged together from one routine, so two sessions on a day stay apart
+    val sessionId: String? = null
 )
+
+/** One finished (or abandoned) fast. */
+@Entity(tableName = "fasting_sessions", indices = [Index("endMillis")])
+data class FastingSession(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val startMillis: Long,
+    val endMillis: Long,
+    val goalHours: Int
+) {
+    val reachedGoal: Boolean get() = endMillis - startMillis >= goalHours * 3_600_000L
+}
 
 @Serializable
 data class PresetExercise(
@@ -130,10 +147,16 @@ data class WorkoutPreset(
 @Entity(tableName = "exercise_templates")
 data class ExerciseTemplate(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    val name: String
+    val name: String,
+    // v37: body part (see ExerciseCategory); "" = not set yet, shown as Other
+    val category: String = ""
 )
 
-@Entity(tableName = "diary_notes", indices = [Index("timestamp")])
+/**
+ * A journal entry: one per day ([dateId], the logical day it is about). [timestamp] is when it was
+ * last edited. Private entries keep [title] and [blocksJson] encrypted on the phone (NoteCrypto).
+ */
+@Entity(tableName = "diary_notes", indices = [Index("timestamp"), Index("dateId")])
 data class DiaryNote(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val title: String,
@@ -146,7 +169,12 @@ data class DiaryNote(
     val isFavorite: Boolean = false,
     val isPrivate: Boolean = false,
     val isPinned: Boolean = false,
-    val isChecklistMode: Boolean = false
+    val isChecklistMode: Boolean = false,
+    // v39: the day the entry is about ("" = not assigned yet, set by the journal migration)
+    val dateId: String = "",
+    /** 0 = not set, 1 (awful) … 5 (great). */
+    val mood: Int = 0,
+    val feelingsJson: String = "[]"
 )
 
 @Entity(tableName = "note_tags")
@@ -200,3 +228,6 @@ object FoodSearch {
         return if (tokens.isEmpty()) null else tokens.joinToString(" ") { "$it*" }
     }
 }
+
+/** A journal day and its mood (0 = none), for charts. */
+data class DayMood(val dateId: String, val mood: Int)

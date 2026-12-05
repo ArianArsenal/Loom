@@ -1,5 +1,6 @@
 package com.example.loom.ui.home
 
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 import android.content.Context
 import android.net.Uri
@@ -46,6 +47,7 @@ data class SpaceBackupDto(
     val tagsJson: String = "[]",
     val isPrivate: Boolean = false,
     val isDeleted: Boolean = false,
+    val deletedAt: Long = 0L,
     val blocksJson: String? = null,
     val blocks: List<SandboxBlock>? = null
 ) {
@@ -62,7 +64,9 @@ data class SpaceBackupDto(
             id = id, title = title, icon = icon, bannerUrl = bannerUrl,
             updatedAt = updatedAt, isPinned = isPinned,
             tags = try { Json.decodeFromString(tagsJson) } catch (_: Exception) { emptyList() },
-            isPrivate = isPrivate, isDeleted = isDeleted, blocks = finalBlocks
+            isPrivate = isPrivate, isDeleted = isDeleted, blocks = finalBlocks,
+            // Older backups have no deletion time: trashed spaces count from the import
+            deletedAt = if (isDeleted && deletedAt == 0L) System.currentTimeMillis() else deletedAt
         )
     }
 }
@@ -93,7 +97,11 @@ data class LoomBackup(
     // v2+: every DataStore setting and the template store, restored verbatim
     val preferences: List<com.example.loom.data.backup.PrefBackup>? = null,
     val templatePrefs: List<com.example.loom.data.backup.PrefBackup>? = null,
-    val reminderPrefs: List<com.example.loom.data.backup.PrefBackup>? = null
+    val reminderPrefs: List<com.example.loom.data.backup.PrefBackup>? = null,
+    val habits: List<com.example.loom.data.local.entity.Habit> = emptyList(),
+    val habitChecks: List<com.example.loom.data.local.entity.HabitCheck> = emptyList(),
+    val fastingSessions: List<com.example.loom.data.local.entity.FastingSession> = emptyList(),
+    val birthdays: List<com.example.loom.data.local.entity.Birthday> = emptyList()
 )
 
 @HiltViewModel
@@ -103,12 +111,19 @@ class HomeViewModel @Inject constructor(
     private val trackerDao: TrackerDao,
     private val sandboxDao: SandboxDao,
     private val backupManager: com.example.loom.data.backup.BackupManager,
-    private val foodShortcuts: com.example.loom.data.food.FoodShortcuts
-) : ViewModel() {
+    private val habitDao: com.example.loom.data.local.dao.HabitDao,
+    private val birthdayDao: com.example.loom.data.local.dao.BirthdayDao,
+    private val foodShortcuts: com.example.loom.data.food.FoodShortcuts,
+    private val foodLogger: com.example.loom.data.food.FoodLogger
+) : ViewModel(), com.example.loom.ui.food.MealLogging {
 
     // --- User Name State ---
     val userName: StateFlow<String> = userPreferences.userNameFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    /** null until the saved name has loaded, so the welcome dialog never flashes for returning users. */
+    val loadedUserName: StateFlow<String?> = userPreferences.userNameFlow.map<String, String?> { it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun saveUserName(name: String) = viewModelScope.launch {
         userPreferences.saveUserName(name)
@@ -118,19 +133,16 @@ class HomeViewModel @Inject constructor(
     val hiddenHomeCards: StateFlow<Set<String>> = userPreferences.hiddenHomeCardsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    val agendaText: StateFlow<String> = userPreferences.agendaTextFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
-
     fun toggleHomeCardVisibility(cardName: String, isVisible: Boolean) = viewModelScope.launch {
         userPreferences.toggleHomeCardVisibility(cardName, isVisible)
     }
 
-    fun updateAgendaText(text: String) = viewModelScope.launch {
-        userPreferences.saveAgendaText(text)
-    }
-
     val isBiometricEnabled: StateFlow<Boolean> = userPreferences.biometricEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    /** null while loading, so Settings doesn't flash the switch on before the real value arrives. */
+    val biometricSetting: StateFlow<Boolean?> = userPreferences.biometricEnabledFlow.map<Boolean, Boolean?> { it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun setBiometricEnabled(enabled: Boolean) = viewModelScope.launch {
         userPreferences.setBiometricEnabled(enabled)
@@ -146,6 +158,10 @@ class HomeViewModel @Inject constructor(
     val weekStart: StateFlow<String> = userPreferences.weekStartFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "SUNDAY")
     fun setDynamicColor(on: Boolean) = viewModelScope.launch { userPreferences.setDynamicColor(on) }
     fun setAmoled(on: Boolean) = viewModelScope.launch { userPreferences.setAmoled(on) }
+    val homeCardOrder: StateFlow<List<String>> = userPreferences.homeCardOrderFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    fun saveHomeCardOrder(order: List<String>) = viewModelScope.launch { userPreferences.saveHomeCardOrder(order) }
+    val tasksKanban: StateFlow<Boolean> = userPreferences.tasksKanbanFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    fun setTasksKanban(on: Boolean) = viewModelScope.launch { userPreferences.setTasksKanban(on) }
     fun setAccentColor(argb: Int) = viewModelScope.launch { userPreferences.setAccentColor(argb) }
     fun setCalendarSystem(system: String) = viewModelScope.launch { userPreferences.setCalendarSystem(system) }
     fun setWeekStart(day: String) = viewModelScope.launch { userPreferences.setWeekStart(day) }
@@ -171,8 +187,12 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val allSpaces: StateFlow<List<SandboxSpace>> = sandboxDao.getActiveSpaces()
-        .map { entities -> entities.map { it.toDomainModel() } }
+    // Decoding every space is costly, so it only happens while some card is pinned to Home
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allSpaces: StateFlow<List<SandboxSpace>> = sandboxDao.observeHasPinned("Home").distinctUntilChanged()
+        .flatMapLatest { hasPinned ->
+            if (hasPinned) sandboxDao.getActiveSpaces().map { entities -> entities.map { it.toDomainModel() } } else flowOf(emptyList())
+        }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -187,20 +207,8 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun updateSpaceFromWidget(space: SandboxSpace) {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            withContext(NonCancellable) {
-                try {
-                    val spaceToSave = space.copy(updatedAt = System.currentTimeMillis())
-                    val spaceEntity = NotionSpaceEntity.fromDomainModel(spaceToSave)
-                    val blockEntities = com.example.loom.ui.sandbox.flattenTree(spaceToSave.blocks, spaceToSave.id)
-                    sandboxDao.saveSpaceWithBlocks(spaceEntity, blockEntities)
-                } catch (e: Exception) {
-                    android.util.Log.e("LoomDatabase", "Fatal error updating space from widget", e)
-                }
-            }
-        }
-    }
+    fun saveWidgetCard(spaceId: String, card: SandboxBlock) = com.example.loom.ui.sandbox.PinnedCardSaver.save(sandboxDao, spaceId, card)
+    fun deleteWidgetCard(spaceId: String, cardId: String) = com.example.loom.ui.sandbox.PinnedCardSaver.delete(sandboxDao, spaceId, cardId)
 
     val completedSkincareRoutines: StateFlow<List<String>> = todayRecord
         .map { try { Json.decodeFromString<List<String>>(it?.completedSkincareRoutinesJson ?: "[]") } catch (_: Exception) { emptyList() } }
@@ -221,14 +229,10 @@ class HomeViewModel @Inject constructor(
     val targetFats: StateFlow<Int> = userPreferences.targetFatsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 75)
     val defaultWaterIncrement: StateFlow<Int> = userPreferences.defaultWaterIncrementFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 250)
 
-    val allDiaryNotes: StateFlow<List<DiaryNote>> = repository.getAllDiaryNotes().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val allNoteTags: StateFlow<List<NoteTag>> = repository.getAllNoteTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val pinnedSkincareRoutines: StateFlow<List<SkincareRoutine>> = repository.getPinnedSkincareRoutines().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _diaryViewMode = MutableStateFlow(1)
-    val diaryViewMode: StateFlow<Int> = _diaryViewMode.asStateFlow()
-    fun setDiaryViewMode(mode: Int) { _diaryViewMode.value = mode }
 
     private val _foodSearchQuery = MutableStateFlow("")
 
@@ -239,28 +243,21 @@ class HomeViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 3000)
 
     private val _selectedFoodVariants = MutableStateFlow<List<FoodItem>>(emptyList())
-    val selectedFoodVariants: StateFlow<List<FoodItem>> = _selectedFoodVariants.asStateFlow()
+    override val selectedFoodVariants: StateFlow<List<FoodItem>> = _selectedFoodVariants.asStateFlow()
 
-    fun fetchFoodVariants(foodName: String) = viewModelScope.launch(Dispatchers.IO) {
-        _selectedFoodVariants.value = trackerDao.getFoodVariantsSync(foodName)
-    }
-
-    fun clearFoodVariants() {
-        _selectedFoodVariants.value = emptyList()
-    }
+    override fun fetchFoodVariants(foodName: String) { viewModelScope.launch(Dispatchers.IO) { _selectedFoodVariants.value = foodLogger.variants(foodName) } }
+    override fun clearFoodVariants() { _selectedFoodVariants.value = emptyList() }
 
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val searchedFoodItems: StateFlow<List<FoodItem>> = _foodSearchQuery
+    override val foodSearch: StateFlow<Pair<String, List<FoodItem>>> = _foodSearchQuery
         .debounce(300.milliseconds)
-        .flatMapLatest { query ->
-            if (query.isBlank()) {
-                foodShortcuts.quickFoods()
-            } else {
-                trackerDao.searchFoodItemsGrouped(query)
-            }
-        }
+        .flatMapLatest { foodLogger.search(it) }
         .flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "" to emptyList())
+
+    override val favoriteFoods: StateFlow<Set<String>> = foodShortcuts.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    override fun toggleFavoriteFood(name: String) { viewModelScope.launch { foodShortcuts.toggleFavorite(name) } }
+    override fun deleteFoodFromPantry(food: FoodItem) { viewModelScope.launch(Dispatchers.IO) { foodLogger.deleteFromPantry(food) } }
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -275,7 +272,27 @@ class HomeViewModel @Inject constructor(
             repository.prepopulateTagsIfEmpty()
             repository.prepopulateTaskSectionsIfEmpty()
             repository.prepopulateSkincareProductsIfEmpty()
+
+            // The Daily Agenda card became quick tasks: today's agenda lines move over once
+            val agenda = userPreferences.takeAgendaForToday()
+            if (agenda.isNotBlank()) {
+                val section = defaultSectionId()
+                val now = System.currentTimeMillis()
+                AgendaMigration.parse(agenda).forEach { (title, done) ->
+                    repository.insertTask(Task(
+                        title = title, targetDate = com.example.loom.util.DateUtils.getTodayDateId(), sectionId = section,
+                        isCompleted = done, status = if (done) "DONE" else "TO DO", completionDateMillis = if (done) now else 0L
+                    ))
+                }
+            }
         }
+    }
+
+    private suspend fun defaultSectionId(): Int = repository.getAllTaskSections().first().firstOrNull()?.id ?: 1
+
+    /** Quick-add from the Tasks card: a task due today in the first section. */
+    fun addQuickTask(title: String) = viewModelScope.launch(Dispatchers.IO) {
+        repository.insertTask(Task(title = title, targetDate = com.example.loom.util.DateUtils.getTodayDateId(), sectionId = defaultSectionId()))
     }
 
     fun exportDatabase(context: Context, uri: Uri, onSuccess: () -> Unit, onError: (String) -> Unit) {
@@ -294,12 +311,46 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun importDatabase(context: Context, uri: Uri, onSuccess: (skippedItems: Int) -> Unit, onError: (String) -> Unit) {
+    /** Daily records (calories, macros, water, sleep, weight) as a CSV file for spreadsheets. */
+    fun exportCsv(context: Context, uri: Uri, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val csv = com.example.loom.data.backup.DailyCsv.build(trackerDao.getAllDailyRecords().first())
+                (context.contentResolver.openOutputStream(uri) ?: error("Could not open file")).use { it.write(csv.toByteArray()) }
+                launch(Dispatchers.Main) { onSuccess() }
+            } catch (e: Exception) {
+                android.util.Log.e("BackupManager", "CSV export failed", e)
+                launch(Dispatchers.Main) { onError(e.message ?: "Unknown error") }
+            }
+        }
+    }
+
+    fun importDatabase(context: Context, uri: Uri, onSuccess: (skippedItems: Int) -> Unit, onError: (String) -> Unit) =
+        restoreWith({ context.contentResolver.openInputStream(uri) ?: error("Could not open file") }, onSuccess, onError)
+
+    /** A copy Loom saved by itself before an import or an erase (filesDir/backups). */
+    data class SafetyCopy(val path: String, val label: String, val createdAt: Long)
+
+    fun listSafetyCopies(context: Context): List<SafetyCopy> =
+        java.io.File(context.filesDir, "backups").listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
+            .map { f ->
+                val label = when {
+                    f.name.startsWith("pre-import") -> "Before an import"
+                    f.name.startsWith("pre-wipe") -> "Before erasing data"
+                    else -> "Safety copy"
+                }
+                SafetyCopy(f.absolutePath, label, f.lastModified())
+            }
+            .sortedByDescending { it.createdAt }
+
+    fun restoreSafetyCopy(path: String, onSuccess: (skippedItems: Int) -> Unit, onError: (String) -> Unit) =
+        restoreWith({ java.io.File(path).inputStream() }, onSuccess, onError)
+
+    private fun restoreWith(open: () -> java.io.InputStream, onSuccess: (Int) -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             try {
-                val input = context.contentResolver.openInputStream(uri) ?: error("Could not open file")
-                val skipped = input.use { backupManager.restoreFrom(it) }
+                val skipped = open().use { backupManager.restoreFrom(it) }
 
                 repository.initializeTodayRecord()
                 repository.prepopulateTemplatesIfEmpty()
@@ -321,25 +372,31 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             try {
-                // Last-resort copy in app storage in case the wipe was a mistake
-                backupManager.writeSafetyCopy("pre-wipe")
-
-                trackerDao.wipeDailyRecords()
-                trackerDao.wipeTasks()
-                trackerDao.wipeTaskSections()
-                trackerDao.wipeExercises()
-                trackerDao.wipeWorkoutPresets()
-                trackerDao.wipeExerciseTemplates()
-                trackerDao.wipeDiaryNotes()
-                trackerDao.wipeNoteTags()
-                trackerDao.wipeSkincareProducts()
-                trackerDao.wipeSkincareRoutines()
-                trackerDao.wipeUserCreatedFoodItems()
-                sandboxDao.wipeAllSpaces()
+                // Last-resort copy in app storage in case the wipe was a mistake: no copy, no wipe
+                backupManager.writeSafetyCopy("pre-wipe") ?: throw IllegalStateException("Couldn't save a safety copy first, so nothing was erased")
+                backupManager.wipeDatabase()
 
                 // "Wipe database and preferences" must also clear bio data, supplements, name and PIN
                 userPreferences.clearAll()
                 com.example.loom.util.SecurityManager.clearPin(context)
+                // ...and everything kept outside the database: reminders, weekly backups (which would
+                // otherwise keep running and rotate out the real backups), Health Connect, photos
+                com.example.loom.reminders.ReminderSettings.clear(context)
+                com.example.loom.reminders.ReminderScheduler.rescheduleAll(context, userPreferences)
+                com.example.loom.data.backup.AutoBackup.reset(context)
+                com.example.loom.data.health.HealthConnectSync.setEnabled(context, false)
+                context.filesDir.listFiles { f -> f.name.startsWith("media_") }?.forEach { it.delete() }
+                // Small stores outside the database, timers, unlocks and caches
+                listOf("loom_templates", "spaces_hub", "loom_rest_timer", "loom_prefs", "loom_focus_timers").forEach { name ->
+                    context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
+                }
+                com.example.loom.reminders.RestTimer.stop(context)
+                com.example.loom.reminders.FocusTimer.cancelAll(context)
+                com.example.loom.util.SecurityManager.diaryUnlocked = false
+                com.example.loom.util.SecurityManager.spacesUnlocked = false
+                com.example.loom.util.SecurityManager.unlockedSpaceIds.clear()
+                java.io.File(context.cacheDir, "emergency_backup.json").delete()
+                java.io.File(context.cacheDir, "image_cache").deleteRecursively()
 
                 repository.initializeTodayRecord()
                 repository.prepopulateTemplatesIfEmpty()
@@ -373,45 +430,25 @@ class HomeViewModel @Inject constructor(
     fun addWater() = viewModelScope.launch(Dispatchers.IO) { repository.addWater(userPreferences.defaultWaterIncrementFlow.first()) }
     fun removeWater() = viewModelScope.launch(Dispatchers.IO) { repository.removeWater(userPreferences.defaultWaterIncrementFlow.first()) }
 
-    fun updateFoodSearchQuery(query: String) {
+    override fun updateFoodSearchQuery(query: String) {
         _foodSearchQuery.value = query
     }
 
-    fun addFoodItemToPantry(food: FoodItem) = viewModelScope.launch(Dispatchers.IO) {
-        repository.insertFoodItem(food.copy(isUserCreated = true))
-    }
+    override fun addFoodItemToPantry(food: FoodItem) { viewModelScope.launch(Dispatchers.IO) { foodLogger.addToPantry(food) } }
 
-    fun logFoodItem(food: FoodItem, servings: Float) = viewModelScope.launch(Dispatchers.IO) {
-        val totalCals = (food.calories * servings).roundToInt()
-        val totalPro = (food.protein * servings).roundToInt()
-        val totalCarbs = (food.carbs * servings).roundToInt()
-        val totalFats = (food.fats * servings).roundToInt()
-        val currentTime = System.currentTimeMillis()
+    override fun logFoodItem(food: FoodItem, servings: Float) { viewModelScope.launch(Dispatchers.IO) { foodLogger.logFood(food, servings) } }
 
-        val log = ConsumedFoodLog(
-            id = UUID.randomUUID().toString(),
-            foodName = food.name,
-            emoji = getMealEmojiForTime(currentTime),
-            servings = servings,
-            servingUnit = food.servingUnit,
-            calories = totalCals, protein = totalPro, carbs = totalCarbs, fats = totalFats,
-            timestamp = currentTime
-        )
-        repository.addConsumedFood(log)
-    }
-
-    fun toggleSkincareStep(routineName: String, productName: String) = viewModelScope.launch(Dispatchers.IO) {
-        repository.editRecord { it.copy(completedSkincareStepsJson = toggleJsonId(it.completedSkincareStepsJson, "${routineName}_${productName}")) }
+    // Ticking a step also logs the routine for today, so Health and the Today card agree
+    // Same rules as Health: a ticked step logs the routine, the last unticked step clears it
+    fun toggleSkincareStep(routineName: String, productName: String, products: List<String>) = viewModelScope.launch(Dispatchers.IO) {
+        repository.toggleSkincareStep(routineName, productName, products)
     }
 
     fun toggleAllSkincareSteps(routineName: String, products: List<String>, isCompleted: Boolean) = viewModelScope.launch(Dispatchers.IO) {
-        val stepIds = products.map { p -> "${routineName}_$p" }
-        repository.editRecord {
-            it.copy(completedSkincareStepsJson = if (isCompleted) addJsonIds(it.completedSkincareStepsJson, stepIds) else removeJsonIds(it.completedSkincareStepsJson, stepIds))
-        }
+        repository.setSkincareRoutineDone(routineName, products, isCompleted)
     }
 
-    fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch(Dispatchers.IO) { repository.insertSkincareRoutine(routine) }
+    fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch(Dispatchers.IO) { repository.saveSkincareRoutine(routine) }
 
     fun addTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.insertTask(task) }
     fun updateTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.updateTask(task) }
@@ -451,30 +488,25 @@ class HomeViewModel @Inject constructor(
         updateTaskStatus(task, newStatus)
     }
 
+    // Quick taps on two subtasks each start from the latest saved task, one after the other
+    private val subtaskLock = kotlinx.coroutines.sync.Mutex()
     fun toggleSubtaskCompletion(task: Task, subtaskId: String) = viewModelScope.launch(Dispatchers.IO) {
-        try {
-            val subtasks = Json.decodeFromString<List<SubTask>>(task.subtasksJson).toMutableList()
-            val index = subtasks.indexOfFirst { it.id == subtaskId }
-            if (index != -1) {
-                subtasks[index] = subtasks[index].copy(isCompleted = !subtasks[index].isCompleted)
-                repository.updateTask(task.copy(subtasksJson = Json.encodeToString(subtasks)))
-            }
-        } catch (_: Exception) { }
+        subtaskLock.withLock {
+            try {
+                val latest = repository.getTaskById(task.id) ?: task
+                val subtasks = Json.decodeFromString<List<SubTask>>(latest.subtasksJson).toMutableList()
+                val index = subtasks.indexOfFirst { it.id == subtaskId }
+                if (index != -1) {
+                    subtasks[index] = subtasks[index].copy(isCompleted = !subtasks[index].isCompleted)
+                    repository.updateTask(latest.copy(subtasksJson = Json.encodeToString(subtasks)))
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     private suspend fun spawnNextRecurringTask(task: Task) {
-        val parts = task.recurringInterval.split(" ")
-        val amount = parts.getOrNull(0)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-        val type = parts.getOrNull(1) ?: "DAYS"
-
-        val currentDate = try { LocalDate.parse(task.targetDate) } catch (_: Exception) { LocalDate.now() }
-        val nextDate = when (type) {
-            "DAYS", "DAILY" -> currentDate.plusDays(amount.toLong()) // "DAILY" was an old buggy default
-            "WEEKS" -> currentDate.plusWeeks(amount.toLong())
-            "MONTHS" -> currentDate.plusMonths(amount.toLong())
-            else -> currentDate.plusDays(amount.toLong())
-        }
-        val nextDateStr = nextDate.toString()
+        val currentDate = try { LocalDate.parse(task.targetDate) } catch (_: Exception) { com.example.loom.util.DateUtils.getLogicalToday() }
+        val nextDateStr = com.example.loom.util.Recurrence.next(currentDate, task.recurringInterval).toString()
 
         val subtasks = try { Json.decodeFromString<List<SubTask>>(task.subtasksJson) } catch (_: Exception) { emptyList() }
         val resetSubtasks = subtasks.map { it.copy(isCompleted = false) }
@@ -491,44 +523,23 @@ class HomeViewModel @Inject constructor(
     }
 
     fun deleteTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.deleteTask(task) }
+    /** Undo for [deleteTask]: puts the task back with its original id. */
+    fun restoreTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.insertTask(task) }
     fun addTaskSection(name: String, order: Int = 0) = viewModelScope.launch(Dispatchers.IO) { repository.insertTaskSection(TaskSection(name = name, orderIndex = order)) }
     fun deleteTaskSection(section: TaskSection) = viewModelScope.launch(Dispatchers.IO) { repository.deleteTaskSection(section) }
 
-    suspend fun saveDiaryNoteWithReturn(id: Int, title: String, content: String, tag: String, imagesJson: String, blocksJson: String, isFav: Boolean, isPrivate: Boolean, isPinned: Boolean, isChecklist: Boolean): Long {
-        return repository.insertDiaryNoteAndGetId(DiaryNote(id = id, title = title, content = content, tag = tag, imagesJson = imagesJson, blocksJson = blocksJson, isFavorite = isFav, isPrivate = isPrivate, isPinned = isPinned, isChecklistMode = isChecklist))
-    }
-    fun deleteDiaryNote(note: DiaryNote) = viewModelScope.launch(Dispatchers.IO) { repository.deleteDiaryNote(note) }
-    fun restoreDiaryNote(note: DiaryNote) = viewModelScope.launch(Dispatchers.IO) { repository.insertDiaryNoteAndGetId(note) }
     fun addNoteTag(name: String, colorHex: String) = viewModelScope.launch(Dispatchers.IO) { repository.insertNoteTag(name, colorHex) }
     fun deleteNoteTag(tag: NoteTag) = viewModelScope.launch(Dispatchers.IO) { repository.deleteNoteTag(tag) }
 
-    private fun getMealEmojiForTime(timestamp: Long): String {
-        val hour = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).hour
-        return when (hour) {
-            in 5..9 -> "🍳"
-            in 10..12 -> "🍎"
-            in 13..15 -> "🍛"
-            in 16..19 -> "☕"
-            in 20..23 -> "🍲"
-            else -> "🌙"
-        }
-    }
-
-    fun logManualMeal(cals: Int, pro: Int, carbs: Int, fats: Int) = viewModelScope.launch(Dispatchers.IO) {
-        val log = ConsumedFoodLog(
-            id = UUID.randomUUID().toString(),
-            foodName = "Manual Entry",
-            emoji = "✍️",
-            servings = 1f,
-            servingUnit = "serving",
-            calories = cals, protein = pro, carbs = carbs, fats = fats,
-            timestamp = System.currentTimeMillis()
-        )
-        repository.addConsumedFood(log)
-    }
+    override fun logManualMeal(name: String, cals: Int, pro: Int, carbs: Int, fats: Int) { viewModelScope.launch(Dispatchers.IO) { foodLogger.logManual(name, cals, pro, carbs, fats) } }
 
     fun removeConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch(Dispatchers.IO) {
         repository.removeConsumedFood(log.id)
+    }
+
+    /** Undo for [removeConsumedFoodLog]. */
+    fun restoreConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch(Dispatchers.IO) {
+        repository.addConsumedFood(log)
     }
 
     private val _shortcutAction = MutableStateFlow<String?>(null)

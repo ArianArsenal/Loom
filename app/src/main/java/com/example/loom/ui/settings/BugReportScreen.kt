@@ -1,11 +1,13 @@
 package com.example.loom.ui.settings
 
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,12 +29,16 @@ fun BugReportScreen(onNavigateBack: () -> Unit) {
 
     val tags = listOf("UI / UX", "Logic / Functionality", "Performance", "Crash", "Feature Request", "Other")
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var selectedTag by remember { mutableStateOf(tags[0]) }
+    var selectedTag by rememberSaveable { mutableStateOf(tags[0]) }
+    var triedToSend by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     Scaffold(
+        snackbarHost = { com.example.loom.ui.home.components.LoomSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Report a Bug") },
+                title = { Text("Report a Bug", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -43,26 +49,14 @@ fun BugReportScreen(onNavigateBack: () -> Unit) {
                 )
             )
         },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (title.isBlank() || description.isBlank()) {
-                        Toast.makeText(context, "Please fill in all fields", Toast.LENGTH_SHORT).show()
-                    } else {
-                        // Only leave once an email app actually took the report; otherwise keep the text
-                        if (sendBugReportEmail(context, selectedTag, title, description)) onNavigateBack()
-                    }
-                },
-                containerColor = MaterialTheme.colorScheme.primary
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send Report")
-            }
-        }
     ) { paddingValues ->
+        // Scrolls and leaves room for the keyboard, so the description is never squashed
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .imePadding()
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -78,6 +72,7 @@ fun BugReportScreen(onNavigateBack: () -> Unit) {
                 onExpandedChange = { expanded = !expanded }
             ) {
                 OutlinedTextField(
+                    shape = com.example.loom.ui.home.components.LoomFieldShape,
                     value = selectedTag,
                     onValueChange = {},
                     readOnly = true,
@@ -107,8 +102,11 @@ fun BugReportScreen(onNavigateBack: () -> Unit) {
 
             // Title Field
             OutlinedTextField(
+                shape = com.example.loom.ui.home.components.LoomFieldShape,
                 value = title,
                 onValueChange = { title = it },
+                isError = triedToSend && title.isBlank(),
+                supportingText = if (triedToSend && title.isBlank()) { { Text("Add a short title") } } else null,
                 label = { Text("Issue Title") },
                 placeholder = { Text("e.g., App crashes when saving a new task") },
                 modifier = Modifier.fillMaxWidth(),
@@ -117,14 +115,33 @@ fun BugReportScreen(onNavigateBack: () -> Unit) {
 
             // Description Field
             OutlinedTextField(
+                shape = com.example.loom.ui.home.components.LoomFieldShape,
                 value = description,
                 onValueChange = { description = it },
+                isError = triedToSend && description.isBlank(),
+                supportingText = if (triedToSend && description.isBlank()) { { Text("Describe what happened") } } else null,
                 label = { Text("Description & Steps to Reproduce") },
                 placeholder = { Text("1. Go to Home Screen\n2. Click 'Add Task'\n3. Observe error...") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                minLines = 6,
+                modifier = Modifier.fillMaxWidth()
             )
+
+            Button(
+                onClick = {
+                    triedToSend = true
+                    // Only leave once an email app actually took the report; otherwise keep the text
+                    if (title.isNotBlank() && description.isNotBlank()) {
+                        if (sendBugReportEmail(context, selectedTag, title, description)) onNavigateBack()
+                        else scope.launch { snackbarHostState.showSnackbar("No email app found. Your report was kept.") }
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Send report")
+            }
         }
     }
 }
@@ -139,7 +156,7 @@ private fun sendBugReportEmail(context: Context, tag: String, title: String, des
     val appVersion = try {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Unknown"
     } catch (_: Exception) {
-        "1.0.0"
+        "unknown"
     }
 
     // Using trimMargin() with the '|' character ensures a perfectly flush left-alignment
@@ -169,7 +186,6 @@ private fun sendBugReportEmail(context: Context, tag: String, title: String, des
         context.startActivity(Intent.createChooser(intent, "Send Bug Report via..."))
         true
     } else {
-        Toast.makeText(context, "No email app found. Your report was kept.", Toast.LENGTH_LONG).show()
         false
     }
 }

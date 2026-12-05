@@ -18,7 +18,9 @@ data class TrendData(
     val sleep: TrendSeries = TrendSeries(emptyList()),
     val calories: TrendSeries = TrendSeries(emptyList()),
     val protein: TrendSeries = TrendSeries(emptyList()),
-    val water: TrendSeries = TrendSeries(emptyList())
+    val water: TrendSeries = TrendSeries(emptyList()),
+    val mood: TrendSeries = TrendSeries(emptyList()),
+    val journal: Streak = Streak()
 )
 
 data class Streak(val current: Int = 0, val best: Int = 0)
@@ -53,28 +55,35 @@ object StreakCalculator {
     }
 }
 
-/** One exercise's history: newest session, personal records and best weight per session (oldest first). */
+/** One exercise's history (finished sets only): newest session, personal records and best weight per session (oldest first). */
 data class ExerciseStats(
     val last: com.example.loom.data.local.entity.Exercise?,
     val prWeight: Float,
     val prVolume: Float,
-    val sessions: List<Pair<String, Float>>
+    val sessions: List<Pair<String, Float>>,
+    val prOneRepMax: Float = 0f
 ) {
     companion object {
-        /** Heaviest weight of a logged exercise, using per-set weights when present. */
+        /** Heaviest finished set of a logged exercise. */
         fun topWeight(e: com.example.loom.data.local.entity.Exercise): Float =
-            (com.example.loom.data.repository.decodeList<Float>(e.weightListJson).maxOrNull() ?: 0f).coerceAtLeast(e.weight)
+            if (e.isTimeBased) 0f else WorkoutSets.doneSets(e).maxOfOrNull { it.weight } ?: 0f
 
-        fun volume(e: com.example.loom.data.local.entity.Exercise): Float {
-            val perSet = com.example.loom.data.repository.decodeList<Float>(e.weightListJson)
-            return if (perSet.isNotEmpty()) perSet.sum() * e.reps else e.sets * e.reps * e.weight
+        fun volume(e: com.example.loom.data.local.entity.Exercise): Float =
+            if (e.isTimeBased) 0f else WorkoutSets.doneSets(e).sumOf { (it.reps * it.weight).toDouble() }.toFloat()
+
+        fun oneRepMax(e: com.example.loom.data.local.entity.Exercise): Float =
+            if (e.isTimeBased) 0f else WorkoutSets.doneSets(e).maxOfOrNull { WorkoutSets.estimatedOneRepMax(it.weight, it.reps) } ?: 0f
+
+        /** [history] newest first; entries with no finished set (planned only) are ignored. */
+        fun from(history: List<com.example.loom.data.local.entity.Exercise>): ExerciseStats {
+            val done = history.filter { WorkoutSets.doneSets(it).isNotEmpty() }
+            return ExerciseStats(
+                last = done.firstOrNull(),
+                prWeight = done.maxOfOrNull { topWeight(it) } ?: 0f,
+                prVolume = done.maxOfOrNull { volume(it) } ?: 0f,
+                sessions = done.groupBy { it.dateId }.map { (date, list) -> date to list.maxOf { topWeight(it) } }.sortedBy { it.first },
+                prOneRepMax = done.maxOfOrNull { oneRepMax(it) } ?: 0f
+            )
         }
-
-        fun from(history: List<com.example.loom.data.local.entity.Exercise>): ExerciseStats = ExerciseStats(
-            last = history.firstOrNull(),
-            prWeight = history.maxOfOrNull { topWeight(it) } ?: 0f,
-            prVolume = history.maxOfOrNull { volume(it) } ?: 0f,
-            sessions = history.groupBy { it.dateId }.map { (date, list) -> date to list.maxOf { topWeight(it) } }.sortedBy { it.first }
-        )
     }
 }

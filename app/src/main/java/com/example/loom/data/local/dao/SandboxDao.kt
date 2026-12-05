@@ -13,9 +13,12 @@ interface SandboxDao {
     @Query("SELECT * FROM notion_spaces WHERE isDeleted = 0")
     fun getActiveSpaces(): Flow<List<SpaceWithBlocks>>
 
-    @Transaction
-    @Query("SELECT * FROM notion_spaces WHERE isDeleted = 1")
-    fun getTrashedSpaces(): Flow<List<SpaceWithBlocks>>
+    /** Trash list: rows only, the blocks aren't shown there. */
+    @Query("SELECT * FROM notion_spaces WHERE isDeleted = 1 ORDER BY deletedAt DESC")
+    fun getTrashedSpaces(): Flow<List<NotionSpaceEntity>>
+
+    @Query("UPDATE notion_spaces SET isDeleted = :deleted, deletedAt = :deletedAt WHERE id = :spaceId")
+    suspend fun setDeleted(spaceId: String, deleted: Boolean, deletedAt: Long)
 
     @Transaction
     @Query("SELECT * FROM notion_spaces")
@@ -25,7 +28,11 @@ interface SandboxDao {
     @Query("SELECT * FROM notion_spaces WHERE isDeleted = 0")
     fun getActiveSpaceRows(): Flow<List<NotionSpaceEntity>>
 
-    /** One space with its blocks, for the canvas. */
+    /** Whether any block is pinned to [tab]; cheap, so tabs only decode spaces when a card is pinned. */
+    @Query("SELECT EXISTS(SELECT 1 FROM notion_blocks WHERE pinnedTab LIKE '%' || :tab || '%')")
+    fun observeHasPinned(tab: String): Flow<Boolean>
+
+    /** One space with its blocks, for the canvas (read together, so they always match). */
     @Transaction
     @Query("SELECT * FROM notion_spaces WHERE id = :spaceId")
     fun observeSpace(spaceId: String): Flow<SpaceWithBlocks?>
@@ -91,9 +98,22 @@ interface SandboxDao {
     @Query("DELETE FROM notion_spaces")
     suspend fun wipeAllSpaces()
 
-    @Query("UPDATE notion_spaces SET updatedAt = :updatedAt WHERE id = :spaceId")
-    suspend fun touchSpace(spaceId: String, updatedAt: Long)
+    /** Pomodoro blocks that are counting down, in spaces not in the trash (their alarm must stay). */
+    @Query("SELECT b.id FROM notion_blocks b JOIN notion_spaces s ON s.id = b.spaceId WHERE b.type = 'TIMER' AND s.isDeleted = 0 AND b.secondaryContent LIKE '%endsAt%'")
+    fun observeRunningTimerIds(): Flow<List<String>>
 
-    @Update
-    suspend fun updateSingleBlock(block: SandboxBlockEntity)
+    @Query("UPDATE notion_spaces SET isPinned = :pinned WHERE id = :spaceId")
+    suspend fun setPinned(spaceId: String, pinned: Boolean)
+
+    @Query("UPDATE notion_spaces SET tagsJson = :tagsJson WHERE id = :spaceId")
+    suspend fun setTags(spaceId: String, tagsJson: String)
+
+    /** Trashed spaces deleted before [before]; their blocks go with them (cascade). */
+    @Query("SELECT id FROM notion_spaces WHERE isDeleted = 1 AND deletedAt > 0 AND deletedAt < :before")
+    suspend fun expiredTrash(before: Long): List<String>
+
+    @Query("DELETE FROM notion_spaces WHERE id IN (:ids)")
+    suspend fun deleteSpaces(ids: List<String>)
+
+
 }

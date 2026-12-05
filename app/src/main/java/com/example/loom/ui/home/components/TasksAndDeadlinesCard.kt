@@ -1,7 +1,14 @@
 package com.example.loom.ui.home.components
 
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.loom.util.DateUtils
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -47,37 +54,61 @@ fun TasksAndDeadlinesCard(
     onToggleKanban: () -> Unit,
     onAddTask: () -> Unit,
     onEditTask: (Task) -> Unit,
-    onDeleteSection: (TaskSection) -> Unit
+    onDeleteSection: (TaskSection) -> Unit,
+    onToggleTask: (Task) -> Unit = { viewModel.toggleTaskCompletion(it) },
+    onDeleteTask: (Task) -> Unit = { viewModel.deleteTask(it) },
+    onQuickAdd: ((String) -> Unit)? = null
 ) {
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(modifier = Modifier.padding(20.dp).fillMaxWidth()) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Tasks & Deadlines", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(onClick = onToggleKanban, modifier = Modifier.size(32.dp)) {
-                        Icon(imageVector = if (isKanbanView) Icons.Default.ViewKanban else Icons.AutoMirrored.Filled.ViewList, contentDescription = "Toggle View", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    }
-                }
-                Button(onClick = onAddTask, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                    Text("+ Add Task", fontWeight = FontWeight.Bold)
-                }
+    HomeCard(
+        title = "Tasks & Deadlines",
+        action = {
+            IconButton(onClick = onToggleKanban) {
+                Icon(
+                    imageVector = if (isKanbanView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.ViewKanban,
+                    contentDescription = if (isKanbanView) "Show as list" else "Show as board",
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
+            HomeCardAction("+ Add Task", onAddTask)
+        }
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Spacer(modifier = Modifier.height(12.dp))
 
-            Spacer(modifier = Modifier.height(16.dp))
+            // Quick add replaces the old Daily Agenda: Enter adds a task due today and keeps the keyboard open
+            if (onQuickAdd != null) {
+                var quickText by rememberSaveable { mutableStateOf("") }
+                val submit = { if (quickText.isNotBlank()) { onQuickAdd(quickText.trim()); quickText = "" } }
+                OutlinedTextField(
+                    value = quickText,
+                    onValueChange = { quickText = it },
+                    placeholder = { Text("Add a task for today…") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    trailingIcon = {
+                        IconButton(onClick = submit, enabled = quickText.isNotBlank()) { Icon(Icons.Default.Add, "Add task for today") }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             // Done tasks stay visible (struck through, at the bottom) for the rest of the day they were
             // completed, then hide. They are never deleted, so Calendar history and stats keep them.
             var showAllCompleted by rememberSaveable { mutableStateOf(false) }
-            val dayStart = DateUtils.logicalDayStartMillis()
+            // Follows the day change while Home stays open
+            val todayId by DateUtils.todayDateIdFlow.collectAsStateWithLifecycle(DateUtils.getTodayDateId())
+            val dayStart = remember(todayId) { DateUtils.logicalDayStartMillis() }
             val hiddenDoneCount = allTasks.count { it.isCompleted && it.completionDateMillis < dayStart }
-            val allTasks = allTasks
-                .filter { !it.isCompleted || showAllCompleted || it.completionDateMillis >= dayStart }
-                .sortedBy { it.isCompleted }
+            // Open first, then by deadline (undated last) and priority
+            val allTasks = remember(allTasks, showAllCompleted, dayStart) {
+                allTasks
+                    .filter { !it.isCompleted || showAllCompleted || it.completionDateMillis >= dayStart }
+                    .sortedWith(compareBy<Task> { it.isCompleted }.thenBy { it.targetDate.ifBlank { "9999" } }.thenByDescending { it.priority })
+            }
+            var collapsedSections by rememberSaveable { mutableStateOf(listOf<Int>()) }
 
             // Tasks whose section was deleted used to vanish; show them under a virtual "Unsectioned" group
             val knownSectionIds = sections.map { it.id }.toSet()
@@ -91,17 +122,29 @@ fun TasksAndDeadlinesCard(
                 activeSections.forEach { section ->
                     val sectionTasks = if (section.id == UNSECTIONED_ID) allTasks.filter { it.sectionId !in knownSectionIds } else allTasks.filter { it.sectionId == section.id }
                     if (sectionTasks.isNotEmpty()) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                        val collapsed = section.id in collapsedSections
+                        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                            // Tap folds the section; long-press still offers to delete it
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).combinedClickable(onClick = {}, onLongClick = { if (section.id != UNSECTIONED_ID) onDeleteSection(section) }),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).combinedClickable(
+                                    onClickLabel = if (collapsed) "Expand section" else "Collapse section",
+                                    onLongClickLabel = "Delete section",
+                                    onClick = { collapsedSections = if (collapsed) collapsedSections - section.id else collapsedSections + section.id },
+                                    onLongClick = { if (section.id != UNSECTIONED_ID) onDeleteSection(section) }
+                                ),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Icon(if (collapsed) Icons.Default.ChevronRight else Icons.Default.ExpandMore, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(text = section.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                Text(text = "  ${sectionTasks.count { !it.isCompleted }}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             }
 
-                            if (isKanbanView) {
+                            if (collapsed) {
+                                // folded
+                            } else if (isKanbanView) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(IntrinsicSize.Max),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -116,15 +159,15 @@ fun TasksAndDeadlinesCard(
                                         ) {
                                             Text(status, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
                                             if (colTasks.isEmpty()) {
-                                                Text(text = "Empty", style = MaterialTheme.typography.bodySmall, color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))
+                                                Text(text = "Empty", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
                                             } else {
-                                                colTasks.forEach { task -> TaskCard(task, tags, viewModel, true, sections = sections, onEdit = { onEditTask(it) }) }
+                                                colTasks.forEach { task -> TaskCard(task, tags, viewModel, true, sections = sections, onEdit = { onEditTask(it) }, onToggle = onToggleTask, onDelete = onDeleteTask) }
                                             }
                                         }
                                     }
                                 }
                             } else {
-                                sectionTasks.forEach { task -> TaskCard(task, tags, viewModel, false, sections = sections, onEdit = { onEditTask(it) }) }
+                                sectionTasks.forEach { task -> TaskCard(task, tags, viewModel, false, sections = sections, onEdit = { onEditTask(it) }, onToggle = onToggleTask, onDelete = onDeleteTask) }
                             }
                         }
                     }
@@ -142,7 +185,8 @@ fun TasksAndDeadlinesCard(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKanbanView: Boolean, sections: List<TaskSection> = emptyList(), onEdit: (Task) -> Unit) {
+fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKanbanView: Boolean, sections: List<TaskSection> = emptyList(), onEdit: (Task) -> Unit,
+             onToggle: (Task) -> Unit = { viewModel.toggleTaskCompletion(it) }, onDelete: (Task) -> Unit = { viewModel.deleteTask(it) }) {
     val priorityColor = when (task.priority) { 1 -> Color(0xFF4CAF50); 2 -> Color(0xFF8BC34A); 3 -> Color(0xFFFFEB3B); 4 -> Color(0xFFFF9800); 5 -> Color(0xFFF44336); else -> Color.Gray }
     var showMenu by remember { mutableStateOf(false) }
 
@@ -160,12 +204,13 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(task.title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold, textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None))
+                    Text(task.title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold, textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
-                IconButton(onClick = { viewModel.toggleTaskCompletion(task) }, modifier = Modifier.size(32.dp)) {
-                    Icon(if (task.isCompleted) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, "Complete", tint = if (task.isCompleted) priorityColor else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!isKanbanView) StatusChip(task) { viewModel.updateTaskStatus(task, it) }
+                IconButton(onClick = { onToggle(task) }) {
+                    Icon(if (task.isCompleted) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, if (task.isCompleted) "Mark not done" else "Mark done", tint = if (task.isCompleted) priorityColor else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -184,19 +229,22 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            val remaining = getRemainingDaysText(task.targetDate)
+            // Footer only when there is something to show (tags, deadline, or board arrows)
+            if (taskTags.isNotEmpty() || remaining != null || isKanbanView) Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(modifier = Modifier.weight(1f).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (taskTags.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).weight(1f, fill = false)) {
+                            val tagColors = remember(taskTags, allTags) {
+                                taskTags.associateWith { name -> allTags.find { it.name == name }?.colorHex?.let { hex -> runCatching { Color(hex.toColorInt()) }.getOrNull() } }
+                            }
                             taskTags.forEach { tagName ->
-                                // --- FIX: Uses strict, fast toColorInt() parsing ---
-                                val tagColor = allTags.find { it.name == tagName }?.colorHex?.let { try { Color(it.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.primary } } ?: MaterialTheme.colorScheme.primary
+                                val tagColor = tagColors[tagName] ?: MaterialTheme.colorScheme.primary
                                 Surface(color = tagColor.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) { Text(tagName, style = MaterialTheme.typography.labelSmall, color = tagColor, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) }
                             }
                         }
                     }
 
-                    val remaining = getRemainingDaysText(task.targetDate)
                     if (remaining != null) {
                         Spacer(modifier = Modifier.width(6.dp))
                         val isOverdue = remaining.contains("overdue")
@@ -204,21 +252,18 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                if (isKanbanView) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                     val statuses = listOf("TO DO", "IN PROGRESS", "DONE")
                     val currentIndex = statuses.indexOf(task.status)
 
-                    if (isKanbanView && currentIndex > 0) {
-                        IconButton(onClick = { viewModel.updateTaskStatus(task, statuses[currentIndex - 1]) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.ChevronLeft, "Move Left", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (currentIndex > 0) {
+                        IconButton(onClick = { viewModel.updateTaskStatus(task, statuses[currentIndex - 1]) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.ChevronLeft, "Move Left", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
 
-                    Surface(
-                        modifier = Modifier.clickable { viewModel.updateTaskStatus(task, when (task.status) { "TO DO" -> "IN PROGRESS"; "IN PROGRESS" -> "DONE"; else -> "TO DO" }) },
-                        color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)
-                    ) { Text(task.status, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) }
+                    StatusChip(task) { viewModel.updateTaskStatus(task, it) }
 
-                    if (isKanbanView && currentIndex < statuses.size - 1) {
-                        IconButton(onClick = { viewModel.updateTaskStatus(task, statuses[currentIndex + 1]) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.ChevronRight, "Move Right", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (currentIndex < statuses.size - 1) {
+                        IconButton(onClick = { viewModel.updateTaskStatus(task, statuses[currentIndex + 1]) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.ChevronRight, "Move Right", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
             }
@@ -228,9 +273,20 @@ fun TaskCard(task: Task, allTags: List<NoteTag>, viewModel: HomeViewModel, isKan
             sections.filter { it.id != task.sectionId }.forEach { section ->
                 DropdownMenuItem(text = { Text("Move to ${section.name}") }, onClick = { viewModel.updateTask(task.copy(sectionId = section.id)); showMenu = false }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, null) })
             }
-            DropdownMenuItem(text = { Text("Delete Task", color = MaterialTheme.colorScheme.error) }, onClick = { viewModel.deleteTask(task); showMenu = false }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) })
+            DropdownMenuItem(text = { Text("Delete Task", color = MaterialTheme.colorScheme.error) }, onClick = { onDelete(task); showMenu = false }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) })
         }
     }
 }
 
 private const val UNSECTIONED_ID = -1
+
+
+/** Task status; tap moves it to the next status. */
+@Composable
+private fun StatusChip(task: Task, onChange: (String) -> Unit) {
+    Surface(
+        onClick = { onChange(when (task.status) { "TO DO" -> "IN PROGRESS"; "IN PROGRESS" -> "DONE"; else -> "TO DO" }) },
+        color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.semantics { contentDescription = "Status ${task.status}, tap for next" }
+    ) { Text(task.status, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) }
+}

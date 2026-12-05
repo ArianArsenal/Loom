@@ -2,6 +2,7 @@ package com.example.loom.data.local.dao
 
 import androidx.room.Dao
 import androidx.room.Delete
+import androidx.room.Transaction
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -9,6 +10,7 @@ import androidx.room.Update
 import com.example.loom.data.local.entity.DailyRecord
 import com.example.loom.data.local.entity.DiaryNote
 import com.example.loom.data.local.entity.Exercise
+import com.example.loom.data.local.entity.FastingSession
 import com.example.loom.data.local.entity.ExerciseTemplate
 import com.example.loom.data.local.entity.FoodItem
 import com.example.loom.data.local.entity.NoteTag
@@ -28,9 +30,6 @@ interface TrackerDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertDailyRecord(record: DailyRecord): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertDailyRecordReplace(record: DailyRecord)
-
     @Update
     suspend fun updateDailyRecord(record: DailyRecord)
 
@@ -40,9 +39,6 @@ interface TrackerDao {
     @Query("SELECT * FROM daily_records WHERE dateId = :dateId")
     suspend fun getDailyRecordSync(dateId: String): DailyRecord?
 
-    @Query("SELECT * FROM daily_records WHERE dateId BETWEEN :monthPrefix || '-01' AND :monthPrefix || '-31'")
-    fun getRecordsForMonth(monthPrefix: String): Flow<List<DailyRecord>>
-
     // --- Tasks Engine ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: Task)
@@ -50,11 +46,11 @@ interface TrackerDao {
     @Update
     suspend fun updateTask(task: Task)
 
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun getTaskById(id: Int): Task?
+
     @Delete
     suspend fun deleteTask(task: Task)
-
-    @Query("SELECT * FROM tasks WHERE targetDate = :date ORDER BY isCompleted ASC, priority DESC")
-    fun getTasksForDate(date: String): Flow<List<Task>>
 
     @Query("SELECT * FROM tasks ORDER BY priority DESC, targetDate ASC")
     fun getAllTasks(): Flow<List<Task>>
@@ -67,6 +63,21 @@ interface TrackerDao {
 
     @Query("SELECT * FROM exercises WHERE exerciseName = :name COLLATE NOCASE ORDER BY dateId DESC, id DESC")
     suspend fun getExerciseHistory(name: String): List<Exercise>
+
+    @Query("SELECT * FROM exercises WHERE isCompleted = 1")
+    suspend fun getCompletedExercises(): List<Exercise>
+
+    @Query("UPDATE exercises SET exerciseName = :newName WHERE exerciseName = :oldName COLLATE NOCASE")
+    suspend fun renameExercises(oldName: String, newName: String)
+
+    // --- Fasting history ---
+    @Query("SELECT * FROM fasting_sessions ORDER BY endMillis DESC")
+    fun getFastingSessions(): Flow<List<FastingSession>>
+    @Query("SELECT * FROM fasting_sessions") suspend fun getAllFastingSessionsOnce(): List<FastingSession>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertFastingSession(session: FastingSession)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertFastingSessions(sessions: List<FastingSession>)
+    @Delete suspend fun deleteFastingSession(session: FastingSession)
+    @Query("DELETE FROM fasting_sessions") suspend fun wipeFastingSessions()
 
     @Query("""
         SELECT food_items.* FROM food_items JOIN food_items_fts ON food_items.rowid = food_items_fts.rowid
@@ -84,6 +95,10 @@ interface TrackerDao {
     /** Open tasks due today or earlier (for the morning deadline reminder). */
     @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND targetDate != '' AND targetDate <= :todayId ORDER BY targetDate ASC, priority DESC")
     suspend fun getDueTasks(todayId: String): List<Task>
+
+    /** Open tasks due today or earlier, plus those completed since [dayStart] (shown ticked until the day ends). */
+    @Query("SELECT * FROM tasks WHERE targetDate != '' AND targetDate <= :todayId AND (isCompleted = 0 OR completionDateMillis >= :dayStart) ORDER BY targetDate ASC, priority DESC")
+    fun observeTodayTasks(todayId: String, dayStart: Long): Flow<List<Task>>
 
     /** Tasks due in a date range, or completed inside a time range (both sides use an index). */
     @Query("""
@@ -127,7 +142,7 @@ interface TrackerDao {
     fun getAllPresets(): Flow<List<WorkoutPreset>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertPreset(preset: WorkoutPreset)
+    suspend fun insertPreset(preset: WorkoutPreset): Long
 
     @Delete
     suspend fun deletePreset(preset: WorkoutPreset)
@@ -139,7 +154,7 @@ interface TrackerDao {
     @Query("SELECT COUNT(*) FROM exercise_templates")
     suspend fun getTemplateCount(): Int
 
-    @Query("SELECT * FROM exercise_templates WHERE name = :name LIMIT 1")
+    @Query("SELECT * FROM exercise_templates WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun getTemplateByName(name: String): ExerciseTemplate?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -149,14 +164,37 @@ interface TrackerDao {
     suspend fun deleteTemplate(template: ExerciseTemplate)
 
     // --- Diary Notes & Tags ---
-    @Query("SELECT * FROM diary_notes ORDER BY timestamp DESC")
+    @Query("SELECT * FROM diary_notes ORDER BY dateId DESC, timestamp DESC")
     fun getAllDiaryNotes(): Flow<List<DiaryNote>>
+
+    @Query("SELECT * FROM diary_notes")
+    suspend fun getAllDiaryNotesOnce(): List<DiaryNote>
+
+    @Query("SELECT * FROM diary_notes WHERE id = :id")
+    suspend fun getDiaryNote(id: Int): DiaryNote?
+
+    @Query("SELECT * FROM diary_notes WHERE dateId = :dateId ORDER BY timestamp DESC LIMIT 1")
+    suspend fun getDiaryNoteByDate(dateId: String): DiaryNote?
+
+    @Query("SELECT * FROM diary_notes WHERE dateId BETWEEN :fromId AND :toId")
+    fun getDiaryNotesBetween(fromId: String, toId: String): Flow<List<DiaryNote>>
+
+    /** Only the day and mood (Trends): no titles or bodies loaded for two years of entries. */
+    @Query("SELECT dateId, mood FROM diary_notes WHERE dateId BETWEEN :fromId AND :toId")
+    fun getMoodsBetween(fromId: String, toId: String): Flow<List<com.example.loom.data.local.entity.DayMood>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDiaryNote(note: DiaryNote): Long
 
     @Delete
     suspend fun deleteDiaryNote(note: DiaryNote)
+
+    /** The one-time journal merge, all or nothing. */
+    @Transaction
+    suspend fun applyJournalMerge(delete: List<DiaryNote>, save: List<DiaryNote>) {
+        delete.forEach { deleteDiaryNote(it) }
+        save.forEach { insertDiaryNote(it) }
+    }
 
     @Query("SELECT * FROM note_tags ORDER BY name ASC")
     fun getAllNoteTags(): Flow<List<NoteTag>>
@@ -175,14 +213,14 @@ interface TrackerDao {
 
 
     // --- Skincare Engine ---
-    @Query("SELECT * FROM skincare_routines")
+    @Query("SELECT * FROM skincare_routines ORDER BY name COLLATE NOCASE ASC")
     fun getAllSkincareRoutines(): Flow<List<SkincareRoutine>>
 
     @Query("SELECT * FROM skincare_routines WHERE isPinnedToHome = 1")
     fun getPinnedSkincareRoutines(): Flow<List<SkincareRoutine>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSkincareRoutine(routine: SkincareRoutine)
+    suspend fun insertSkincareRoutine(routine: SkincareRoutine): Long
 
     @Delete
     suspend fun deleteSkincareRoutine(routine: SkincareRoutine)
@@ -193,22 +231,20 @@ interface TrackerDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSkincareProduct(product: SkincareProduct)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSkincareProductReplace(product: SkincareProduct)
-
     @Update
     suspend fun updateSkincareProduct(product: SkincareProduct)
+
+    @Query("SELECT * FROM skincare_products WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun findSkincareProduct(name: String): SkincareProduct?
+
+    /** Before the water goal changes, past days keep the goal they were judged against. */
+    @Query("UPDATE daily_records SET waterGoalMl = :goal WHERE waterGoalMl = 0 AND dateId < :beforeDateId")
+    suspend fun stampWaterGoal(goal: Int, beforeDateId: String)
 
     @Query("SELECT COUNT(*) FROM skincare_products")
     suspend fun getSkincareProductCount(): Int
 
-    @Delete
-    suspend fun deleteSkincareProduct(product: SkincareProduct)
-
     // --- Food Pantry ---
-    @Query("SELECT * FROM food_items")
-    fun getAllFoodItems(): Flow<List<FoodItem>>
-
     @Query("SELECT * FROM food_items WHERE isUserCreated = 1")
     fun getUserCreatedFoodItems(): Flow<List<FoodItem>>
 
@@ -225,9 +261,6 @@ interface TrackerDao {
 
     @Delete
     suspend fun deleteFoodItem(food: FoodItem)
-
-    @Query("SELECT * FROM exercises WHERE dateId BETWEEN :monthPrefix || '-01' AND :monthPrefix || '-31'")
-    fun getExercisesForMonth(monthPrefix: String): Flow<List<Exercise>>
 
 
     // --- BULK IMPORTS FOR LIGHTNING FAST RESTORES ---

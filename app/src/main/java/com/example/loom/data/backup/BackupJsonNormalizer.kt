@@ -49,7 +49,11 @@ object BackupJsonNormalizer {
             ListSpec("noteTags", defaultsOf(NoteTag(name = "", colorHex = "#888888")), listOf("name")),
             ListSpec("skincareProducts", defaultsOf(SkincareProduct(name = "")), listOf("name")),
             ListSpec("skincareRoutines", defaultsOf(SkincareRoutine(name = "")), listOf("name")),
-            ListSpec("foodItems", defaultsOf(FoodItem(name = "", servingUnit = "", calories = 0f, protein = 0f, carbs = 0f, fats = 0f)), listOf("name"))
+            ListSpec("foodItems", defaultsOf(FoodItem(name = "", servingUnit = "", calories = 0f, protein = 0f, carbs = 0f, fats = 0f)), listOf("name")),
+            ListSpec("habits", defaultsOf(com.example.loom.data.local.entity.Habit(name = "")), listOf("id", "name")),
+            ListSpec("habitChecks", JsonObject(), listOf("habitId", "dateId")),
+            ListSpec("fastingSessions", JsonObject(), listOf("startMillis", "endMillis", "goalHours")),
+            ListSpec("birthdays", defaultsOf(com.example.loom.data.local.entity.Birthday(name = "", month = 1, day = 1)), listOf("name", "month", "day"))
         )
     }
 
@@ -85,6 +89,12 @@ object BackupJsonNormalizer {
                 if (space == null || space.isMissing("id")) { skipped++; return@forEach }
                 if (space.isMissing("title")) space.addProperty("title", "")
                 if (space.isMissing("icon")) space.addProperty("icon", "📄")
+                // Every other field gets its default too: a missing one reached a NOT NULL column as null
+                if (space.isMissing("bannerUrl")) space.addProperty("bannerUrl", "")
+                if (space.isMissing("tagsJson")) space.addProperty("tagsJson", "[]")
+                if (space.isMissing("updatedAt")) space.addProperty("updatedAt", 0L)
+                if (space.isMissing("deletedAt")) space.addProperty("deletedAt", 0L)
+                listOf("isPinned", "isPrivate", "isDeleted").forEach { if (space.isMissing(it)) space.addProperty(it, false) }
                 keep.add(space)
             }
             root.add("notionSpaces", keep)

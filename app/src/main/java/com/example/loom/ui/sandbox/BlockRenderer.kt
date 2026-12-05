@@ -63,7 +63,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -137,7 +140,7 @@ fun BlockRenderer(
         uri?.let {
             mediaScope.launch {
                 val localUrl = copyMediaToLocal(context, it)
-                if (localUrl != null) onUpdate(latestBlock.copy(url = localUrl))
+                if (localUrl != null && !isReadOnly) onUpdate(latestBlock.copy(url = localUrl))
             }
         }
     }
@@ -146,7 +149,7 @@ fun BlockRenderer(
         uri?.let {
             mediaScope.launch {
                 val localUrl = copyMediaToLocal(context, it)
-                if (localUrl != null) onUpdate(latestBlock.copy(url = localUrl))
+                if (localUrl != null && !isReadOnly) onUpdate(latestBlock.copy(url = localUrl))
             }
         }
     }
@@ -165,7 +168,8 @@ fun BlockRenderer(
         }
     }
 
-    val applyFormat: (String, String) -> Unit = { type, value ->
+    val applyFormat: (String, String) -> Unit = applyFormat@{ type, value ->
+        if (isReadOnly) return@applyFormat
         val selStart = textState.selection.min
         val selEnd = textState.selection.max
         val overlapping = currentBlock.textFormats.filter { it.type == type && maxOf(it.start, selStart) < minOf(it.end, selEnd) }
@@ -218,7 +222,7 @@ fun BlockRenderer(
                 if (isDeletion) {
                     val remainder = newText.replace(ZWSP, "")
 
-                    if (block.type == BlockType.CARD || block.type == BlockType.TIMELINE) {
+                    if (block.type in listOf(BlockType.CARD, BlockType.TIMELINE, BlockType.IMAGE, BlockType.AUDIO, BlockType.FILE, BlockType.SPACE, BlockType.LINK, BlockType.PROGRESS, BlockType.MATH, BlockType.VIDEO, BlockType.KANBAN, BlockType.SKETCH, BlockType.GALLERY)) {
                         val safeText = ZWSP + remainder
                         textState = newTextState.copy(annotatedString = buildAnnotated(safeText, newFormats), selection = TextRange(1.coerceAtMost(safeText.length)))
                         onUpdate(currentBlock.copy(content = safeText, textFormats = newFormats))
@@ -231,12 +235,6 @@ fun BlockRenderer(
                             selection = TextRange(1)
                         )
                         onUpdate(currentBlock.copy(type = BlockType.TEXT, content = ZWSP + remainder, textFormats = newFormats))
-                        return@handleTextChange
-                    }
-
-                    if (block.type in listOf(BlockType.IMAGE, BlockType.AUDIO, BlockType.FILE, BlockType.SPACE, BlockType.LINK, BlockType.PROGRESS, BlockType.MATH, BlockType.VIDEO, BlockType.KANBAN, BlockType.SKETCH, BlockType.GALLERY) && remainder.isEmpty()) {
-                        onDeleteBlock("", true)
-                        keyboardController?.show()
                         return@handleTextChange
                     }
 
@@ -267,6 +265,10 @@ fun BlockRenderer(
                 val currentLine = parts[0]
                 val nextContent = ZWSP + (parts.getOrNull(1) ?: "")
 
+                if (isWidgetMode && block.type == BlockType.CARD) {
+                    isProcessingEnter = false
+                    return@handleTextChange
+                }
                 if (currentLine.isEmpty() && block.type != BlockType.TEXT && block.type != BlockType.TOGGLE && block.type != BlockType.CARD) {
                     textState = newTextState.copy(text = ZWSP, selection = TextRange(1))
                     onUpdate(currentBlock.copy(type = BlockType.TEXT, content = ZWSP, textFormats = emptyList()))
@@ -417,11 +419,13 @@ fun BlockRenderer(
                     BlockType.HEADING_3 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                     BlockType.HEADING_4 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                     BlockType.QUOTE -> MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onBackground, fontSize = 18.sp)
-                    BlockType.CALLOUT -> MaterialTheme.typography.bodyLarge.copy(color = Color(0xFF1B5E20))
+                    BlockType.CALLOUT -> MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
                     BlockType.TOGGLE -> MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                     BlockType.TODO -> MaterialTheme.typography.bodyLarge.copy(color = if (block.isChecked) Color.Gray else MaterialTheme.colorScheme.onBackground, textDecoration = if (block.isChecked) TextDecoration.LineThrough else null)
                     else -> MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onBackground)
-                }
+                }.copy(textDirection = TextDirection.Content)
+                // A Persian line puts its bullet, number, checkbox or quote bar on the right
+                val paragraphRtl = remember(textState.text) { isRtlText(textState.text) }
 
                 val calloutBaseColor = try {
                     if (block.secondaryContent.isNotEmpty()) Color(block.secondaryContent.toColorInt())
@@ -444,6 +448,7 @@ fun BlockRenderer(
                             .padding(vertical = if (block.type == BlockType.QUOTE || block.type == BlockType.CALLOUT) 4.dp else 0.dp)
                             .shadow(shadowElevation, shape, ambientColor = spotShadowColor, spotColor = spotShadowColor)
                     ) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides if (paragraphRtl) LayoutDirection.Rtl else LocalLayoutDirection.current) {
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .then(if (block.type == BlockType.QUOTE) Modifier.height(IntrinsicSize.Min) else Modifier)
@@ -465,9 +470,9 @@ fun BlockRenderer(
                                 BlockType.TODO -> {
                                     Icon(
                                         imageVector = if (block.isChecked) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                        contentDescription = null,
+                                        contentDescription = if (block.isChecked) "Done" else "Not done",
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(22.dp).padding(end = 8.dp).clickable { onUpdate(currentBlock.copy(isChecked = !block.isChecked)) }
+                                        modifier = Modifier.size(22.dp).padding(end = 8.dp).clickable(enabled = !isReadOnly) { onUpdate(currentBlock.copy(isChecked = !currentBlock.isChecked)) }
                                     )
                                 }
                                 BlockType.CALLOUT -> {
@@ -482,7 +487,7 @@ fun BlockRenderer(
                                 BlockType.TOGGLE -> {
                                     Icon(
                                         imageVector = if (block.isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
+                                        contentDescription = if (block.isExpanded) "Collapse" else "Expand",
                                         modifier = Modifier.size(24.dp).clickable { onUpdate(currentBlock.copy(isExpanded = !block.isExpanded)) }
                                     )
                                 }
@@ -513,6 +518,7 @@ fun BlockRenderer(
                                     Icon(Icons.Default.MoreVert, "Change Color", tint = calloutBaseColor)
                                 }
                             }
+                        }
                         }
                     }
 
@@ -581,8 +587,8 @@ fun BlockRenderer(
                                                         onUpdate(currentBlock.copy(children = newChildren))
                                                         onFocusRequest(prevId)
                                                         try { focusRequesters[prevId]?.requestFocus() } catch(_:Exception){}
-                                                    } else {
-                                                        newChildren.removeAt(safeIndex - 1)
+                                                    } else if (remainder.isEmpty()) {
+                                                        newChildren.removeAt(safeIndex)
                                                         onUpdate(currentBlock.copy(children = newChildren))
                                                     }
                                                 } else if (safeIndex == 0) {
@@ -610,27 +616,30 @@ fun BlockRenderer(
                     }
                 }
             } else {
+                // Locked cards: whatever a block offers, nothing it does may change or delete it
+                val onUpdate: (SandboxBlock) -> Unit = if (isReadOnly) { _ -> } else onUpdate
+                val onDeleteBlock: (String, Boolean) -> Unit = if (isReadOnly) { _, _ -> } else onDeleteBlock
                 when (block.type) {
                     BlockType.CALENDAR -> CalendarBlockRenderer(currentBlock, onUpdate, onDeleteBlock)
-                    BlockType.SKETCH -> SketchBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock)
-                    BlockType.KANBAN -> KanbanBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock)
+                    BlockType.SKETCH -> SketchBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock, isReadOnly)
+                    BlockType.KANBAN -> KanbanBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock, isReadOnly)
                     BlockType.TABLE -> TableBlockRenderer(currentBlock, recentTableColors, onUpdate, onDeleteBlock)
                     BlockType.DATABASE -> DatabaseBlockRenderer(currentBlock, allSpaces, currentSpaceId, onNavigateToSpace, onUpdate, onDeleteBlock)
-                    BlockType.TIMELINE -> TimelineBlockRenderer(currentBlock, allSpaces, currentSpaceId, recentTableColors, focusRequesters, onUpdate, onDeleteBlock)
-                    BlockType.IMAGE -> ImageBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, onDeleteBlock)
+                    BlockType.TIMELINE -> TimelineBlockRenderer(currentBlock, allSpaces, currentSpaceId, recentTableColors, focusRequesters, onUpdate, onDeleteBlock, isReadOnly)
+                    BlockType.IMAGE -> ImageBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, onDeleteBlock, onUpdate)
                     BlockType.VIDEO -> VideoBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, videoLauncher, onUpdate, onDeleteBlock)
-                    BlockType.AUDIO -> AudioBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, audioLauncher, onUpdate, onDeleteBlock)
+                    BlockType.AUDIO -> AudioBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, audioLauncher, onUpdate, onDeleteBlock, isReadOnly)
                     BlockType.FILE -> FileBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, onDeleteBlock)
                     BlockType.CHART -> ChartBlockRenderer(currentBlock, textState, onUpdate, onDeleteBlock)
                     BlockType.PROGRESS -> ProgressBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock)
-                    BlockType.TIMER -> TimerBlockRenderer(currentBlock, onDeleteBlock)
+                    BlockType.TIMER -> TimerBlockRenderer(currentBlock, onDeleteBlock, onUpdate, isReadOnly)
                     BlockType.COUNTDOWN -> CountdownBlockRenderer(currentBlock, onUpdate, onDeleteBlock)
                     BlockType.LINK -> LinkBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock)
                     BlockType.BOOKMARK -> BookmarkBlockRenderer(currentBlock, onUpdate, onDeleteBlock)
                     BlockType.GALLERY -> GalleryBlockRenderer(currentBlock, onUpdate, onDeleteBlock)
                     BlockType.CARD -> CardBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, isWidgetMode, isReadOnly, allSpaces, currentSpaceId, recentTableColors, focusRequesters, focusTargetId, allBlocks, onScrollToBlock, onFocusRequest, onScrollToTop, onNavigateToSpace, onCreateLinkedSpace, onUpdate, onDeleteBlock)
                     BlockType.MATH -> MathBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, isReadOnly, onUpdate)
-                    BlockType.CODE -> CodeBlockRenderer(textState, handleTextChange, commonModifier, isReadOnly, onDeleteBlock)
+                    BlockType.CODE -> CodeBlockRenderer(textState, handleTextChange, commonModifier, isReadOnly, onDeleteBlock, currentBlock, onUpdate)
                     BlockType.SPACE -> SpaceBlockRenderer(currentBlock, isReadOnly, allSpaces, currentSpaceId, onUpdate, onDeleteBlock, onScrollToTop, onNavigateToSpace, onCreateLinkedSpace)
                     BlockType.DIVIDER -> DividerBlockRenderer(isReadOnly, onDeleteBlock)
                     BlockType.TOC -> TocBlockRenderer(textState, handleTextChange, commonModifier, placeholderUI, isReadOnly, allBlocks, onScrollToBlock, onDeleteBlock)
@@ -638,7 +647,7 @@ fun BlockRenderer(
                 }
             }
 
-            TextFormatToolbar(isFocused, textState, currentBlock, recentTableColors, onUpdate, applyFormat)
+            TextFormatToolbar(isFocused && !isReadOnly, textState, currentBlock, recentTableColors, onUpdate, applyFormat)
             SlashCommandMenu(showMenu, { showMenu = false }, commandQuery) { type ->
                 val cleanText = textState.text.substringBeforeLast('/')
                 textState = textState.copy(text = cleanText, selection = TextRange(cleanText.length))

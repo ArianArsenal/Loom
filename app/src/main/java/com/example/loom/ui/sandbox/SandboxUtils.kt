@@ -153,7 +153,9 @@ fun cleanBlocksForDB(blocks: List<SandboxBlock>): List<SandboxBlock> {
  * template or import applied twice would otherwise move blocks out of the first space.
  */
 fun reIdBlocks(blocks: List<SandboxBlock>): List<SandboxBlock> = blocks.map {
-    it.copy(id = java.util.UUID.randomUUID().toString(), children = reIdBlocks(it.children))
+    // A copied Pomodoro starts stopped: its alarm belongs to the original
+    val content = if (it.type == BlockType.TIMER) Json.encodeToString(com.example.loom.ui.sandbox.blocks.TimerMeta.parse(it.secondaryContent).copy(endsAt = 0L, remainingSec = -1)) else it.secondaryContent
+    it.copy(id = java.util.UUID.randomUUID().toString(), secondaryContent = content, children = reIdBlocks(it.children))
 }
 
 private fun SandboxBlock.isEmptyPlaceholder(): Boolean =
@@ -223,7 +225,9 @@ suspend fun copyMediaToLocal(context: Context, uri: Uri): String? = withContext(
             ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         val extension = displayName?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() && it.length <= 5 }
             ?: android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(context.contentResolver.getType(uri))
-        val fileName = "media_${UUID.randomUUID()}" + (extension?.let { ".$it" } ?: "")
+        // The original name rides along after "__" so files and recordings show it instead of an id
+        val original = displayName?.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")?.take(80)?.takeIf { it.isNotBlank() }
+        val fileName = "media_${UUID.randomUUID()}" + (original?.let { "__$it" } ?: extension?.let { ".$it" } ?: "")
         val file = File(context.filesDir, fileName)
         val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
         input.use { inp -> FileOutputStream(file).use { out -> inp.copyTo(out) } }
@@ -304,3 +308,34 @@ fun buildTree(domainBlocks: List<SandboxBlock>, rawEntities: List<SandboxBlockEn
 
     return build(parentId)
 }
+
+/** The app's date settings, for blocks that show dates (week start, Persian calendar). */
+data class SpacesDates(val weekStart: java.time.DayOfWeek = java.time.DayOfWeek.SUNDAY, val jalali: Boolean = false)
+
+val LocalSpacesDates = androidx.compose.runtime.staticCompositionLocalOf { SpacesDates() }
+
+/** True when the first letter with a direction is Persian/Arabic/Hebrew, so the paragraph reads right to left. */
+fun isRtlText(text: CharSequence): Boolean {
+    for (ch in text) {
+        when (Character.getDirectionality(ch)) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+        }
+    }
+    return false
+}
+
+
+/** Name to show for a copied media file: the original name when it was kept, else [fallback]. */
+fun mediaDisplayName(segment: String?, fallback: String): String = when {
+    segment == null -> fallback
+    segment.startsWith("media_") && segment.contains("__") -> segment.substringAfter("__")
+    segment.startsWith("media_") -> fallback
+    else -> segment
+}
+
+/**
+ * Reads block data leniently: fields from a newer version are skipped and bad values fall back to
+ * defaults, instead of the whole board, table or schema being reset (and then saved over).
+ */
+val SpacesJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }

@@ -49,6 +49,16 @@ data class ProgressMeta(
     val unit: String = "%"
 )
 
+/**
+ * Chart rows from "label: value" lines. The value is after the last colon (labels may contain
+ * commas or colons); old "label, value" lines still work. Comma decimals and Persian digits are fine.
+ */
+internal fun parseChartData(text: String): List<Pair<String, Float>> = text.lines().mapNotNull { line ->
+    val cut = line.lastIndexOf(':').takeIf { it >= 0 } ?: line.lastIndexOf(',').takeIf { it >= 0 } ?: return@mapNotNull null
+    val value = com.example.loom.util.NumberInput.number(line.substring(cut + 1)) ?: return@mapNotNull null
+    line.substring(0, cut).trim() to value
+}
+
 @Composable
 fun ChartBlockRenderer(
     block: SandboxBlock,
@@ -60,13 +70,7 @@ fun ChartBlockRenderer(
     var chartType by remember { mutableStateOf(block.secondaryContent.ifEmpty { "BAR" }) }
 
     val rawText = textState.text.replace(ZWSP, "")
-    val chartData = rawText.lines().mapNotNull { line ->
-        val parts = line.split(":", ",").map { it.trim() }
-        if (parts.size >= 2) {
-            val value = parts[1].toFloatOrNull()
-            if (value != null) parts[0] to value else null
-        } else null
-    }
+    val chartData = remember(rawText) { parseChartData(rawText) }
 
     Column(modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -180,6 +184,8 @@ fun ChartBlockRenderer(
             Spacer(Modifier.height(8.dp))
 
             chartData.forEachIndexed { index, data ->
+                // Rows are rebuilt when one is added or removed, so no field keeps another row's text
+                key(index, chartData.size) {
                 Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.size(12.dp).background(chartColors[index % chartColors.size], CircleShape))
                     Spacer(Modifier.width(8.dp))
@@ -226,7 +232,7 @@ fun ChartBlockRenderer(
                         value = valState,
                         onValueChange = { newValState ->
                             valState = newValState
-                            val parsed = newValState.text.toFloatOrNull() ?: 0f
+                            val parsed = com.example.loom.util.NumberInput.number(newValState.text) ?: 0f
                             val newLines = chartData.toMutableList()
                             newLines[index] = data.first to parsed
                             val newText = newLines.joinToString("\n") { "${it.first}: ${if (it.second % 1 == 0f) it.second.toInt() else it.second}" }
@@ -246,8 +252,9 @@ fun ChartBlockRenderer(
                         val newText = newLines.joinToString("\n") { "${it.first}: ${if (it.second % 1 == 0f) it.second.toInt() else it.second}" }
                         onUpdate(block.copy(content = ZWSP + newText))
                     }, modifier = Modifier.size(24.dp).padding(start = 8.dp)) {
-                        Icon(Icons.Default.Close, "Remove", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Close, "Remove ${data.first}", tint = Color.Gray, modifier = Modifier.size(16.dp))
                     }
+                }
                 }
             }
 
@@ -279,7 +286,7 @@ fun ProgressBlockRenderer(
     val meta = remember(block.secondaryContent, block.progress) {
         try {
             if (block.secondaryContent.isNotBlank()) {
-                Json.decodeFromString<ProgressMeta>(block.secondaryContent)
+                com.example.loom.ui.sandbox.SpacesJson.decodeFromString<ProgressMeta>(block.secondaryContent)
             } else {
                 ProgressMeta(current = block.progress * 100f, max = 100f, unit = "%")
             }
@@ -431,8 +438,8 @@ fun ProgressBlockRenderer(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val c = editCurrent.toFloatOrNull() ?: meta.current
-                    val m = editMax.toFloatOrNull() ?: meta.max
+                    val c = com.example.loom.util.NumberInput.number(editCurrent) ?: meta.current
+                    val m = com.example.loom.util.NumberInput.number(editMax) ?: meta.max
                     val safeMax = if (m <= 0f) 1f else m
                     val safeCurrent = c.coerceIn(0f, safeMax)
 

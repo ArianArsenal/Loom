@@ -1,61 +1,83 @@
 package com.example.loom.ui.health
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Scale
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.loom.ui.home.components.DialogActions
+import com.example.loom.ui.home.components.DialogButton
+import com.example.loom.ui.home.components.DialogTitle
+import com.example.loom.ui.home.components.HomeCard
+import com.example.loom.ui.home.components.HomeCardAction
+import com.example.loom.ui.home.components.LoomFieldShape
+import com.example.loom.ui.home.components.MacroColors
+import com.example.loom.ui.home.components.loomChipColors
+import com.example.loom.ui.settings.ProfileInput
+import com.example.loom.util.DateUtils
+import com.example.loom.util.NumberInput
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
+/** Pill-style single choice, used by Calendar's supplement editor too. */
 @Composable
 fun SegmentedControl(options: List<String>, selectedOption: String, onOptionSelected: (String) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp)).padding(4.dp)) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp)).padding(4.dp)) {
         options.forEach { opt ->
-            val isSelected = selectedOption == opt
+            val selected = selectedOption == opt
             Box(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent).clickable { onOptionSelected(opt) }.padding(vertical = 10.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onOptionSelected(opt) }).heightIn(min = 40.dp),
                 contentAlignment = Alignment.Center
-            ) { Text(text = opt, color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.labelMedium) }
+            ) { Text(opt, color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.labelMedium) }
         }
     }
 }
 
 @Composable
 fun MacroBadge(emoji: String, amount: String, label: String) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.padding(4.dp)) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.padding(4.dp).semantics(mergeDescendants = true) { }) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(emoji, fontSize = 18.sp)
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(Modifier.height(4.dp))
             Text(amount, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)
-@Suppress("SpellCheckingInspection") // --- FIX: Tell compiler to ignore standard fitness names ---
+private val GOALS = listOf("Lose Weight", "Maintain", "Build Muscle")
+private val DIETS = listOf("Balanced", "High Protein", "Low Carb", "Keto")
+private val ACTIVITIES = listOf("Sedentary", "Light", "Moderate", "Active", "Very Active")
+
+/** Profile, phase, daily targets and today's weight. */
 @Composable
 fun HealthBio(viewModel: HealthViewModel) {
     val weight by viewModel.weight.collectAsStateWithLifecycle()
@@ -65,345 +87,272 @@ fun HealthBio(viewModel: HealthViewModel) {
     val activity by viewModel.activity.collectAsStateWithLifecycle()
     val goal by viewModel.goal.collectAsStateWithLifecycle()
     val bodyFat by viewModel.bodyFat.collectAsStateWithLifecycle()
-    val dietType by viewModel.dietType.collectAsStateWithLifecycle()
     val phaseWeeks by viewModel.phaseWeeks.collectAsStateWithLifecycle()
     val phaseStart by viewModel.phaseStartTime.collectAsStateWithLifecycle()
+    val phaseStartWeight by viewModel.phaseStartWeight.collectAsStateWithLifecycle()
     val isCycling by viewModel.calorieCycling.collectAsStateWithLifecycle()
-
     val targetCalories by viewModel.targetCalories.collectAsStateWithLifecycle()
     val targetProtein by viewModel.targetProtein.collectAsStateWithLifecycle()
     val targetCarbs by viewModel.targetCarbs.collectAsStateWithLifecycle()
     val targetFats by viewModel.targetFats.collectAsStateWithLifecycle()
-
     val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
+    val profileSet by viewModel.profileSet.collectAsStateWithLifecycle()
+    val todayExercises by viewModel.todayExercises.collectAsStateWithLifecycle()
+    val todayId by DateUtils.todayDateIdFlow.collectAsStateWithLifecycle(DateUtils.getTodayDateId())
+    val messenger = LocalHealthMessenger.current
 
-    var isEditingBio by rememberSaveable { mutableStateOf(false) }
-    var showEnergyInfoDialog by rememberSaveable { mutableStateOf(false) }
-    var viewCyclingTab by rememberSaveable { mutableStateOf("Train") }
+    var showEdit by rememberSaveable { mutableStateOf(false) }
+    var showWeight by rememberSaveable { mutableStateOf(false) }
+    var showEnergyInfo by rememberSaveable { mutableStateOf(false) }
+    // Training day if a workout is logged today; the user can flip it to compare
+    var cyclingTab by rememberSaveable(todayExercises.isNotEmpty()) { mutableStateOf(if (todayExercises.isNotEmpty()) "Train" else "Rest") }
 
-    if (showEnergyInfoDialog) {
+    if (showEdit) BioEditDialog(viewModel) { showEdit = false }
+    val loggedWeight = todayRecord?.weightLogKg ?: 0f
+    if (showWeight) WeightDialog(if (loggedWeight > 0f) loggedWeight else weight, onSave = { viewModel.logDailyWeight(it); showWeight = false }, onDismiss = { showWeight = false })
+    if (showEnergyInfo) {
         AlertDialog(
-            onDismissRequest = { showEnergyInfoDialog = false },
-            title = { Text("Energy Stats Explained", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { showEnergyInfo = false },
+            title = { DialogTitle("How targets are worked out") },
             text = {
-                Column {
-                    Text("BMR (Basal Metabolic Rate)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                    Text("Calories burned at rest. Uses Katch-McArdle if Body Fat % is provided.", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("TDEE (Total Energy Expenditure)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                    Text("Your BMR multiplied by your daily activity level.", style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("BMR (resting)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text("Calories your body uses at rest: Mifflin-St Jeor, or Katch-McArdle when body fat is set.")
+                    Spacer(Modifier.height(12.dp))
+                    Text("TDEE (whole day)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text("BMR times your activity level. Your goal then adds or removes calories, and the diet split shares them between protein, carbs and fats.")
                 }
             },
-            confirmButton = { TextButton(onClick = { showEnergyInfoDialog = false }) { Text("Got it") } }
+            confirmButton = { DialogButton(onClick = { showEnergyInfo = false }) { Text("Got it") } }
         )
     }
 
-    ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Bio Engine & Macros", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton(onClick = { isEditingBio = !isEditingBio }) { Icon(if (isEditingBio) Icons.Default.Close else Icons.Default.Edit, contentDescription = "Toggle Edit") }
+    HomeCard(title = "Body & Goals", action = { HomeCardAction("Edit") { showEdit = true } }) {
+        Spacer(Modifier.height(8.dp))
+        // Phase progress by logical days, so it moves with the day rollover and never passes the end
+        val startDay = Instant.ofEpochMilli(phaseStart).atZone(ZoneId.systemDefault()).toLocalDate()
+        val days = ChronoUnit.DAYS.between(startDay, LocalDate.parse(todayId)).coerceAtLeast(0)
+        val totalDays = (phaseWeeks * 7L).coerceAtLeast(1)
+        val finished = days >= totalDays
+        Row(Modifier.fillMaxWidth()) {
+            Text(goal, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            Text(
+                if (finished) "Phase complete" else "Week ${(days / 7 + 1).coerceAtMost(phaseWeeks.toLong())} of $phaseWeeks",
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        GaplessProgressBar(progress = (days.toFloat() / totalDays).coerceIn(0f, 1f), color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().height(6.dp))
+        if (finished) Text("Set a new phase length or goal in Edit to start the next one.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+
+        Spacer(Modifier.height(16.dp))
+        if (!profileSet) {
+            Text(
+                "Add your height, weight and age so the targets below fit you.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = { showEdit = true }, contentPadding = PaddingValues(0.dp)) { Text("Set up my profile") }
+        } else
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("${weight.formatWeight()} kg · $height cm · $age yrs", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            if (height > 0) {
+                val bmi = weight / ((height / 100f) * (height / 100f))
+                val (label, color) = when {
+                    bmi < 18.5f -> "Underweight" to MaterialTheme.colorScheme.tertiary
+                    bmi < 25f -> "Healthy" to MaterialTheme.colorScheme.primary
+                    bmi < 30f -> "Overweight" to MacroColors.carbs
+                    else -> "Obese" to MaterialTheme.colorScheme.error
+                }
+                Surface(color = color.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp)) {
+                    Text("BMI ${String.format(Locale.US, "%.1f", bmi)} · $label", color = color, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                }
             }
+        }
 
-            AnimatedContent(targetState = isEditingBio, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "BioEditTransition") { editing ->
-                if (editing) {
-                    var editWeight by rememberSaveable { mutableStateOf(weight.formatWeight()) }
-                    var editHeight by rememberSaveable { mutableStateOf(height.toString()) }
-                    var editAge by rememberSaveable { mutableStateOf(age.toString()) }
-                    var editGender by remember { mutableStateOf(gender) }
-                    var editActivity by remember { mutableStateOf(activity) }
-                    var editGoal by remember { mutableStateOf(goal) }
-                    var editBodyFat by remember { mutableStateOf(if (bodyFat > 0f) bodyFat.toString() else "") }
-                    var editDietType by remember { mutableStateOf(dietType) }
-                    var editPhaseWeeks by rememberSaveable { mutableStateOf(phaseWeeks.toString()) }
-                    var editCycling by remember { mutableStateOf(isCycling) }
-
-                    var activityExpanded by rememberSaveable { mutableStateOf(false) }
-
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = editWeight, onValueChange = { editWeight = it }, label = { Text("Weight (kg)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = editHeight, onValueChange = { editHeight = it }, label = { Text("Height (cm)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = editAge, onValueChange = { editAge = it }, label = { Text("Age") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(value = editBodyFat, onValueChange = { editBodyFat = it }, label = { Text("Body Fat % (Opt)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = editPhaseWeeks, onValueChange = { editPhaseWeeks = it }, label = { Text("Phase Length (Wks)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text("Gender", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
-                        SegmentedControl(options = listOf("Male", "Female"), selectedOption = editGender, onOptionSelected = { editGender = it })
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        ExposedDropdownMenuBox(expanded = activityExpanded, onExpandedChange = { activityExpanded = it }) {
-                            // --- FIX: Explicitly typed menu anchor ---
-                            OutlinedTextField(value = editActivity, onValueChange = {}, readOnly = true, label = { Text("Activity Level") }, modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, true).fillMaxWidth(), trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = activityExpanded) })
-                            ExposedDropdownMenu(expanded = activityExpanded, onDismissRequest = { activityExpanded = false }) {
-                                listOf("Sedentary", "Light", "Moderate", "Active", "Very Active").forEach { opt -> DropdownMenuItem(text = { Text(opt) }, onClick = { editActivity = opt; activityExpanded = false }) }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text("Fitness Goal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
-                        SegmentedControl(options = listOf("Lose Weight", "Maintain", "Build Muscle"), selectedOption = editGoal, onOptionSelected = { editGoal = it })
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text("Diet Split", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
-                        SegmentedControl(options = listOf("Balanced", "High Protein", "Low Carb", "Keto"), selectedOption = editDietType, onOptionSelected = { editDietType = it })
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Column {
-                                Text("Calorie Cycling", fontWeight = FontWeight.Bold)
-                                Text("Split macros for Train vs. Rest days", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(checked = editCycling, onCheckedChange = { editCycling = it })
-                        }
-
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Button(onClick = {
-                            viewModel.saveBioMetrics(editWeight.toFloatOrNull() ?: 70f, editHeight.toIntOrNull() ?: 175, editAge.toIntOrNull() ?: 21, editGender, editActivity, editGoal, editBodyFat.toFloatOrNull() ?: 0f, editDietType, editPhaseWeeks.toIntOrNull() ?: 12, editCycling)
-                            isEditingBio = false
-                        }, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 14.dp), shape = RoundedCornerShape(12.dp)) { Text("Calculate & Save Targets", fontWeight = FontWeight.Bold) }
-                    }
-                } else {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-
-                        // Phase Tracking
-                        val daysElapsed = ((System.currentTimeMillis() - phaseStart) / (1000 * 60 * 60 * 24)).toInt()
-                        val currentWeek = (daysElapsed / 7) + 1
-                        val phaseProgress = if (phaseWeeks > 0) (daysElapsed.toFloat() / (phaseWeeks * 7).toFloat()).coerceIn(0f, 1f) else 0f
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Phase Progress", style = MaterialTheme.typography.labelMedium)
-                            Text("Week $currentWeek of $phaseWeeks", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        GaplessProgressBar(progress = phaseProgress, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().height(6.dp))
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Base Stats
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("${weight.formatWeight()} kg | $height cm | $age yrs", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-
-                            val heightM = height / 100f
-                            val bmi = if (heightM > 0) weight / (heightM * heightM) else 0f
-                            val bmiFormatted = String.format(Locale.US, "%.1f", bmi)
-                            val (bmiLabel, bmiColor) = when { bmi < 18.5 -> "Underweight" to Color(0xFF2196F3); bmi < 25 -> "Normal" to Color(0xFF4CAF50); bmi < 30 -> "Overweight" to Color(0xFFFF9800); else -> "Obese" to Color(0xFFF44336) }
-
-                            Surface(color = bmiColor.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp)) {
-                                Text("BMI $bmiFormatted ($bmiLabel)", color = bmiColor, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Macros & Calorie Cycling
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Daily Targets", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            if (isCycling) {
-                                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
-                                    Row {
-                                        Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(if(viewCyclingTab=="Train") MaterialTheme.colorScheme.primary else Color.Transparent).clickable{ viewCyclingTab="Train" }.padding(horizontal=12.dp, vertical=4.dp)) { Text("Train", color = if(viewCyclingTab=="Train") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, style=MaterialTheme.typography.labelSmall) }
-                                        Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(if(viewCyclingTab=="Rest") MaterialTheme.colorScheme.primary else Color.Transparent).clickable{ viewCyclingTab="Rest" }.padding(horizontal=12.dp, vertical=4.dp)) { Text("Rest", color = if(viewCyclingTab=="Rest") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, style=MaterialTheme.typography.labelSmall) }
-                                    }
-                                }
-                            } else {
-                                Text(goal, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Cycling Math Adjustments
-                        val displayCals = if(isCycling && viewCyclingTab=="Train") (targetCalories * 1.1f).toInt() else if(isCycling) (targetCalories * 0.9f).toInt() else targetCalories
-                        val displayCarbs = if(isCycling && viewCyclingTab=="Train") (targetCarbs * 1.2f).toInt() else if(isCycling) (targetCarbs * 0.8f).toInt() else targetCarbs
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            MacroBadge(emoji = "🔥", amount = "$displayCals", label = "kcal")
-                            MacroBadge(emoji = "🥩", amount = "${targetProtein}g", label = "Pro")
-                            MacroBadge(emoji = "🍞", amount = "${displayCarbs}g", label = "Carb")
-                            MacroBadge(emoji = "🥑", amount = "${targetFats}g", label = "Fat")
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Energy Stats Footer
-                        val bmr = if (bodyFat > 0f) {
-                            370f + (21.6f * (weight * (1f - (bodyFat / 100f))))
-                        } else if (gender == "Male") {
-                            (10f * weight) + (6.25f * height) - (5f * age) + 5f
-                        } else {
-                            (10f * weight) + (6.25f * height) - (5f * age) - 161f
-                        }
-                        val multiplier = when (activity) { "Sedentary" -> 1.2f; "Light" -> 1.375f; "Moderate" -> 1.55f; "Active" -> 1.725f; "Very Active" -> 1.9f; else -> 1.2f }
-                        val tdee = (bmr * multiplier).toInt()
-
-                        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { showEnergyInfoDialog = true }.padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Info, contentDescription = "Info", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Resting BMR: ${bmr.toInt()} kcal   •   Active TDEE: $tdee kcal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-
-                        // Daily Weight Logger
-                        var showWeightLogDialog by rememberSaveable { mutableStateOf(false) }
-
-                        if (showWeightLogDialog) {
-                            var sliderWeight by remember { mutableFloatStateOf(if ((todayRecord?.weightLogKg ?: 0f) > 0f) todayRecord!!.weightLogKg else weight) }
-
-                            val listState = rememberLazyListState(initialFirstVisibleItemIndex = (sliderWeight.toInt() - 20).coerceAtLeast(0))
-
-                            AlertDialog(
-                                onDismissRequest = { showWeightLogDialog = false },
-                                title = { Text("Log Today's Weight", fontWeight = FontWeight.Bold) },
-                                text = {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                                        Text(
-                                            text = "${String.format(Locale.US, "%.1f", sliderWeight)} kg",
-                                            style = MaterialTheme.typography.displayMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-
-                                        LazyRow(
-                                            state = listState,
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                            contentPadding = PaddingValues(horizontal = 60.dp)
-                                        ) {
-                                            val minWeight = 20
-                                            val maxWeight = 250
-                                            items(maxWeight - minWeight + 1, key = { it }) { index -> // --- FIX: Added key ---
-                                                val itemWeight = minWeight + index
-                                                val isSelected = itemWeight == sliderWeight.toInt()
-
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .clickable {
-                                                            val decimal = sliderWeight - sliderWeight.toInt()
-                                                            sliderWeight = itemWeight.toFloat() + decimal
-                                                        }
-                                                        .padding(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = itemWeight.toString(),
-                                                        style = if (isSelected) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
-                                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                                    )
-                                                    Spacer(modifier = Modifier.height(4.dp))
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(6.dp)
-                                                            .clip(CircleShape)
-                                                            .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceEvenly,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            OutlinedButton(onClick = { sliderWeight = (sliderWeight - 1f).coerceAtLeast(20f) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("-1") }
-                                            OutlinedButton(onClick = { sliderWeight = (sliderWeight - 0.1f).coerceAtLeast(20f) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("-.1") }
-                                            OutlinedButton(onClick = { sliderWeight += 0.1f }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("+.1") }
-                                            OutlinedButton(onClick = { sliderWeight += 1f }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)) { Text("+1") }
-                                        }
-                                    }
-                                },
-                                confirmButton = {
-                                    Button(onClick = {
-                                        val finalWeight = String.format(Locale.US, "%.1f", sliderWeight).toFloat()
-                                        viewModel.logDailyWeight(finalWeight)
-                                        showWeightLogDialog = false
-                                    }) { Text("Save Log") }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { showWeightLogDialog = false }) { Text("Cancel") }
-                                }
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        val loggedWeight = todayRecord?.weightLogKg ?: 0f
-                        val isWeightLoggedToday = loggedWeight > 0f
-
-                        if (isWeightLoggedToday) {
-                            val weightDiff = loggedWeight - weight
-                            val diffText = when {
-                                weightDiff < 0f -> "⬇ ${String.format(Locale.US, "%.1f", -weightDiff)} kg"
-                                weightDiff > 0f -> "⬆ ${String.format(Locale.US, "%.1f", weightDiff)} kg"
-                                else -> "⚖️ No change"
-                            }
-
-                            val diffColor = when {
-                                weightDiff < 0f -> if (goal == "Lose Weight") Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
-                                weightDiff > 0f -> if (goal == "Build Muscle") Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
-                                else -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-                            }
-
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                onClick = { showWeightLogDialog = true }
-                            ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Outlined.Scale, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Today: ${loggedWeight.formatWeight()} kg", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.deleteDailyWeight() },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(Icons.Default.Close, contentDescription = "Delete Weight", tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(8.dp))
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = 0.4f), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Change from base weight:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                        Text(diffText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = diffColor)
-                                    }
-                                }
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = { showWeightLogDialog = true },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Outlined.Scale, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Log Weight Today", color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Daily targets", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (isCycling) {
+                SingleChoiceSegmentedButtonRow {
+                    listOf("Train", "Rest").forEachIndexed { i, t ->
+                        SegmentedButton(
+                            selected = cyclingTab == t, onClick = { cyclingTab = t }, shape = SegmentedButtonDefaults.itemShape(i, 2),
+                            colors = SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.primary, activeContentColor = MaterialTheme.colorScheme.onPrimary),
+                            icon = {}
+                        ) { Text("$t day") }
                     }
                 }
             }
         }
+        // Cycling moves 10 % of calories between days through carbs only, so the macros still add up
+        val shift = if (isCycling) (targetCalories * 0.1f).roundToInt() * (if (cyclingTab == "Train") 1 else -1) else 0
+        val cals = targetCalories + shift
+        val carbs = (targetCarbs + shift / 4).coerceAtLeast(0)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            MacroBadge("🔥", "$cals", "kcal")
+            MacroBadge("🥩", "${targetProtein}g", "Protein")
+            MacroBadge("🍞", "${carbs}g", "Carbs")
+            MacroBadge("🥑", "${targetFats}g", "Fats")
+        }
+
+        val bmr = when {
+            bodyFat > 0f -> 370f + 21.6f * (weight * (1f - bodyFat / 100f))
+            gender == "Male" -> 10f * weight + 6.25f * height - 5f * age + 5f
+            else -> 10f * weight + 6.25f * height - 5f * age - 161f
+        }
+        val factor = when (activity) { "Sedentary" -> 1.2f; "Light" -> 1.375f; "Moderate" -> 1.55f; "Active" -> 1.725f; "Very Active" -> 1.9f; else -> 1.2f }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Explain") { showEnergyInfo = true }.heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(6.dp))
+            Text("Resting ${bmr.roundToInt()} kcal · whole day ${(bmr * factor).roundToInt()} kcal", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Spacer(Modifier.height(8.dp))
+        if (loggedWeight > 0f) {
+            val base = phaseStartWeight.takeIf { it > 0f }
+            Surface(onClick = { showWeight = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Scale, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Today ${loggedWeight.formatWeight()} kg", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                        if (base != null) {
+                            val diff = loggedWeight - base
+                            val good = (diff < 0f && goal == "Lose Weight") || (diff > 0f && goal == "Build Muscle") || (abs(diff) < 0.05f)
+                            Text(
+                                when {
+                                    abs(diff) < 0.05f -> "Same as at the start of this phase"
+                                    diff < 0f -> "${String.format(Locale.US, "%.1f", -diff)} kg down since the phase started"
+                                    else -> "${String.format(Locale.US, "%.1f", diff)} kg up since the phase started"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (good) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    IconButton(onClick = {
+                        val day = com.example.loom.util.DateUtils.getTodayDateId()
+                        viewModel.deleteDailyWeight()
+                        messenger.show("Removed today's weight") { viewModel.restoreDailyWeight(loggedWeight, day) }
+                    }) { Icon(Icons.Default.Close, contentDescription = "Remove today's weight", tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+                }
+            }
+        } else {
+            OutlinedButton(onClick = { showWeight = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Outlined.Scale, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Log today's weight")
+            }
+        }
     }
+}
+
+@Composable
+private fun WeightDialog(initial: Float, onSave: (Float) -> Unit, onDismiss: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf(String.format(Locale.US, "%.1f", initial)) }
+    val value = NumberInput.positive(text)?.takeIf { it in 30f..300f }
+    fun step(by: Float) { val base = value ?: initial; text = String.format(Locale.US, "%.1f", (base + by).coerceIn(30f, 300f)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { DialogTitle("Today's weight") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it }, suffix = { Text("kg") }, singleLine = true, shape = LoomFieldShape,
+                    textStyle = MaterialTheme.typography.headlineSmall,
+                    isError = value == null, supportingText = if (value == null) { { Text("Between 30 and 300 kg") } } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(-1f, -0.1f, 0.1f, 1f).forEach { by ->
+                        FilledTonalButton(onClick = { step(by) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp), shape = RoundedCornerShape(12.dp)) {
+                            Text((if (by > 0) "+" else "−") + abs(by).formatWeight())
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { DialogActions(onCancel = onDismiss) { DialogButton(onClick = { value?.let { onSave((it * 10).roundToInt() / 10f) } }, enabled = value != null) { Text("Save") } } }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BioEditDialog(viewModel: HealthViewModel, onDismiss: () -> Unit) {
+    val weight by viewModel.weight.collectAsStateWithLifecycle()
+    val height by viewModel.height.collectAsStateWithLifecycle()
+    val age by viewModel.age.collectAsStateWithLifecycle()
+    var editWeight by rememberSaveable { mutableStateOf(ProfileInput.format(weight)) }
+    var editHeight by rememberSaveable { mutableStateOf(height.toString()) }
+    var editAge by rememberSaveable { mutableStateOf(age.toString()) }
+    var gender by rememberSaveable { mutableStateOf(viewModel.gender.value) }
+    var activity by rememberSaveable { mutableStateOf(viewModel.activity.value) }
+    var goal by rememberSaveable { mutableStateOf(viewModel.goal.value) }
+    var bodyFat by rememberSaveable { mutableStateOf(viewModel.bodyFat.value.takeIf { it > 0f }?.formatWeight() ?: "") }
+    var diet by rememberSaveable { mutableStateOf(viewModel.dietType.value) }
+    var weeks by rememberSaveable { mutableStateOf(viewModel.phaseWeeks.value.toString()) }
+    var cycling by rememberSaveable { mutableStateOf(viewModel.calorieCycling.value) }
+    var activityMenu by remember { mutableStateOf(false) }
+
+    val checked = ProfileInput.check(editAge, editHeight, editWeight)
+    val fat = if (bodyFat.isBlank()) 0f else NumberInput.positive(bodyFat)?.takeIf { it in 3f..60f }
+    val phase = NumberInput.whole(weeks, 1, 52)
+    val valid = checked.valid && fat != null && phase != null
+    val phaseRestarts = phase != null && (phase != viewModel.phaseWeeks.value || goal != viewModel.goal.value)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { DialogTitle("Body & goals") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(editWeight, { editWeight = it }, label = { Text("Weight") }, suffix = { Text("kg") }, isError = checked.weightError != null, singleLine = true, shape = LoomFieldShape, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                    OutlinedTextField(editHeight, { editHeight = it }, label = { Text("Height") }, suffix = { Text("cm") }, isError = checked.heightError != null, singleLine = true, shape = LoomFieldShape, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(editAge, { editAge = it }, label = { Text("Age") }, isError = checked.ageError != null, singleLine = true, shape = LoomFieldShape, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                }
+                listOfNotNull(checked.weightError, checked.heightError, checked.ageError).firstOrNull()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(bodyFat, { bodyFat = it }, label = { Text("Body fat (optional)") }, suffix = { Text("%") }, isError = fat == null, singleLine = true, shape = LoomFieldShape, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                    OutlinedTextField(weeks, { weeks = it }, label = { Text("Phase length") }, suffix = { Text("weeks") }, isError = phase == null, singleLine = true, shape = LoomFieldShape, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                }
+                Text("Sex", style = MaterialTheme.typography.labelMedium)
+                SegmentedControl(listOf("Male", "Female"), gender) { gender = it }
+                Box {
+                    OutlinedButton(onClick = { activityMenu = true }, shape = LoomFieldShape, modifier = Modifier.fillMaxWidth()) { Text("Activity: $activity", modifier = Modifier.weight(1f)) }
+                    DropdownMenu(expanded = activityMenu, onDismissRequest = { activityMenu = false }) {
+                        ACTIVITIES.forEach { a -> DropdownMenuItem(text = { Text(a) }, onClick = { activity = a; activityMenu = false }) }
+                    }
+                }
+                Text("Goal", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { GOALS.forEach { g -> FilterChip(goal == g, { goal = g }, label = { Text(g) }, colors = loomChipColors()) } }
+                Text("Diet split", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { DIETS.forEach { d -> FilterChip(diet == d, { diet = d }, label = { Text(d) }, colors = loomChipColors()) } }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(value = cycling, role = Role.Switch, onValueChange = { cycling = it }).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Calorie cycling")
+                        Text("More carbs on training days, fewer on rest days", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = cycling, onCheckedChange = null)
+                }
+                if (phaseRestarts) Text("Saving starts a new phase from today.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+        },
+        confirmButton = {
+            DialogActions(onCancel = onDismiss) {
+                DialogButton(onClick = {
+                    viewModel.saveBioMetrics(checked.weight ?: return@DialogButton, checked.height ?: return@DialogButton, checked.age ?: return@DialogButton, gender, activity, goal, fat ?: 0f, diet, phase ?: return@DialogButton, cycling)
+                    onDismiss()
+                }, enabled = valid) { Text("Save") }
+            }
+        }
+    )
 }

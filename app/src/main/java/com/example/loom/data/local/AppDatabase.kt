@@ -29,16 +29,22 @@ import com.example.loom.data.local.entity.SandboxBlockEntity
         SkincareProduct::class, SkincareRoutine::class,
         FoodItem::class,
         com.example.loom.data.local.entity.FoodItemFts::class,
+        com.example.loom.data.local.entity.Habit::class,
+        com.example.loom.data.local.entity.HabitCheck::class,
+        com.example.loom.data.local.entity.FastingSession::class,
+        com.example.loom.data.local.entity.Birthday::class,
         NotionSpaceEntity::class,
         SandboxBlockEntity::class
     ],
-    version = 34,
+    version = 40,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract val trackerDao: TrackerDao
     abstract val sandboxDao: SandboxDao
+    abstract val habitDao: com.example.loom.data.local.dao.HabitDao
+    abstract val birthdayDao: com.example.loom.data.local.dao.BirthdayDao
 
     companion object {
         // Existing Migrations
@@ -285,6 +291,59 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // v35: daily habits and their per-day checks
+        private val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `habits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `emoji` TEXT NOT NULL, `area` TEXT NOT NULL, `timeOfDay` TEXT NOT NULL, `daysOfWeek` TEXT NOT NULL, `orderIndex` INTEGER NOT NULL, `archived` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_habits_archived` ON `habits` (`archived`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `habit_checks` (`habitId` INTEGER NOT NULL, `dateId` TEXT NOT NULL, PRIMARY KEY(`habitId`, `dateId`), FOREIGN KEY(`habitId`) REFERENCES `habits`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_habit_checks_dateId` ON `habit_checks` (`dateId`)")
+            }
+        }
+
+        private val MIGRATION_35_36 = object : Migration(35, 36) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `exercises` ADD COLUMN `setLogJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `exercises` ADD COLUMN `sessionId` TEXT")
+                db.execSQL("ALTER TABLE `daily_records` ADD COLUMN `waterGoalMl` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `fasting_sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startMillis` INTEGER NOT NULL, `endMillis` INTEGER NOT NULL, `goalHours` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fasting_sessions_endMillis` ON `fasting_sessions` (`endMillis`)")
+            }
+        }
+
+        private val MIGRATION_36_37 = object : Migration(36, 37) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `exercise_templates` ADD COLUMN `category` TEXT NOT NULL DEFAULT ''")
+                // The exercises Loom ships with get their body part right away
+                com.example.loom.data.local.entity.ExerciseCategory.BUILT_IN.forEach { (name, category) ->
+                    db.execSQL("UPDATE `exercise_templates` SET `category` = ? WHERE `name` = ? COLLATE NOCASE", arrayOf<Any>(category, name))
+                }
+            }
+        }
+
+        private val MIGRATION_37_38 = object : Migration(37, 38) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `birthdays` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `calendar` TEXT NOT NULL, `month` INTEGER NOT NULL, `day` INTEGER NOT NULL, `year` INTEGER, `note` TEXT NOT NULL, `remindDaysBefore` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+            }
+        }
+
+        private val MIGRATION_38_39 = object : Migration(38, 39) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `diary_notes` ADD COLUMN `dateId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `diary_notes` ADD COLUMN `mood` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `diary_notes` ADD COLUMN `feelingsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_diary_notes_dateId` ON `diary_notes` (`dateId`)")
+            }
+        }
+
+        private val MIGRATION_39_40 = object : Migration(39, 40) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `notion_spaces` ADD COLUMN `deletedAt` INTEGER NOT NULL DEFAULT 0")
+                // Spaces already in the trash count from now, so nothing is removed right after updating
+                db.execSQL("UPDATE `notion_spaces` SET `deletedAt` = " + System.currentTimeMillis() + " WHERE `isDeleted` = 1")
+            }
+        }
+
         private val FOOD_FTS_TRIGGERS = listOf(
             "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_food_items_fts_BEFORE_UPDATE BEFORE UPDATE ON `food_items` BEGIN DELETE FROM `food_items_fts` WHERE `docid`=OLD.`rowid`; END",
             "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_food_items_fts_BEFORE_DELETE BEFORE DELETE ON `food_items` BEGIN DELETE FROM `food_items_fts` WHERE `docid`=OLD.`rowid`; END",
@@ -339,7 +398,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27,
             MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31,
-            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34
+            MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40
         )
     }
 }

@@ -25,6 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -63,7 +66,9 @@ import androidx.core.graphics.toColorInt // --- FIX: Fast string parsing ---
 import com.example.loom.data.models.BlockType
 import com.example.loom.data.models.SandboxBlock
 import com.example.loom.data.models.SandboxSpace
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.InputStreamReader
 import java.util.UUID
 
@@ -77,7 +82,11 @@ fun NotionCanvasScreen(
     onNavigateToSpace: (String) -> Unit,
     onCreateLinkedSpace: () -> String,
     onSave: (SandboxSpace) -> Unit,
-    backlinks: List<SandboxSpace> = emptyList()
+    backlinks: List<SandboxSpace> = emptyList(),
+    canLock: Boolean = true,
+    onTogglePin: () -> Unit = {},
+    onDuplicatePage: () -> Unit = {},
+    onTrashPage: () -> Unit = {}
 ) {
     var title by remember { mutableStateOf(space.title) }
     var spaceIcon by remember { mutableStateOf(space.icon) }
@@ -127,14 +136,30 @@ fun NotionCanvasScreen(
     var showPasteMarkdownDialog by remember { mutableStateOf(false) }
     var pastedMarkdownText by remember { mutableStateOf("") }
 
+    val snackbarHostState = remember { SnackbarHostState() }
+    // Markdown waiting for "Replace this page?"
+    var pendingImport by remember { mutableStateOf<List<SandboxBlock>?>(null) }
+    fun replacePage(imported: List<SandboxBlock>) {
+        val previous = blocks.toList()
+        blocks.clear()
+        blocks.addAll(prepareBlocksForUI(imported.ifEmpty { listOf(SandboxBlock(content = ZWSP)) }))
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            if (snackbarHostState.showSnackbar("Page replaced", actionLabel = "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                blocks.clear()
+                blocks.addAll(previous)
+            }
+        }
+    }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
             try {
                 val text = context.contentResolver.openInputStream(it)?.use { stream -> InputStreamReader(stream).readText() } ?: return@let
-                val importedBlocks = parseMarkdownToBlocks(text)
-                blocks.clear()
-                blocks.addAll(importedBlocks)
-            } catch(_: Exception){} // --- FIX: Unused e ---
+                pendingImport = parseMarkdownToBlocks(text)
+            } catch (e: Exception) {
+                android.util.Log.e("Spaces", "Markdown import failed", e)
+                scope.launch { snackbarHostState.showSnackbar("Couldn't read that file") }
+            }
         }
     }
 
@@ -143,12 +168,13 @@ fun NotionCanvasScreen(
     val latestSpace by rememberUpdatedState(space)
     LaunchedEffect(currentSpaceId) {
         snapshotFlow { listOf(title, spaceIcon, bannerUrl, isPrivate) to blocks.toList() }
-            .collect { (_, currentBlocks) ->
+            .collect { (header, currentBlocks) ->
                 val saved = latestSpace
                 if (saved.id != currentSpaceId) return@collect
-                val cleaned = cleanBlocksForDB(currentBlocks)
-                if (title != saved.title || spaceIcon != saved.icon || bannerUrl != saved.bannerUrl || isPrivate != saved.isPrivate || cleaned != saved.blocks) {
-                    onSave(saved.copy(title = title, icon = spaceIcon, bannerUrl = bannerUrl, isPrivate = isPrivate, updatedAt = System.currentTimeMillis(), blocks = cleaned))
+                val cleaned = withContext(Dispatchers.Default) { cleanBlocksForDB(currentBlocks).takeIf { it != saved.blocks } }
+                val (t, i, b, p) = header
+                if (t != saved.title || i != saved.icon || b != saved.bannerUrl || p != saved.isPrivate || cleaned != null) {
+                    onSave(saved.copy(title = t as String, icon = i as String, bannerUrl = b as String, isPrivate = p as Boolean, updatedAt = System.currentTimeMillis(), blocks = cleaned ?: saved.blocks))
                 }
             }
     }
@@ -271,10 +297,19 @@ fun NotionCanvasScreen(
                             }
 
                             DropdownMenu(expanded = showSpaceMenu, onDismissRequest = { showSpaceMenu = false }) {
+                                // Locking needs an App PIN or fingerprint, or the space could never be opened again
                                 DropdownMenuItem(
-                                    text = { Text(if (isPrivate) "Unlock Space" else "Lock Space") },
+                                    text = {
+                                        Column {
+                                            Text(if (isPrivate) "Unlock Space" else "Lock Space")
+                                            if (!isPrivate && !canLock) Text("Set up a PIN in Settings first", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    },
                                     leadingIcon = { Icon(if (isPrivate) Icons.Default.LockOpen else Icons.Default.Lock, null) },
+                                    enabled = isPrivate || canLock,
                                     onClick = {
+                                        // This page is open, so it counts as unlocked for the session
+                                        if (!isPrivate) com.example.loom.util.SecurityManager.unlockedSpaceIds.add(space.id)
                                         isPrivate = !isPrivate
                                         showSpaceMenu = false
                                     }
@@ -319,6 +354,34 @@ fun NotionCanvasScreen(
                                         showSpaceMenu = false
                                     }
                                 )
+                                // Page actions
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(if (space.isPinned) "Unpin Space" else "Pin Space") },
+                                    leadingIcon = { Icon(Icons.Default.PushPin, null) },
+                                    onClick = { showSpaceMenu = false; onTogglePin() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Duplicate Space") },
+                                    leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                    onClick = { showSpaceMenu = false; onDuplicatePage() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = { showSpaceMenu = false; onTrashPage() }
+                                )
+                                HorizontalDivider()
+                                // Word count and when it was last changed
+                                val words = remember(showSpaceMenu) { countWords(blocks.toList()) }
+                                Text(
+                                    "$words words · edited ${com.example.loom.ui.home.components.formatClock(space.updatedAt).let { t ->
+                                        if (java.time.Instant.ofEpochMilli(space.updatedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate() == java.time.LocalDate.now()) t
+                                        else java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(space.updatedAt))
+                                    }}",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
                             }
                         }
                     }
@@ -339,7 +402,7 @@ fun NotionCanvasScreen(
                         .border(4.dp, MaterialTheme.colorScheme.background, RoundedCornerShape(24.dp))
                         .shadow(if (bannerUrl.isNotEmpty()) 8.dp else 0.dp, RoundedCornerShape(24.dp), spotColor = Color.Black.copy(alpha = 0.1f))
                         .clip(RoundedCornerShape(24.dp))
-                        .clickable { showIconPicker = true },
+                        .clickable(onClickLabel = "Change icon") { showIconPicker = true },
                     contentAlignment = Alignment.Center
                 ) {
                     AnimatedContent(targetState = isCustomIcon, label = "IconTransition") { custom ->
@@ -372,8 +435,20 @@ fun NotionCanvasScreen(
 
                 BasicTextField(
                     value = title,
-                    onValueChange = { title = it },
-                    textStyle = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground, fontSize = 42.sp, letterSpacing = (-1).sp),
+                    onValueChange = { value ->
+                        if (value.contains('\n')) {
+                            title = value.replace("\n", "")
+                            val first = blocks.firstOrNull()
+                            if (first != null && first.type in listOf(BlockType.TEXT, BlockType.HEADING, BlockType.HEADING_2, BlockType.HEADING_3, BlockType.HEADING_4, BlockType.BULLET, BlockType.NUMBER, BlockType.TODO, BlockType.QUOTE, BlockType.CALLOUT, BlockType.TOGGLE)) {
+                                focusedBlockId = first.id
+                            } else {
+                                val newId = UUID.randomUUID().toString()
+                                blocks.add(0, SandboxBlock(id = newId, type = BlockType.TEXT, content = ZWSP))
+                                focusedBlockId = newId
+                            }
+                        } else title = value
+                    },
+                    textStyle = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground, fontSize = 42.sp, letterSpacing = (-1).sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     decorationBox = { innerTextField ->
                         Box {
@@ -471,8 +546,10 @@ fun NotionCanvasScreen(
                                                 blocks.removeAt(safeIndex)
                                                 focusedBlockId = prevId
                                                 try { focusRequesters[prevId]?.requestFocus() } catch(_:Exception){} // --- FIX ---
-                                            } else {
-                                                blocks.removeAt(safeIndex - 1)
+                                            } else if (remainder.isEmpty()) {
+                                                blocks.removeAt(safeIndex)
+                                                focusedBlockId = null
+                                                focusManager.clearFocus()
                                             }
                                         } else if (safeIndex == 0 && blocks.size == 1) {
                                             blocks[0] = blocks[0].copy(type = BlockType.TEXT, content = "\u200B" + remainder)
@@ -516,6 +593,23 @@ fun NotionCanvasScreen(
                 }
             )
         }
+
+        Box(modifier = Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding()) {
+            com.example.loom.ui.home.components.LoomSnackbarHost(snackbarHostState)
+        }
+    }
+
+    pendingImport?.let { imported ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { com.example.loom.ui.home.components.DialogTitle("Replace this page?") },
+            text = { Text("The ${imported.size} imported blocks replace everything on this page. You can undo it right after.") },
+            confirmButton = {
+                com.example.loom.ui.home.components.DialogActions(onCancel = { pendingImport = null }) {
+                    com.example.loom.ui.home.components.DialogButton(onClick = { pendingImport = null; replacePage(imported) }) { Text("Replace") }
+                }
+            }
+        )
     }
 
     if (showPasteMarkdownDialog) {
@@ -533,9 +627,7 @@ fun NotionCanvasScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (pastedMarkdownText.isNotBlank()) {
-                        val importedBlocks = parseMarkdownToBlocks(pastedMarkdownText)
-                        blocks.clear()
-                        blocks.addAll(importedBlocks)
+                        pendingImport = parseMarkdownToBlocks(pastedMarkdownText)
                     }
                     pastedMarkdownText = ""
                     showPasteMarkdownDialog = false
@@ -567,9 +659,11 @@ fun NotionCanvasScreen(
             confirmButton = {
                 Button(onClick = {
                     if (templateNameInput.isNotBlank()) {
-                        com.example.loom.util.TemplateManager.saveCustomTemplate(context, templateNameInput, spaceIcon, blocks)
+                        com.example.loom.util.TemplateManager.saveCustomTemplate(context, templateNameInput.trim(), spaceIcon, cleanBlocksForDB(blocks.toList()))
+                        val saved = templateNameInput.trim()
                         showSaveTemplateDialog = false
                         templateNameInput = ""
+                        scope.launch { snackbarHostState.showSnackbar("Layout \"$saved\" saved") }
                     }
                 }) { Text("Save Template") }
             },
@@ -840,6 +934,7 @@ fun SpaceIconPicker(
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = selectedIconName.isNotBlank(),
                     onClick = {
                         val hexColor = String.format("#%06X", (0xFFFFFF and selectedColor.toArgb()))
                         onIconSelected("$selectedIconName|$hexColor")
@@ -856,4 +951,10 @@ fun SpaceIconPicker(
 private fun topLevelIndexOf(blocks: List<SandboxBlock>, id: String): Int {
     fun contains(block: SandboxBlock): Boolean = block.id == id || block.children.any { contains(it) }
     return blocks.indexOfFirst { contains(it) }
+}
+
+
+/** Words in the page's text (nested blocks included), for the page menu. */
+private fun countWords(blocks: List<SandboxBlock>): Int = blocks.sumOf { b ->
+    b.content.replace(ZWSP, " ").split(Regex("\\s+")).count { it.isNotBlank() } + countWords(b.children)
 }

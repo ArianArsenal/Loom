@@ -37,6 +37,36 @@ class MainActivity : FragmentActivity() {
     // 1. Properly delegate ViewModel at the Activity level to handle background Intents
     private val viewModel: HomeViewModel by viewModels()
 
+    // App lock: shown on top of everything until the PIN or fingerprint unlocks it
+    private val locked = mutableStateOf(false)
+
+    override fun onStart() {
+        super.onStart()
+        checkLock()
+    }
+
+    private fun checkLock() {
+        val awayLong = lastStoppedAt > 0 && android.os.SystemClock.elapsedRealtime() - lastStoppedAt > LOCK_AFTER_MS
+        if (com.example.loom.util.SecurityManager.isAppLockEnabled(this) && (!unlockedThisProcess || awayLong)) locked.value = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Rotation also stops the activity; that mustn't count as leaving the app
+        if (!isChangingConfigurations) {
+            lastStoppedAt = android.os.SystemClock.elapsedRealtime()
+            com.example.loom.util.SecurityManager.diaryUnlocked = false
+            com.example.loom.util.SecurityManager.spacesUnlocked = false
+            com.example.loom.util.SecurityManager.unlockedSpaceIds.clear()
+        }
+    }
+
+    companion object {
+        private const val LOCK_AFTER_MS = 60_000L
+        private var unlockedThisProcess = false
+        private var lastStoppedAt = 0L
+    }
+
     private val emergencyExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             val file = File(cacheDir, "emergency_backup.json")
@@ -68,6 +98,7 @@ class MainActivity : FragmentActivity() {
             intent?.action?.let { handleShortcutIntent(it) }
         }
 
+        checkLock() // before the first frame, so nothing shows through before the lock
         val emergencyFile = File(cacheDir, "emergency_backup.json")
         val hasEmergencyBackup = emergencyFile.exists()
 
@@ -118,20 +149,30 @@ class MainActivity : FragmentActivity() {
                     // Pass ViewModel to main screen
                     LoomMainScreen(viewModel = viewModel)
 
-                    if (showEmergencyDialog) {
+                    if (locked.value) {
+                        val biometricOn by viewModel.isBiometricEnabled.collectAsStateWithLifecycle()
+                        com.example.loom.ui.settings.AppLockScreen(useBiometric = biometricOn) {
+                            unlockedThisProcess = true
+                            lastStoppedAt = 0L
+                            locked.value = false
+                        }
+                    }
+
+                    if (showEmergencyDialog && !locked.value) {
                         AlertDialog(
                             onDismissRequest = { },
-                            title = { Text("App Recovered from Crash", color = MaterialTheme.colorScheme.error, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
-                            text = { Text("Loom closed unexpectedly, but we successfully intercepted and saved your data before the crash.\n\nWould you like to export this emergency backup to your phone to keep it safe?") },
+                            title = { com.example.loom.ui.home.components.DialogTitle("App recovered from a crash") },
+                            text = { Text("Loom closed unexpectedly, but your data was saved before the crash.\n\nExport this emergency backup to your phone to keep it safe?") },
                             confirmButton = {
-                                Button(onClick = {
-                                    val dateStr = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.getDefault()).format(Date())
-                                    emergencyExportLauncher.launch("Loom_Emergency_Backup_$dateStr.json")
-                                    showEmergencyDialog = false
-                                }) { Text("Export Backup") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { emergencyFile.delete(); showEmergencyDialog = false }) { Text("Discard", color = Color.Gray) }
+                                com.example.loom.ui.home.components.DialogActions(
+                                    onCancel = { emergencyFile.delete(); showEmergencyDialog = false }
+                                ) {
+                                    com.example.loom.ui.home.components.DialogButton(onClick = {
+                                        val dateStr = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.getDefault()).format(Date())
+                                        emergencyExportLauncher.launch("Loom_Emergency_Backup_$dateStr.json")
+                                        showEmergencyDialog = false
+                                    }) { Text("Export") }
+                                }
                             }
                         )
                     }

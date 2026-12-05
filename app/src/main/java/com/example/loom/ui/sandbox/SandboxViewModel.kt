@@ -20,17 +20,25 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 
 @HiltViewModel
 class SandboxViewModel @Inject constructor(
     private val sandboxDao: SandboxDao,
-    userPreferences: UserPreferences
+    userPreferences: UserPreferences,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
 
     val isBiometricEnabled: StateFlow<Boolean> = userPreferences.biometricEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val dates: StateFlow<SpacesDates> = kotlinx.coroutines.flow.combine(userPreferences.weekStartFlow, userPreferences.calendarSystemFlow) { start, system ->
+        SpacesDates(runCatching { java.time.DayOfWeek.valueOf(start) }.getOrDefault(java.time.DayOfWeek.SUNDAY), system == "Jalali")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SpacesDates())
 
     // Decoding every block's JSON is heavy: keep it off the main thread
     val allSpaces: StateFlow<List<SandboxSpace>> = sandboxDao.getActiveSpaces()
@@ -44,22 +52,40 @@ class SandboxViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** Only this space's blocks are loaded and decoded while its page is open. */
+    /**
+     * Only this space's blocks are loaded and decoded while its page is open. An edit still waiting
+     * for its save wins over the database copy, so reopening the page (e.g. after turning the phone)
+     * never shows, and then saves over, an older version.
+     */
     fun observeSpace(spaceId: String): Flow<SandboxSpace?> = sandboxDao.observeSpace(spaceId)
-        .map { it?.toDomainModel() }
+        .map { pendingSaves[spaceId] ?: it?.toDomainModel() ?: justCreated[spaceId] }
         .flowOn(Dispatchers.Default)
 
     fun backlinks(spaceId: String): Flow<List<SandboxSpace>> = sandboxDao.getBacklinks(spaceId)
         .map { rows -> rows.map { it.toDomainModelWithoutBlocks() } }
 
     val trashedSpaces: StateFlow<List<SandboxSpace>> = sandboxDao.getTrashedSpaces()
-        .map { entities -> entities.map { it.toDomainModel() } }
+        .map { rows -> rows.map { it.toDomainModelWithoutBlocks() } }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    init {
+        // A timer whose block was deleted, trashed or undone away must not ring later
+        viewModelScope.launch(Dispatchers.IO) {
+            sandboxDao.observeRunningTimerIds().collect { ids -> com.example.loom.reminders.FocusTimer.reconcile(appContext, ids.toSet()) }
+        }
+        val cutoff = System.currentTimeMillis() - TRASH_DAYS * 24L * 60 * 60 * 1000
+        SpaceWrites.enqueue {
+            val expired = sandboxDao.expiredTrash(cutoff)
+            if (expired.isNotEmpty()) expired.chunked(500).forEach { sandboxDao.deleteSpaces(it) }
+        }
+    }
+
     // One debounce slot per space: saving space B must never discard a pending edit to space A
-    private val pendingSaves = mutableMapOf<String, SandboxSpace>()
+    private val pendingSaves = ConcurrentHashMap<String, SandboxSpace>()
     private val saveJobs = mutableMapOf<String, Job>()
+    // New spaces until their first write lands, so opening one right away doesn't look "missing"
+    private val justCreated = ConcurrentHashMap<String, SandboxSpace>()
 
     fun saveSpace(space: SandboxSpace) {
         pendingSaves[space.id] = space.copy(updatedAt = System.currentTimeMillis())
@@ -72,77 +98,100 @@ class SandboxViewModel @Inject constructor(
 
     /** Writes a brand-new space without the debounce so it exists by the time we navigate into it. */
     fun createSpace(space: SandboxSpace) {
-        enqueueWrite(space.copy(updatedAt = System.currentTimeMillis()))
+        val stamped = space.copy(updatedAt = System.currentTimeMillis())
+        justCreated[space.id] = stamped
+        SpaceWrites.enqueue { try { writeSpace(sandboxDao, stamped) } finally { justCreated.remove(space.id) } }
     }
 
-    /** Bumps "last opened" without rewriting every block of the space. */
-    fun touchSpace(spaceId: String) {
-        val now = System.currentTimeMillis()
-        writes.trySend { sandboxDao.touchSpace(spaceId, now) }
+
+    /** Pin or unpin from the hub: only the flag changes ("last edited" stays). */
+    fun setPinned(spaceId: String, pinned: Boolean) {
+        pendingSaves.computeIfPresent(spaceId) { _, p -> p.copy(isPinned = pinned) }
+        SpaceWrites.enqueue { sandboxDao.setPinned(spaceId, pinned) }
+    }
+
+    fun setTags(spaceId: String, tags: List<String>) {
+        pendingSaves.computeIfPresent(spaceId) { _, p -> p.copy(tags = tags) }
+        val json = Json.encodeToString(tags)
+        SpaceWrites.enqueue { sandboxDao.setTags(spaceId, json) }
     }
 
     private fun flushPending(spaceId: String) {
         saveJobs.remove(spaceId)?.cancel()
-        pendingSaves.remove(spaceId)?.let { enqueueWrite(it) }
+        pendingSaves.remove(spaceId)?.let { space -> SpaceWrites.enqueue { writeSpace(sandboxDao, space) } }
+    }
+
+    /** Writes every waiting edit now (the app is going to the background and may be closed). */
+    fun flushPendingSaves() {
+        pendingSaves.keys.toList().forEach { flushPending(it) }
     }
 
     override fun onCleared() {
         super.onCleared()
-        pendingSaves.keys.toList().forEach { flushPending(it) }
+        flushPendingSaves()
     }
 
-    fun moveToTrash(space: SandboxSpace) {
-        // Keep any not-yet-saved edits to this space instead of overwriting them with a stale copy
-        val latest = takePending(space)
-        enqueueWrite(latest.copy(isDeleted = true))
+    fun moveToTrash(spaceId: String) {
+        // Keep any not-yet-saved edits to this space instead of losing them
+        flushPending(spaceId)
+        val now = System.currentTimeMillis()
+        SpaceWrites.enqueue { sandboxDao.setDeleted(spaceId, true, now) }
     }
 
-    fun restoreSpace(space: SandboxSpace) {
-        val latest = takePending(space)
-        enqueueWrite(latest.copy(isDeleted = false))
-    }
-
-    private fun takePending(space: SandboxSpace): SandboxSpace {
-        saveJobs.remove(space.id)?.cancel()
-        return pendingSaves.remove(space.id) ?: space
+    fun restoreSpace(spaceId: String) {
+        SpaceWrites.enqueue { sandboxDao.setDeleted(spaceId, false, 0) }
     }
 
     fun permanentlyDeleteSpace(space: SandboxSpace) {
-        takePending(space)
-        writes.trySend {
-            sandboxDao.permanentlyDeleteSpace(NotionSpaceEntity.fromDomainModel(space))
-        }
+        saveJobs.remove(space.id)?.cancel()
+        pendingSaves.remove(space.id)
+        SpaceWrites.enqueue { sandboxDao.permanentlyDeleteSpace(NotionSpaceEntity.fromDomainModel(space)) }
+    }
+
+    /** A copy of [space] with new block ids, saved right away; returns it. */
+    fun duplicate(space: SandboxSpace): SandboxSpace {
+        val source = pendingSaves[space.id] ?: space
+        val copy = SandboxSpace(
+            title = (source.title.ifBlank { "Untitled" } + " (copy)"), icon = source.icon, bannerUrl = source.bannerUrl,
+            tags = source.tags, isPrivate = source.isPrivate, blocks = reIdBlocks(source.blocks)
+        )
+        createSpace(copy)
+        return copy
     }
 
     fun emptyTrash() {
-        writes.trySend { sandboxDao.emptyTrash() }
+        SpaceWrites.enqueue { sandboxDao.emptyTrash() }
     }
+}
 
-    private fun enqueueWrite(space: SandboxSpace) {
-        writes.trySend {
-            val spaceEntity = NotionSpaceEntity.fromDomainModel(space)
-            val blockEntities = flattenTree(space.blocks, space.id)
-            sandboxDao.syncSpaceWithBlocks(spaceEntity, blockEntities)
-        }
-    }
+/**
+ * All space writes (pages, hub actions and cards edited on Home/Health) go through one FIFO queue on
+ * a process-wide scope, so they survive leaving the screen and an older save can never land after a
+ * newer one.
+ */
+/** Days a space stays in the trash before it's deleted for good. */
+const val TRASH_DAYS = 30
 
-    companion object {
-        /**
-         * All space writes go through one FIFO queue on a process-wide scope, so they
-         * survive leaving the screen and an older save can never land after a newer one.
-         */
-        private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+internal object SpaceWrites {
+    private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
-        init {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                for (write in writes) {
-                    try {
-                        write()
-                    } catch (e: Exception) {
-                        android.util.Log.e("LoomDatabase", "Fatal error saving space", e)
-                    }
+    init {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            for (write in writes) {
+                try {
+                    write()
+                } catch (e: Exception) {
+                    android.util.Log.e("LoomDatabase", "Fatal error saving space", e)
                 }
             }
         }
     }
+
+    fun enqueue(write: suspend () -> Unit) {
+        writes.trySend(write)
+    }
+}
+
+internal suspend fun writeSpace(dao: SandboxDao, space: SandboxSpace) {
+    dao.syncSpaceWithBlocks(NotionSpaceEntity.fromDomainModel(space), flattenTree(space.blocks, space.id))
 }
