@@ -333,3 +333,9 @@ fun mediaDisplayName(segment: String?, fallback: String): String = when {
     segment.startsWith("media_") -> fallback
     else -> segment
 }
+
+/**
+ * Reads block data leniently: fields from a newer version are skipped and bad values fall back to
+ * defaults, instead of the whole board, table or schema being reset (and then saved over).
+ */
+val SpacesJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }

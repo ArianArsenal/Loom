@@ -28,12 +28,12 @@ interface SandboxDao {
     @Query("SELECT * FROM notion_spaces WHERE isDeleted = 0")
     fun getActiveSpaceRows(): Flow<List<NotionSpaceEntity>>
 
-    /** One space with its blocks, for the canvas. */
-    @Transaction
     /** Whether any block is pinned to [tab]; cheap, so tabs only decode spaces when a card is pinned. */
     @Query("SELECT EXISTS(SELECT 1 FROM notion_blocks WHERE pinnedTab LIKE '%' || :tab || '%')")
     fun observeHasPinned(tab: String): Flow<Boolean>
 
+    /** One space with its blocks, for the canvas (read together, so they always match). */
+    @Transaction
     @Query("SELECT * FROM notion_spaces WHERE id = :spaceId")
     fun observeSpace(spaceId: String): Flow<SpaceWithBlocks?>
 
@@ -115,9 +115,5 @@ interface SandboxDao {
     @Query("DELETE FROM notion_spaces WHERE id IN (:ids)")
     suspend fun deleteSpaces(ids: List<String>)
 
-    @Query("UPDATE notion_spaces SET updatedAt = :updatedAt WHERE id = :spaceId")
-    suspend fun touchSpace(spaceId: String, updatedAt: Long)
 
-    @Update
-    suspend fun updateSingleBlock(block: SandboxBlockEntity)
 }

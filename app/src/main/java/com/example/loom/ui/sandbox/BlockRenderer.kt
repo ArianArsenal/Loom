@@ -140,7 +140,7 @@ fun BlockRenderer(
         uri?.let {
             mediaScope.launch {
                 val localUrl = copyMediaToLocal(context, it)
-                if (localUrl != null) onUpdate(latestBlock.copy(url = localUrl))
+                if (localUrl != null && !isReadOnly) onUpdate(latestBlock.copy(url = localUrl))
             }
         }
     }
@@ -149,7 +149,7 @@ fun BlockRenderer(
         uri?.let {
             mediaScope.launch {
                 val localUrl = copyMediaToLocal(context, it)
-                if (localUrl != null) onUpdate(latestBlock.copy(url = localUrl))
+                if (localUrl != null && !isReadOnly) onUpdate(latestBlock.copy(url = localUrl))
             }
         }
     }
@@ -168,7 +168,8 @@ fun BlockRenderer(
         }
     }
 
-    val applyFormat: (String, String) -> Unit = { type, value ->
+    val applyFormat: (String, String) -> Unit = applyFormat@{ type, value ->
+        if (isReadOnly) return@applyFormat
         val selStart = textState.selection.min
         val selEnd = textState.selection.max
         val overlapping = currentBlock.textFormats.filter { it.type == type && maxOf(it.start, selStart) < minOf(it.end, selEnd) }
@@ -624,14 +625,14 @@ fun BlockRenderer(
                     BlockType.KANBAN -> KanbanBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock, isReadOnly)
                     BlockType.TABLE -> TableBlockRenderer(currentBlock, recentTableColors, onUpdate, onDeleteBlock)
                     BlockType.DATABASE -> DatabaseBlockRenderer(currentBlock, allSpaces, currentSpaceId, onNavigateToSpace, onUpdate, onDeleteBlock)
-                    BlockType.TIMELINE -> TimelineBlockRenderer(currentBlock, allSpaces, currentSpaceId, recentTableColors, focusRequesters, onUpdate, onDeleteBlock)
+                    BlockType.TIMELINE -> TimelineBlockRenderer(currentBlock, allSpaces, currentSpaceId, recentTableColors, focusRequesters, onUpdate, onDeleteBlock, isReadOnly)
                     BlockType.IMAGE -> ImageBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, onDeleteBlock, onUpdate)
                     BlockType.VIDEO -> VideoBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, videoLauncher, onUpdate, onDeleteBlock)
-                    BlockType.AUDIO -> AudioBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, audioLauncher, onUpdate, onDeleteBlock)
+                    BlockType.AUDIO -> AudioBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, audioLauncher, onUpdate, onDeleteBlock, isReadOnly)
                     BlockType.FILE -> FileBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, mediaLauncher, onDeleteBlock)
                     BlockType.CHART -> ChartBlockRenderer(currentBlock, textState, onUpdate, onDeleteBlock)
                     BlockType.PROGRESS -> ProgressBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock)
-                    BlockType.TIMER -> TimerBlockRenderer(currentBlock, onDeleteBlock, onUpdate)
+                    BlockType.TIMER -> TimerBlockRenderer(currentBlock, onDeleteBlock, onUpdate, isReadOnly)
                     BlockType.COUNTDOWN -> CountdownBlockRenderer(currentBlock, onUpdate, onDeleteBlock)
                     BlockType.LINK -> LinkBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock)
                     BlockType.BOOKMARK -> BookmarkBlockRenderer(currentBlock, onUpdate, onDeleteBlock)
@@ -646,7 +647,7 @@ fun BlockRenderer(
                 }
             }
 
-            TextFormatToolbar(isFocused, textState, currentBlock, recentTableColors, onUpdate, applyFormat)
+            TextFormatToolbar(isFocused && !isReadOnly, textState, currentBlock, recentTableColors, onUpdate, applyFormat)
             SlashCommandMenu(showMenu, { showMenu = false }, commandQuery) { type ->
                 val cleanText = textState.text.substringBeforeLast('/')
                 textState = textState.copy(text = cleanText, selection = TextRange(cleanText.length))

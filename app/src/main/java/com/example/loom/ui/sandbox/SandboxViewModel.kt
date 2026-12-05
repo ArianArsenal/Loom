@@ -100,14 +100,9 @@ class SandboxViewModel @Inject constructor(
     fun createSpace(space: SandboxSpace) {
         val stamped = space.copy(updatedAt = System.currentTimeMillis())
         justCreated[space.id] = stamped
-        SpaceWrites.enqueue { writeSpace(sandboxDao, stamped); justCreated.remove(space.id) }
+        SpaceWrites.enqueue { try { writeSpace(sandboxDao, stamped) } finally { justCreated.remove(space.id) } }
     }
 
-    /** Bumps "last opened" without rewriting every block of the space. */
-    fun touchSpace(spaceId: String) {
-        val now = System.currentTimeMillis()
-        SpaceWrites.enqueue { sandboxDao.touchSpace(spaceId, now) }
-    }
 
     /** Pin or unpin from the hub: only the flag changes ("last edited" stays). */
     fun setPinned(spaceId: String, pinned: Boolean) {

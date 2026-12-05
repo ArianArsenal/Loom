@@ -252,7 +252,8 @@ fun AudioBlockRenderer(
     mediaLauncher: ManagedActivityResultLauncher<String, Uri?>,
     audioLauncher: ManagedActivityResultLauncher<String, Boolean>,
     onUpdate: (SandboxBlock) -> Unit,
-    onDeleteBlock: (String, Boolean) -> Unit
+    onDeleteBlock: (String, Boolean) -> Unit,
+    isReadOnly: Boolean = false
 ) {
     val context = LocalContext.current
     var showBlockMenu by remember { mutableStateOf(false) }
@@ -360,7 +361,7 @@ fun AudioBlockRenderer(
                         recordingFile?.let { onUpdate(block.copy(url = Uri.fromFile(it).toString())) }
                         recordingFile = null
                     }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Stop Recording") }
-                } else {
+                } else if (!isReadOnly) {
                     Button(onClick = {
                         val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
                         if (granted) startRecording() else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)

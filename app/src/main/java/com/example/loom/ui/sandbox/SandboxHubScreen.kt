@@ -218,6 +218,8 @@ fun SandboxHubScreen(
                 )
 
                 val allTags = remember(allSpaces) { allSpaces.flatMap { it.tags }.distinct().sorted() }
+                // A filter for a tag no space has any more would hide everything
+                LaunchedEffect(allTags) { if (selectedTag != null && allSpaces.isNotEmpty() && selectedTag !in allTags) selectedTag = null }
 
                 if (allTags.isNotEmpty()) {
                     LazyRow(

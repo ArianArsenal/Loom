@@ -286,7 +286,7 @@ fun ProgressBlockRenderer(
     val meta = remember(block.secondaryContent, block.progress) {
         try {
             if (block.secondaryContent.isNotBlank()) {
-                Json.decodeFromString<ProgressMeta>(block.secondaryContent)
+                com.example.loom.ui.sandbox.SpacesJson.decodeFromString<ProgressMeta>(block.secondaryContent)
             } else {
                 ProgressMeta(current = block.progress * 100f, max = 100f, unit = "%")
             }

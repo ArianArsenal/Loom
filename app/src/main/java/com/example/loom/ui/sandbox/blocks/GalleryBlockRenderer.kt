@@ -77,7 +77,7 @@ fun GalleryBlockRenderer(
 
     val settings = remember(block.secondaryContent, block.isChecked) {
         try {
-            if (block.secondaryContent.isNotBlank()) Json.decodeFromString<GallerySettings>(block.secondaryContent)
+            if (block.secondaryContent.isNotBlank()) com.example.loom.ui.sandbox.SpacesJson.decodeFromString<GallerySettings>(block.secondaryContent)
             else GallerySettings(showNumbers = block.isChecked)
         } catch (_: Exception) { GallerySettings(showNumbers = block.isChecked) }
     }

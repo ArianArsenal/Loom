@@ -109,13 +109,14 @@ fun TimelineBlockRenderer(
     recentTableColors: MutableList<Color>,
     focusRequesters: MutableMap<String, androidx.compose.ui.focus.FocusRequester>, // --- FIX: Retained type mapping ---
     onUpdate: (SandboxBlock) -> Unit,
-    onDeleteBlock: (String, Boolean) -> Unit
+    onDeleteBlock: (String, Boolean) -> Unit,
+    isReadOnly: Boolean = false
 ) {
     val currentBlock by rememberUpdatedState(block)
 
     var showSettings by remember { mutableStateOf(false) }
 
-    val settings = remember(currentBlock.secondaryContent) { try { Json.decodeFromString<TimelineSettings>(currentBlock.secondaryContent) } catch (_: Exception) { TimelineSettings() } }
+    val settings = remember(currentBlock.secondaryContent) { try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineSettings>(currentBlock.secondaryContent) } catch (_: Exception) { TimelineSettings() } }
 
     val rowHeight = 60.dp
     val hourWidth = 120.dp
@@ -153,7 +154,7 @@ fun TimelineBlockRenderer(
     // --- EVENT PROPERTIES DIALOG ---
     val propsCard = cardToEditProps
     if (propsCard != null) {
-        val meta = try { Json.decodeFromString<TimelineCardMeta>(propsCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() } // --- FIX: Unused 'e' ---
+        val meta = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineCardMeta>(propsCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() } // --- FIX: Unused 'e' ---
 
         var title by remember { mutableStateOf(propsCard.content.replace("\u200B", "")) }
         var dayIndex by remember { mutableIntStateOf(meta.dayIndex) }
@@ -499,7 +500,7 @@ fun TimelineBlockRenderer(
     // --- FULL SCREEN CANVAS DIALOG ---
     val canvasCard = currentBlock.children.find { it.id == activeCanvasCardId }
     if (canvasCard != null) {
-        val meta = try { Json.decodeFromString<TimelineCardMeta>(canvasCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() } // --- FIX: Unused e ---
+        val meta = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineCardMeta>(canvasCard.secondaryContent) } catch (_: Exception) { TimelineCardMeta() } // --- FIX: Unused e ---
         val cardColor = try { Color(meta.colorHex.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.primary } // --- FIX: KTX Color & Unused e ---
 
         Dialog(
@@ -564,7 +565,7 @@ fun TimelineBlockRenderer(
                                     BlockRenderer(
                                         block = childBlock, numberIndex = cNumberedIndex, allSpaces = allSpaces, currentSpaceId = currentSpaceId, recentTableColors = recentTableColors,
                                         focusRequesters = focusRequesters, focusTargetId = canvasFocusedBlockId, allBlocks = childrenBlocks,
-                                        isWidgetMode = false, isReadOnly = false,
+                                        isWidgetMode = false, isReadOnly = isReadOnly,
                                         onScrollToBlock = {}, onScrollToTop = {}, onNavigateToSpace = {}, onCreateLinkedSpace = { "" },
                                         onFocusRequest = { canvasFocusedBlockId = it },
                                         onMove = { offset ->
@@ -788,7 +789,7 @@ fun TimelineBlockRenderer(
                             // Only real events (the empty placeholder child every block gets is not one)
                             val events = remember(currentBlock.children) { currentBlock.children.filter { it.type == BlockType.TIMELINE_CARD } }
                             val metas = remember(events) {
-                                events.associate { it.id to (try { Json.decodeFromString<TimelineCardMeta>(it.secondaryContent) } catch (_: Exception) { TimelineCardMeta() }) }
+                                events.associate { it.id to (try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineCardMeta>(it.secondaryContent) } catch (_: Exception) { TimelineCardMeta() }) }
                             }
                             val lanes = remember(metas) { timelineLanes(metas) }
                             val density = LocalDensity.current
@@ -808,16 +809,18 @@ fun TimelineBlockRenderer(
                                 val cardStartTotalMin = meta.startTimeMin
                                 val visibleStartMin = settings.startHour * 60
 
-                                if (cardStartTotalMin >= visibleStartMin && cardStartTotalMin < settings.endHour * 60) {
+                                val cardEndTotalMin = cardStartTotalMin + meta.durationMin.coerceAtLeast(step)
+                                if (cardEndTotalMin > visibleStartMin && cardStartTotalMin < settings.endHour * 60) {
                                     key(childCard.id) {
                                     val cardColor = try { Color(meta.colorHex.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.primary }
                                     val (lane, laneCount) = lanes[childCard.id] ?: (0 to 1)
                                     val laneHeight = (rowHeight - 14.dp) / laneCount
 
-                                    val cardXDp = minuteWidthDp * (cardStartTotalMin - visibleStartMin)
+                                    val hiddenBefore = (visibleStartMin - cardStartTotalMin).coerceAtLeast(0)
+                                    val cardXDp = minuteWidthDp * (cardStartTotalMin - visibleStartMin + hiddenBefore)
                                     val cardYDp = rowHeight * meta.dayIndex + 8.dp + laneHeight * lane
                                     val extraMin = if (resizingId == childCard.id) (resizeDx / minutePx).roundToInt() else 0
-                                    val cardWidthDp = minuteWidthDp * (meta.durationMin + extraMin).coerceAtLeast(step)
+                                    val cardWidthDp = minuteWidthDp * ((meta.durationMin + extraMin).coerceAtLeast(step) - hiddenBefore).coerceAtLeast(step)
                                     val latestMeta by rememberUpdatedState(meta)
 
                                     Box(
@@ -831,7 +834,8 @@ fun TimelineBlockRenderer(
                                             .height(laneHeight)
                                             .padding(bottom = 2.dp)
                                             .background(cardColor, RoundedCornerShape(8.dp))
-                                            .pointerInput(childCard.id) {
+                                            .pointerInput(childCard.id, isReadOnly) {
+                                                if (isReadOnly) return@pointerInput
                                                 // Hold, then drag: sideways changes the time, up/down the day
                                                 detectDragGesturesAfterLongPress(
                                                     onDragStart = { movingId = childCard.id; moveOffset = Offset.Zero },
@@ -855,7 +859,8 @@ fun TimelineBlockRenderer(
                                         // Right edge: drag to make it longer or shorter
                                         Box(
                                             modifier = Modifier.align(Alignment.CenterEnd).width(14.dp).fillMaxHeight()
-                                                .pointerInput(childCard.id) {
+                                                .pointerInput(childCard.id, isReadOnly) {
+                                                    if (isReadOnly) return@pointerInput
                                                     detectHorizontalDragGestures(
                                                         onDragStart = { resizingId = childCard.id; resizeDx = 0f },
                                                         onHorizontalDrag = { change, amount -> change.consume(); resizeDx += amount },

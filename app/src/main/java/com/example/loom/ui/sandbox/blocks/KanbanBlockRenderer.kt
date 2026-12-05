@@ -100,6 +100,12 @@ fun KanbanBlockRenderer(
         val latestColumns by rememberUpdatedState(columns)
         val latestBlock by rememberUpdatedState(block)
         val edgePx = with(LocalDensity.current) { 40.dp.toPx() }
+        LaunchedEffect(columns) {
+            val colIds = columns.mapTo(HashSet()) { it.id }
+            val cardIds = columns.flatMap { it.cards }.mapTo(HashSet()) { it.id }
+            columnBounds.keys.retainAll(colIds)
+            cardBounds.keys.retainAll(cardIds)
+        }
         fun dragCenter(): Offset? = dragCardId?.let { id -> cardBounds[id]?.center?.plus(dragOffset) }
         val dropColumnId = dragCenter()?.let { c -> columnBounds.entries.firstOrNull { c.x >= it.value.left && c.x <= it.value.right }?.key }
         fun drop() {

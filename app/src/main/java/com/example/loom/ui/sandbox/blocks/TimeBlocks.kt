@@ -45,7 +45,8 @@ import kotlin.time.Duration.Companion.milliseconds
 fun TimerBlockRenderer(
     block: SandboxBlock,
     onDeleteBlock: (String, Boolean) -> Unit,
-    onUpdate: (SandboxBlock) -> Unit = {}
+    onUpdate: (SandboxBlock) -> Unit = {},
+    isReadOnly: Boolean = false
 ) {
     val context = LocalContext.current
     var showBlockMenu by remember { mutableStateOf(false) }
@@ -162,7 +163,7 @@ fun TimerBlockRenderer(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Pomodoro Timer", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             Box {
-                IconButton(onClick = { showBlockMenu = true }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.MoreVert, "Options", tint = Color.Gray) }
+                if (!isReadOnly) IconButton(onClick = { showBlockMenu = true }, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.MoreVert, "Options", tint = Color.Gray) }
                 DropdownMenu(expanded = showBlockMenu, onDismissRequest = { showBlockMenu = false }) {
                     DropdownMenuItem(text = { Text("Set lengths") }, onClick = { showBlockMenu = false; showLengths = true })
                     DropdownMenuItem(text = { Text("Reset") }, onClick = { showBlockMenu = false; switchMode(isWorkMode) })
@@ -219,7 +220,7 @@ fun TimerBlockRenderer(
 
         Spacer(Modifier.height(16.dp))
 
-        IconButton(onClick = { setRunning(!isRunning) }, modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) {
+        IconButton(onClick = { setRunning(!isRunning) }, enabled = !isReadOnly, modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) {
             Icon(if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow, if (isRunning) "Pause" else "Start", tint = MaterialTheme.colorScheme.onPrimary)
         }
 
@@ -294,7 +295,7 @@ data class TimerMeta(
     val remainingSec: Int = -1
 ) {
     companion object {
-        fun parse(json: String): TimerMeta = try { Json.decodeFromString<TimerMeta>(json) } catch (_: Exception) { TimerMeta() }
+        fun parse(json: String): TimerMeta = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimerMeta>(json) } catch (_: Exception) { TimerMeta() }
     }
 }
 
@@ -342,7 +343,7 @@ fun CountdownBlockRenderer(
     val meta = remember(block.secondaryContent, block.content) {
         try {
             if (block.secondaryContent.isNotBlank()) {
-                Json.decodeFromString<CountdownMeta>(block.secondaryContent)
+                com.example.loom.ui.sandbox.SpacesJson.decodeFromString<CountdownMeta>(block.secondaryContent)
             } else {
                 val legacyTime = block.content.toLongOrNull() ?: 0L
                 CountdownMeta(targetTimeMillis = legacyTime)

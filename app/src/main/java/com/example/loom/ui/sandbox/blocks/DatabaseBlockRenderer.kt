@@ -118,7 +118,7 @@ internal fun databaseRowOrder(schema: DatabaseSchema, rows: List<List<String>>):
 
 fun getSchema(block: SandboxBlock): DatabaseSchema {
     return try {
-        if (block.secondaryContent.isNotBlank()) Json.decodeFromString(block.secondaryContent)
+        if (block.secondaryContent.isNotBlank()) com.example.loom.ui.sandbox.SpacesJson.decodeFromString(block.secondaryContent)
         else DatabaseSchema()
     } catch (_: Exception) { DatabaseSchema() }
 }

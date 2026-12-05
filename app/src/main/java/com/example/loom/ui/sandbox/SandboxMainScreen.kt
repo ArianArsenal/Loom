@@ -85,8 +85,6 @@ fun SandboxMainScreen(
     val navigateTo = { spaceId: String, isNested: Boolean ->
         if (isNested) spaceBackstack = spaceBackstack + spaceId
         else {
-            // Opened from the hub (after any unlock): it moves up as the most recent
-            viewModel.touchSpace(spaceId)
             spaceBackstack = listOf(spaceId)
             currentRoute = SandboxRoute.CANVAS
         }
