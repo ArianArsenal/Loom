@@ -68,7 +68,11 @@ class CalendarViewModel @Inject constructor(
 
     /** Moves the grid to the month that contains [date] (a day opened from Home, or week view paging). */
     fun showMonthOf(date: LocalDate) {
-        monthOffset.value = VisibleMonth.offsetOf(DateUtils.getLogicalToday(), date, calendarSystem.value == "Jalali")
+        // Wait for the saved calendar system: on a cold start the first value is only the default
+        viewModelScope.launch {
+            val jalali = userPreferences.calendarSystemFlow.first() == "Jalali"
+            monthOffset.value = VisibleMonth.offsetOf(DateUtils.getLogicalToday(), date, jalali)
+        }
     }
 
     private val _selectedDateId = MutableStateFlow<String?>(null)
@@ -142,7 +146,7 @@ class CalendarViewModel @Inject constructor(
                 tasks.forEach { task ->
                     if (task.isCompleted) {
                         val dateStr = if (task.completionDateMillis > 0) {
-                            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(task.completionDateMillis))
+                            com.example.loom.util.DateUtils.logicalDateId(task.completionDateMillis)
                         } else {
                             task.targetDate
                         }
@@ -179,7 +183,7 @@ class CalendarViewModel @Inject constructor(
 
                 val monthTasks = allTasks.filter {
                     inMonth(it.targetDate) ||
-                            (it.isCompleted && it.completionDateMillis > 0 && inMonth(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it.completionDateMillis))))
+                            (it.isCompleted && it.completionDateMillis > 0 && inMonth(com.example.loom.util.DateUtils.logicalDateId(it.completionDateMillis)))
                 }
                 val tasksCompleted = monthTasks.count { it.isCompleted }
 
@@ -242,7 +246,8 @@ class CalendarViewModel @Inject constructor(
 
     init {
         // Switching calendar systems jumps back to the current month
-        viewModelScope.launch { calendarSystem.collect { monthOffset.value = 0 } }
+        // (only real switches: the saved value arriving at start must not undo a month opened from Home)
+        viewModelScope.launch { userPreferences.calendarSystemFlow.distinctUntilChanged().drop(1).collect { monthOffset.value = 0 } }
     }
 
     private var snapshotJob: Job? = null

@@ -77,6 +77,16 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
         if (shortcutAction == "com.example.loom.ACTION_QUICK_TASK" && navController.currentDestination?.route != BottomNavItem.Home.route) {
             navController.popBackStack(BottomNavItem.Home.route, inclusive = false)
         }
+        // "Journal entry" shortcut: today's entry in Diary
+        if (shortcutAction == "com.example.loom.ACTION_NEW_NOTE") {
+            viewModel.clearShortcutAction()
+            pendingDiaryDate = com.example.loom.util.DateUtils.getLogicalToday()
+            navController.navigate(BottomNavItem.Diary.route) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
     }
 
     Scaffold(

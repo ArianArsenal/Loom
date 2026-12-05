@@ -236,8 +236,9 @@ fun HealthBio(viewModel: HealthViewModel) {
                         }
                     }
                     IconButton(onClick = {
+                        val day = com.example.loom.util.DateUtils.getTodayDateId()
                         viewModel.deleteDailyWeight()
-                        messenger.show("Removed today's weight") { viewModel.restoreDailyWeight(loggedWeight) }
+                        messenger.show("Removed today's weight") { viewModel.restoreDailyWeight(loggedWeight, day) }
                     }) { Icon(Icons.Default.Close, contentDescription = "Remove today's weight", tint = MaterialTheme.colorScheme.onPrimaryContainer) }
                 }
             }

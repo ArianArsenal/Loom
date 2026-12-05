@@ -488,7 +488,7 @@ fun CalendarScreen(
             title = { Text("Delete Category") },
             text = { Text("Are you sure you want to delete '$categoryToDelete'?\n(Items in this category move to \"Other\")") },
             confirmButton = {
-                Button(onClick = { health.deleteCategory(categoryToDelete!!); categoryToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))) { Text("Delete") }
+                Button(onClick = { categoryToDelete?.let(health::deleteCategory); categoryToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { categoryToDelete = null }) { Text("Cancel") } }
         )
@@ -690,7 +690,7 @@ fun CalendarScreen(
             onDismissRequest = { foodToDelete = null },
             title = { Text("Delete Food?") },
             text = { Text("Permanently delete '${foodToDelete?.name}' from the pantry?") },
-            confirmButton = { Button(onClick = { viewModel.deleteFoodItem(foodToDelete!!); foodToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
+            confirmButton = { Button(onClick = { foodToDelete?.let(viewModel::deleteFoodItem); foodToDelete = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { foodToDelete = null }) { Text("Cancel") } }
         )
     }
@@ -790,7 +790,7 @@ fun CalendarScreen(
                     OutlinedTextField(value = servingsStr, onValueChange = { servingsStr = it }, label = { Text("Multiplier (e.g., 2 for double, 0.5 for half)") }, isError = NumberInput.positive(servingsStr) == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 }
             },
-            confirmButton = { Button(onClick = { NumberInput.positive(servingsStr)?.let { viewModel.logFoodItemToPast(foodToLog!!, it) }; showFoodDialog = false; foodToLog = null }, enabled = NumberInput.positive(servingsStr) != null) { Text("Log Meal") } },
+            confirmButton = { Button(onClick = { val food = foodToLog; NumberInput.positive(servingsStr)?.let { if (food != null) viewModel.logFoodItemToPast(food, it) }; showFoodDialog = false; foodToLog = null }, enabled = NumberInput.positive(servingsStr) != null) { Text("Log Meal") } },
             dismissButton = { TextButton(onClick = { showFoodDialog = false; foodToLog = null }) { Text("Cancel") } }
         )
     }
@@ -962,7 +962,7 @@ fun CalendarScreen(
             onDismissRequest = { showDeleteConfirmDialog = false },
             title = { Text("Delete Preset?") },
             text = { Text("This will permanently delete the '${routineToEdit?.name}' template. If you just want to remove it from this day's list, swipe it away on the home screen instead.") },
-            confirmButton = { Button(onClick = { viewModel.deleteSkincareRoutine(routineToEdit!!); showDeleteConfirmDialog = false; showSkincareDialog = false; routineEditId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete Template") } },
+            confirmButton = { Button(onClick = { routineToEdit?.let(viewModel::deleteSkincareRoutine); showDeleteConfirmDialog = false; showSkincareDialog = false; routineEditId = null }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete Template") } },
             dismissButton = { TextButton(onClick = { showDeleteConfirmDialog = false }) { Text("Cancel") } }
         )
     }
@@ -1447,7 +1447,7 @@ fun CalendarScreen(
                                 val details = (if (ex.isTimeBased) "${ex.sets}x${ex.durationInSeconds}s" else "${ex.sets}x${ex.reps} | ${weightStr}kg") + setsDone
 
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().combinedClickable(role = Role.Checkbox, onLongClickLabel = "Delete", onClick = { viewModel.toggleExerciseCompletion(ex) }, onLongClick = {
+                                    modifier = Modifier.fillMaxWidth().combinedClickable(role = Role.Checkbox, onLongClickLabel = "Delete", onClick = { health.toggleExerciseCompletion(ex) }, onLongClick = {
                                         viewModel.deletePastExercise(ex)
                                         showMessage("${ex.exerciseName} removed") { viewModel.restorePastExercise(ex) }
                                     }).semantics { toggleableState = ToggleableState(ex.isCompleted) }.padding(vertical = 4.dp),

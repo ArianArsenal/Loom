@@ -1,5 +1,6 @@
 package com.example.loom.ui.home
 
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 import android.content.Context
 import android.net.Uri
@@ -487,15 +488,20 @@ class HomeViewModel @Inject constructor(
         updateTaskStatus(task, newStatus)
     }
 
+    // Quick taps on two subtasks each start from the latest saved task, one after the other
+    private val subtaskLock = kotlinx.coroutines.sync.Mutex()
     fun toggleSubtaskCompletion(task: Task, subtaskId: String) = viewModelScope.launch(Dispatchers.IO) {
-        try {
-            val subtasks = Json.decodeFromString<List<SubTask>>(task.subtasksJson).toMutableList()
-            val index = subtasks.indexOfFirst { it.id == subtaskId }
-            if (index != -1) {
-                subtasks[index] = subtasks[index].copy(isCompleted = !subtasks[index].isCompleted)
-                repository.updateTask(task.copy(subtasksJson = Json.encodeToString(subtasks)))
-            }
-        } catch (_: Exception) { }
+        subtaskLock.withLock {
+            try {
+                val latest = repository.getTaskById(task.id) ?: task
+                val subtasks = Json.decodeFromString<List<SubTask>>(latest.subtasksJson).toMutableList()
+                val index = subtasks.indexOfFirst { it.id == subtaskId }
+                if (index != -1) {
+                    subtasks[index] = subtasks[index].copy(isCompleted = !subtasks[index].isCompleted)
+                    repository.updateTask(latest.copy(subtasksJson = Json.encodeToString(subtasks)))
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     private suspend fun spawnNextRecurringTask(task: Task) {

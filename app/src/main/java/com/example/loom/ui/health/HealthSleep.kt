@@ -64,8 +64,9 @@ fun SleepRecoveryCard(viewModel: HealthViewModel) {
                     }
                 }
                 IconButton(onClick = {
+                    val day = com.example.loom.util.DateUtils.getTodayDateId()
                     viewModel.logSleep(0f, 0)
-                    messenger.show("Removed last night's sleep") { viewModel.logSleep(hours, rating) }
+                    messenger.show("Removed last night's sleep") { viewModel.logSleep(hours, rating, day) }
                 }) { Icon(Icons.Default.Close, contentDescription = "Remove sleep log", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         } else {

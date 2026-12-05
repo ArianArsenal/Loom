@@ -30,7 +30,8 @@ object SupplementInterval {
 }
 
 object FastingMath {
-    private fun endDate(s: FastingSession, zone: ZoneId): LocalDate = Instant.ofEpochMilli(s.endMillis).atZone(zone).toLocalDate()
+    // The logical day the fast ended (a fast ending at 01:00 counts for the day before, like everything else)
+    private fun endDate(s: FastingSession, zone: ZoneId): LocalDate = LocalDate.parse(com.example.loom.util.DateUtils.logicalDateId(s.endMillis, zone))
 
     /** Days in a row (up to [today]) that had a fast reaching its goal; today not done yet doesn't break it. */
     fun streak(sessions: List<FastingSession>, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Streak {

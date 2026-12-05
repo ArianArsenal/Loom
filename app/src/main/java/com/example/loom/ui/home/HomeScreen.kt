@@ -14,6 +14,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.loom.util.TextPatterns
 import androidx.compose.foundation.Canvas
@@ -457,8 +460,9 @@ fun CreateTaskDialog(
 ) {
     var title by rememberSaveable { mutableStateOf(initialTask?.title ?: "") }
     var description by rememberSaveable { mutableStateOf(initialTask?.description ?: "") }
-    var priority by remember { mutableIntStateOf(initialTask?.priority ?: 1) }
-    var selectedSectionId by remember { mutableIntStateOf(initialTask?.sectionId ?: sections.firstOrNull()?.id ?: -1) }
+    // Everything here survives turning the phone
+    var priority by rememberSaveable { mutableIntStateOf(initialTask?.priority ?: 1) }
+    var selectedSectionId by rememberSaveable { mutableIntStateOf(initialTask?.sectionId ?: sections.firstOrNull()?.id ?: -1) }
     // Sections may still be loading when the dialog opens (e.g. from the quick-task shortcut)
     LaunchedEffect(sections) {
         if (initialTask == null && sections.isNotEmpty() && sections.none { it.id == selectedSectionId }) selectedSectionId = sections.first().id
@@ -466,21 +470,23 @@ fun CreateTaskDialog(
     var status by rememberSaveable { mutableStateOf(initialTask?.status ?: "TO DO") }
 
     val initialTags = remember { try { Json.decodeFromString<List<String>>(initialTask?.tagsJson ?: "[]") } catch (_: Exception) { emptyList() } }
-    var selectedTags by remember { mutableStateOf(initialTags.toSet()) }
+    var selectedTags by rememberSaveable(saver = listSaver(save = { it.value.toList() }, restore = { mutableStateOf(it.toSet()) })) { mutableStateOf(initialTags.toSet()) }
 
     val initialSubtasks = remember { try { Json.decodeFromString<List<SubTask>>(initialTask?.subtasksJson ?: "[]") } catch (_: Exception) { emptyList() } }
-    var subtasks by remember { mutableStateOf(initialSubtasks) }
+    var subtasks by rememberSaveable(saver = Saver<MutableState<List<SubTask>>, String>(
+        save = { Json.encodeToString(it.value) }, restore = { mutableStateOf(Json.decodeFromString(it)) }
+    )) { mutableStateOf(initialSubtasks) }
     var newSubtaskText by rememberSaveable { mutableStateOf("") }
 
     var isRecurring by rememberSaveable { mutableStateOf(initialTask?.isRecurring ?: false) }
     val initialRecInterval = initialTask?.recurringInterval?.split(" ")?.getOrNull(1)?.takeIf { it != "DAILY" } ?: "DAYS"
     val initialRecCount = initialTask?.recurringInterval?.split(" ")?.getOrNull(0) ?: "1"
 
-    var recurringType by remember { mutableStateOf(initialRecInterval) }
-    var recurringCount by remember { mutableStateOf(initialRecCount) }
+    var recurringType by rememberSaveable { mutableStateOf(initialRecInterval) }
+    var recurringCount by rememberSaveable { mutableStateOf(initialRecCount) }
 
     // Weekdays for weekly tasks (1 = Monday … 7 = Sunday), stored after the interval: "1 WEEKS 1,3,5"
-    var selectedDays by remember { mutableStateOf(com.example.loom.util.Recurrence.weekdays(initialTask?.recurringInterval ?: "")) }
+    var selectedDays by rememberSaveable(saver = listSaver(save = { it.value.toList() }, restore = { mutableStateOf(it.toSet()) })) { mutableStateOf(com.example.loom.util.Recurrence.weekdays(initialTask?.recurringInterval ?: "")) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     if (confirmDelete && initialTask != null) {
@@ -739,8 +745,8 @@ fun CreateTaskDialog(
                             Text("Repeat every ", style = MaterialTheme.typography.bodyMedium)
                             OutlinedTextField(shape = LoomFieldShape, 
                                 value = recurringCount,
-                                onValueChange = { recurringCount = it },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                onValueChange = { recurringCount = it.filter(Char::isDigit).take(3) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.width(60.dp).height(48.dp),
                                 textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center)
                             )

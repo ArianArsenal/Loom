@@ -32,6 +32,7 @@ import com.example.loom.data.local.entity.Habit
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HabitsScreen(viewModel: HabitsViewModel, onNavigateBack: () -> Unit) {
+    val weekSetup by viewModel.weekSetup.collectAsStateWithLifecycle()
     val stats by viewModel.habitStats.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Habit?>(null) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
@@ -78,7 +79,8 @@ fun HabitsScreen(viewModel: HabitsViewModel, onNavigateBack: () -> Unit) {
 
             items(active, key = { it.habit.id }) { s ->
                 HabitStatsCard(
-                    s,
+                    s = s,
+                    weekStart = weekSetup.first,
                     onEdit = { editing = s.habit },
                     onMoveUp = { viewModel.move(s.habit, -1) },
                     onMoveDown = { viewModel.move(s.habit, 1) },
@@ -121,13 +123,14 @@ fun HabitsScreen(viewModel: HabitsViewModel, onNavigateBack: () -> Unit) {
         HabitEditDialog(
             initial = habit,
             onDismiss = { editing = null },
-            onSave = { viewModel.saveHabit(it); editing = null }
+            onSave = { viewModel.saveHabit(it); editing = null },
+            weekStart = weekSetup.first, persian = weekSetup.second
         )
     }
 }
 
 @Composable
-private fun HabitStatsCard(s: HabitStats, onEdit: () -> Unit, onMoveUp: () -> Unit, onMoveDown: () -> Unit, onArchive: () -> Unit) {
+private fun HabitStatsCard(s: HabitStats, weekStart: java.time.DayOfWeek, onEdit: () -> Unit, onMoveUp: () -> Unit, onMoveDown: () -> Unit, onArchive: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -160,23 +163,27 @@ private fun HabitStatsCard(s: HabitStats, onEdit: () -> Unit, onMoveUp: () -> Un
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.height(10.dp))
-            HabitHeatmap(s.history)
+            HabitHeatmap(s.history, weekStart)
         }
     }
 }
 
 /** 12 weeks as columns of 7 days (oldest left): filled = done, faint = missed, empty = not scheduled. */
 @Composable
-private fun HabitHeatmap(history: List<Boolean?>) {
+private fun HabitHeatmap(history: List<Boolean?>, weekStart: java.time.DayOfWeek) {
     val done = MaterialTheme.colorScheme.primary
     val missed = MaterialTheme.colorScheme.surfaceVariant
+    // Each row is one weekday: blank cells before the first day line the columns up with the week
+    val firstDay = com.example.loom.util.DateUtils.getLogicalToday().minusDays((history.size - 1).toLong())
+    val lead = (firstDay.dayOfWeek.value - weekStart.value + 7) % 7
+    val cells: List<Int> = List(lead) { -2 } + history.map { when (it) { true -> 1; false -> 0; null -> -1 } }
     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        history.chunked(7).forEach { week ->
+        cells.chunked(7).forEach { week ->
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 week.forEach { day ->
                     Box(
                         modifier = Modifier.size(14.dp).clip(RoundedCornerShape(3.dp))
-                            .background(when (day) { true -> done; false -> missed; null -> missed.copy(alpha = 0.25f) })
+                            .background(when (day) { 1 -> done; 0 -> missed; -1 -> missed.copy(alpha = 0.25f); else -> androidx.compose.ui.graphics.Color.Transparent })
                     )
                 }
             }
@@ -186,13 +193,14 @@ private fun HabitHeatmap(history: List<Boolean?>) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habit) -> Unit) {
+private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habit) -> Unit, weekStart: java.time.DayOfWeek = java.time.DayOfWeek.SATURDAY, persian: Boolean = false) {
     var name by rememberSaveable { mutableStateOf(initial.name) }
     var emoji by rememberSaveable { mutableStateOf(initial.emoji) }
     var area by rememberSaveable { mutableStateOf(initial.area) }
     var time by rememberSaveable { mutableStateOf(initial.timeOfDay) }
     var days by rememberSaveable { mutableStateOf(initial.daysOfWeek) }
-    val weekdays = listOf("SAT", "SUN", "MON", "TUE", "WED", "THU", "FRI")
+    // Stored as SAT…FRI; shown from the chosen first day, in Persian letters with the Persian calendar
+    val weekdays = (0L until 7L).map { weekStart.plus(it).name.take(3) }
     val selectedDays = days.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     AlertDialog(
@@ -222,7 +230,7 @@ private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habi
                                 val next = if (d in selectedDays) selectedDays - d else selectedDays + d
                                 days = weekdays.filter { it in next }.joinToString(",")
                             },
-                            label = { Text(d.lowercase().replaceFirstChar(Char::uppercase)) },
+                            label = { Text(if (persian) persianDayLetter(d) else d.lowercase().replaceFirstChar(Char::uppercase)) },
                             colors = loomChipColors()
                         )
                     }
@@ -236,4 +244,8 @@ private fun HabitEditDialog(initial: Habit, onDismiss: () -> Unit, onSave: (Habi
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+private fun persianDayLetter(day: String): String = when (day) {
+    "SAT" -> "ش"; "SUN" -> "ی"; "MON" -> "د"; "TUE" -> "س"; "WED" -> "چ"; "THU" -> "پ"; else -> "ج"
 }

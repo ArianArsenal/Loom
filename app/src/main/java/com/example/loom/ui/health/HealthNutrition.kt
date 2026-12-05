@@ -68,8 +68,9 @@ fun HealthNutrition(viewModel: HealthViewModel) {
     if (showLogMeal) LogMealDialog(logging = viewModel, onDismiss = { showLogMeal = false })
 
     fun delete(log: ConsumedFoodLog) {
+        val day = com.example.loom.util.DateUtils.getTodayDateId()
         viewModel.removeConsumedFoodLog(log)
-        messenger.show("Removed ${log.foodName}") { viewModel.restoreMeal(log) }
+        messenger.show("Removed ${log.foodName}") { viewModel.restoreMeal(log, day) }
     }
 
     editingMealId?.let { id ->

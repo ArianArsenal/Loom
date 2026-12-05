@@ -123,7 +123,7 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
                 val removedLog = currentLogs.last()
                 record.copy(
                     waterLogsJson = Json.encodeToString(currentLogs.dropLast(1)),
-                    waterIntakeMl = (record.waterIntakeMl - (removedLog.amountMl * removedLog.hydrationFactor).toInt()).coerceAtLeast(0)
+                    waterIntakeMl = (record.waterIntakeMl - (removedLog.amountMl * removedLog.hydrationFactor).roundToInt()).coerceAtLeast(0)
                 )
             } else {
                 record.copy(waterIntakeMl = (record.waterIntakeMl - amountMl).coerceAtLeast(0))
@@ -200,17 +200,19 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     // --- Tasks Engine ---
     fun getAllTasks(): Flow<List<Task>> = dao.getAllTasks()
 
-    /** Tasks due on, or completed during, the given calendar dates (inclusive). */
+    /** Tasks due on, or completed during, the given days (inclusive; days start at the "new day" hour). */
     fun getTasksBetween(from: java.time.LocalDate, to: java.time.LocalDate): Flow<List<Task>> {
         val zone = java.time.ZoneId.systemDefault()
+        val rollover = DateUtils.rolloverOffsetHours
         return dao.getTasksInRange(
             from.toString(), to.toString(),
-            from.atStartOfDay(zone).toInstant().toEpochMilli(),
-            to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            from.atTime(rollover, 0).atZone(zone).toInstant().toEpochMilli(),
+            to.plusDays(1).atTime(rollover, 0).atZone(zone).toInstant().toEpochMilli()
         )
     }
     suspend fun insertTask(task: Task) = dao.insertTask(task)
     suspend fun updateTask(task: Task) = dao.updateTask(task)
+    suspend fun getTaskById(id: Int): Task? = dao.getTaskById(id)
     suspend fun deleteTask(task: Task) = dao.deleteTask(task)
 
     fun getAllTaskSections(): Flow<List<TaskSection>> = dao.getAllTaskSections()

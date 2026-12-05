@@ -68,6 +68,12 @@ class HabitsViewModel @Inject constructor(
     private val userPreferences: UserPreferences
 ) : ViewModel() {
 
+    /** First day of the week and whether Persian names are used (Settings ▸ Date & Time). */
+    val weekSetup: kotlinx.coroutines.flow.StateFlow<Pair<java.time.DayOfWeek, Boolean>> = kotlinx.coroutines.flow.combine(
+        userPreferences.weekStartFlow, userPreferences.calendarSystemFlow
+    ) { start, system -> (runCatching { java.time.DayOfWeek.valueOf(start) }.getOrDefault(java.time.DayOfWeek.SATURDAY)) to (system == "Jalali") }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), java.time.DayOfWeek.SATURDAY to false)
+
     private val todayFlow = DateUtils.todayDateIdFlow.map { LocalDate.parse(it) }
 
     private val minuteTicker = flow { while (true) { emit(Unit); delay(60_000) } }

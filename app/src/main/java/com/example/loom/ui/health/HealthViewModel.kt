@@ -289,7 +289,7 @@ class HealthViewModel @Inject constructor(
     fun saveHealthCardOrder(order: List<String>) = viewModelScope.launch { userPreferences.saveHealthCardOrder(order) }
     fun deleteDailyWeight() = viewModelScope.launch { repository.editRecord { it.copy(weightLogKg = 0f) } }
     /** Undo of [deleteDailyWeight]: puts the value back on the day only (the profile already has it). */
-    fun restoreDailyWeight(kg: Float) = viewModelScope.launch { repository.editRecord { it.copy(weightLogKg = kg) } }
+    fun restoreDailyWeight(kg: Float, dateId: String = DateUtils.getTodayDateId()) = viewModelScope.launch { repository.editRecord(dateId) { it.copy(weightLogKg = kg) } }
 
     val customWaterContainers: StateFlow<List<WaterContainer>> = userPreferences.customWaterContainersFlow.map { try { jsonParser.decodeFromString<List<WaterContainer>>(it) } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val waterLogs: StateFlow<List<WaterLog>> = todayRecord.map { try { jsonParser.decodeFromString<List<WaterLog>>(it?.waterLogsJson ?: "[]") } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -300,7 +300,7 @@ class HealthViewModel @Inject constructor(
         repository.stampWaterGoal(userPreferences.waterDailyGoalFlow.first())
         userPreferences.saveWaterDailyGoal(finalGoal, isAuto)
     }
-    fun restoreWaterLog(log: WaterLog) = viewModelScope.launch { repository.editWaterLogs { it + log } }
+    fun restoreWaterLog(log: WaterLog, dateId: String = DateUtils.getTodayDateId()) = viewModelScope.launch { repository.editWaterLogs(dateId) { it + log } }
     fun saveCustomWaterContainers(containers: List<WaterContainer>) = viewModelScope.launch { userPreferences.saveCustomWaterContainers(Json.encodeToString(containers)) }
     fun logDetailedWater(container: WaterContainer) = viewModelScope.launch { val newLog = WaterLog(id = UUID.randomUUID().toString(), containerName = container.name, emoji = container.iconEmoji, amountMl = container.volumeMl, hydrationFactor = container.hydrationFactor, timestamp = System.currentTimeMillis()); repository.editWaterLogs { it + newLog } }
     fun removeDetailedWaterLog(logId: String) = viewModelScope.launch { repository.editWaterLogs { logs -> logs.filter { it.id != logId } } }
@@ -325,7 +325,7 @@ class HealthViewModel @Inject constructor(
     override fun addFoodItemToPantry(food: FoodItem) { viewModelScope.launch { foodLogger.addToPantry(food) } }
     override fun deleteFoodFromPantry(food: FoodItem) { viewModelScope.launch { foodLogger.deleteFromPantry(food) } }
     fun changeMealServings(log: ConsumedFoodLog, servings: Float) = viewModelScope.launch { foodLogger.changeServings(log, servings) }
-    fun restoreMeal(log: ConsumedFoodLog) = viewModelScope.launch { foodLogger.restore(log) }
+    fun restoreMeal(log: ConsumedFoodLog, dateId: String = DateUtils.getTodayDateId()) = viewModelScope.launch { foodLogger.restore(log, dateId) }
 
     override val favoriteFoods: StateFlow<Set<String>> = foodShortcuts.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val mealTemplates: StateFlow<List<com.example.loom.data.food.MealTemplate>> = foodShortcuts.templates.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -360,7 +360,7 @@ class HealthViewModel @Inject constructor(
     fun saveDefaultWaterIncrement(ml: Int) = viewModelScope.launch { userPreferences.saveDefaultWaterIncrement(ml) }
     fun selectDefaultContainer(container: WaterContainer) = viewModelScope.launch { userPreferences.saveDefaultContainer(container.id, container.volumeMl) }
     val defaultContainerId: StateFlow<String> = userPreferences.defaultContainerIdFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
-    fun removeConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch { repository.removeConsumedFood(log.id) }
+    fun removeConsumedFoodLog(log: ConsumedFoodLog) = viewModelScope.launch { foodLogger.remove(log) }
     /** History and records from before today, so "Last" never shows the entry just logged. */
     suspend fun exerciseStats(name: String): ExerciseStats {
         val today = DateUtils.getTodayDateId()
@@ -475,7 +475,7 @@ class HealthViewModel @Inject constructor(
         if (start) userPreferences.setFastingState(true, System.currentTimeMillis(), goalHours) else userPreferences.setFastingState(false, 0L, goalHours)
         com.example.loom.reminders.ReminderScheduler.rescheduleAll(appContext, userPreferences)
     }
-    fun logSleep(hours: Float, rating: Int) = viewModelScope.launch { repository.editRecord { it.copy(sleepHours = hours, sleepRating = rating) } }
+    fun logSleep(hours: Float, rating: Int, dateId: String = DateUtils.getTodayDateId()) = viewModelScope.launch { repository.editRecord(dateId) { it.copy(sleepHours = hours, sleepRating = rating) } }
 
     // --- Body measurements: every day that has some, newest values shown with their change ---
     @OptIn(ExperimentalCoroutinesApi::class)

@@ -32,6 +32,10 @@ object DateUtils {
     fun logicalDayStartMillis(): Long =
         getLogicalToday().atTime(rolloverOffsetHours, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
 
+    /** The logical day a moment belongs to (before the "new day starts at" hour it is the day before). */
+    fun logicalDateId(millis: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
+        java.time.Instant.ofEpochMilli(millis).atZone(zone).minusHours(rolloverOffsetHours.toLong()).toLocalDate().toString()
+
     // ISO yyyy-MM-dd with ASCII digits regardless of device locale: these strings are database keys
     fun getTodayDateId(): String = getLogicalToday().toString()
 

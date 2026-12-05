@@ -89,6 +89,12 @@ object BackupJsonNormalizer {
                 if (space == null || space.isMissing("id")) { skipped++; return@forEach }
                 if (space.isMissing("title")) space.addProperty("title", "")
                 if (space.isMissing("icon")) space.addProperty("icon", "📄")
+                // Every other field gets its default too: a missing one reached a NOT NULL column as null
+                if (space.isMissing("bannerUrl")) space.addProperty("bannerUrl", "")
+                if (space.isMissing("tagsJson")) space.addProperty("tagsJson", "[]")
+                if (space.isMissing("updatedAt")) space.addProperty("updatedAt", 0L)
+                if (space.isMissing("deletedAt")) space.addProperty("deletedAt", 0L)
+                listOf("isPinned", "isPrivate", "isDeleted").forEach { if (space.isMissing(it)) space.addProperty(it, false) }
                 keep.add(space)
             }
             root.add("notionSpaces", keep)

@@ -44,6 +44,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -201,7 +202,7 @@ object LoomWidgets {
     }
 
     /** While the app process is alive, keep widgets in sync with every change to today's data. */
-    @OptIn(FlowPreview::class)
+    @OptIn(FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun keepUpdated(context: Context, scope: CoroutineScope) {
         val d = deps(context)
         val prefs = d.userPreferences()
@@ -211,7 +212,11 @@ object LoomWidgets {
                 d.trackerDao().getAllTasks(),
                 prefs.isFastingFlow,
                 prefs.waterDailyGoalFlow,
-                d.habitDao().observeChecksBetween(DateUtils.getTodayDateId(), DateUtils.getTodayDateId())
+                // Today's checks follow the day change; habits added or archived refresh too
+                combine(
+                    DateUtils.todayDateIdFlow.flatMapLatest { day -> d.habitDao().observeChecksBetween(day, day) },
+                    d.habitDao().observeHabits()
+                ) { _, _ -> Unit }
             ) { _, _, _, _, _ -> Unit }
                 .debounce(500)
                 .collect { runCatching { refresh(context) } }

@@ -8,6 +8,7 @@ import coil.memory.MemoryCache
 import com.example.loom.data.backup.BackupManager
 import com.example.loom.data.local.preferences.UserPreferences
 import com.example.loom.reminders.ReminderScheduler
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,11 +29,16 @@ class LoomApplication : Application(), ImageLoaderFactory {
         super.onCreate()
 
         ReminderScheduler.createChannels(this)
+        // "New day starts at": reminders, widgets and alarms run without the app open, so load it here
+        // (a quick local read) and keep it in sync, instead of relying on Home being opened first
+        com.example.loom.util.DateUtils.rolloverOffsetHours =
+            kotlinx.coroutines.runBlocking { userPreferences.dayRolloverHourFlow.first() }
         val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         appScope.launch {
             ReminderScheduler.rescheduleAll(this@LoomApplication, userPreferences)
         }
         com.example.loom.widget.LoomWidgets.keepUpdated(this, appScope)
+        appScope.launch { userPreferences.dayRolloverHourFlow.collect { com.example.loom.util.DateUtils.rolloverOffsetHours = it } }
         // Health Connect: sync on each start while the app is in use (if the user turned it on)
         appScope.launch {
             runCatching { com.example.loom.data.health.HealthConnectSync.syncIfEnabled(this@LoomApplication, trackerRepository) }

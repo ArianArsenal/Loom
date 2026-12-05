@@ -193,8 +193,9 @@ fun HealthHydration(viewModel: HealthViewModel) {
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
                         )
                         IconButton(onClick = {
+                            val day = com.example.loom.util.DateUtils.getTodayDateId()
                             viewModel.removeDetailedWaterLog(log.id)
-                            messenger.show("Removed ${log.containerName}") { viewModel.restoreWaterLog(log) }
+                            messenger.show("Removed ${log.containerName}") { viewModel.restoreWaterLog(log, day) }
                         }) { Icon(Icons.Default.Close, contentDescription = "Remove ${log.containerName} at ${formatClock(log.timestamp)}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
