@@ -153,7 +153,7 @@ class HealthViewModel @Inject constructor(
     val trendDays: StateFlow<Int> = _trendDays.asStateFlow()
     fun setTrendDays(days: Int) { _trendDays.value = days }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     val trends: StateFlow<TrendData> = combine(_trendDays, DateUtils.todayDateIdFlow) { days, todayId -> days to LocalDate.parse(todayId) }
         .flatMapLatest { (days, today) ->
             val from = today.minusDays(days - 1L)
@@ -162,7 +162,7 @@ class HealthViewModel @Inject constructor(
                 userPreferences.targetCaloriesFlow,
                 userPreferences.targetProteinFlow,
                 userPreferences.waterDailyGoalFlow,
-                repository.getDiaryNotesBetween(today.minusDays(730), today)
+                repository.getMoodsBetween(today.minusDays(730), today)
             ) { records, calTarget, proteinTarget, waterGoal, journal ->
                 val byDate = records.associateBy { it.dateId }
                 val moodByDate = journal.filter { it.mood > 0 }.associate { it.dateId to it.mood.toFloat() }
@@ -183,9 +183,11 @@ class HealthViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
+        // Quick taps (water, ticks) rewrite the day several times; recompute once they settle
+        .debounce(150)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TrendData())
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
     val streaks: StateFlow<Streaks> = DateUtils.todayDateIdFlow
         .flatMapLatest { todayId ->
             val today = LocalDate.parse(todayId)
@@ -228,6 +230,7 @@ class HealthViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
+        .debounce(150)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Streaks())
 
     private fun decodeRoster(json: String): List<SupplementItem> = try { jsonParser.decodeFromString(json) } catch (_: Exception) { emptyList() }

@@ -1,6 +1,5 @@
 package com.example.loom.ui.sandbox
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -813,7 +812,7 @@ fun SandboxHubScreen(
                             icon = showCloneSaveDialog!!.icon, // Inherit native icon automatically
                             blocks = showCloneSaveDialog!!.blocks
                         )
-                        Toast.makeText(context, "Layout saved!", Toast.LENGTH_SHORT).show()
+                        scope.launch { snackbarHostState.showSnackbar("Layout \"$finalName\" saved") }
                         templateTrashTrigger++
                         showCloneSaveDialog = null
                         showCreateDialog = true

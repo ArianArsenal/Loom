@@ -1,5 +1,6 @@
 package com.example.loom.ui.settings
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -7,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,8 +31,11 @@ fun BugReportScreen(onNavigateBack: () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var selectedTag by rememberSaveable { mutableStateOf(tags[0]) }
     var triedToSend by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     Scaffold(
+        snackbarHost = { com.example.loom.ui.home.components.LoomSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Report a Bug", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
@@ -127,7 +130,10 @@ fun BugReportScreen(onNavigateBack: () -> Unit) {
                 onClick = {
                     triedToSend = true
                     // Only leave once an email app actually took the report; otherwise keep the text
-                    if (title.isNotBlank() && description.isNotBlank() && sendBugReportEmail(context, selectedTag, title, description)) onNavigateBack()
+                    if (title.isNotBlank() && description.isNotBlank()) {
+                        if (sendBugReportEmail(context, selectedTag, title, description)) onNavigateBack()
+                        else scope.launch { snackbarHostState.showSnackbar("No email app found. Your report was kept.") }
+                    }
                 },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().height(52.dp)
@@ -180,7 +186,6 @@ private fun sendBugReportEmail(context: Context, tag: String, title: String, des
         context.startActivity(Intent.createChooser(intent, "Send Bug Report via..."))
         true
     } else {
-        Toast.makeText(context, "No email app found. Your report was kept.", Toast.LENGTH_LONG).show()
         false
     }
 }

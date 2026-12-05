@@ -53,8 +53,6 @@ class CalendarViewModel @Inject constructor(
     private val userPreferences: UserPreferences
 ) : ViewModel() {
 
-    val currentMonth = MutableStateFlow(YearMonth.now())
-
     // --- Visible month: Gregorian or Jalali (a Jalali month spans two Gregorian months) ---
     private val monthOffset = MutableStateFlow(0)
     val calendarSystem: StateFlow<String> = userPreferences.calendarSystemFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "Gregorian")
@@ -80,8 +78,6 @@ class CalendarViewModel @Inject constructor(
 
     private val _selectedDateSnapshot = MutableStateFlow<DailySnapshot?>(null)
     val selectedDateSnapshot: StateFlow<DailySnapshot?> = _selectedDateSnapshot.asStateFlow()
-
-    val allPresets: StateFlow<List<WorkoutPreset>> = repository.getAllPresets().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val exerciseTemplates: StateFlow<List<ExerciseTemplate>> = repository.getAllTemplates().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allSkincareRoutines: StateFlow<List<SkincareRoutine>> = repository.getAllSkincareRoutines().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

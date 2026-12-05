@@ -682,7 +682,10 @@ fun SettingsScreen(
                         copies.forEach { copy ->
                             SettingsRow(
                                 Icons.Default.History, copy.label,
-                                Instant.ofEpochMilli(copy.createdAt).atZone(ZoneId.systemDefault()).format(formatter),
+                                Instant.ofEpochMilli(copy.createdAt).atZone(ZoneId.systemDefault()).let { at ->
+                                    if (com.example.loom.util.DateUtils.jalali) com.example.loom.ui.home.components.shortDateLabel(at.toLocalDate().toString(), true) + " · " + com.example.loom.ui.home.components.formatClock(copy.createdAt)
+                                    else at.format(formatter)
+                                },
                                 onClick = { safetyToRestore = copy.path }
                             )
                         }

@@ -39,6 +39,7 @@ class LoomApplication : Application(), ImageLoaderFactory {
         }
         com.example.loom.widget.LoomWidgets.keepUpdated(this, appScope)
         appScope.launch { userPreferences.dayRolloverHourFlow.collect { com.example.loom.util.DateUtils.rolloverOffsetHours = it } }
+        appScope.launch { userPreferences.calendarSystemFlow.collect { com.example.loom.util.DateUtils.jalali = it == "Jalali" } }
         // Health Connect: sync on each start while the app is in use (if the user turned it on)
         appScope.launch {
             runCatching { com.example.loom.data.health.HealthConnectSync.syncIfEnabled(this@LoomApplication, trackerRepository) }

@@ -154,7 +154,7 @@ class HabitsViewModel @Inject constructor(
         dueTasks.forEach { t ->
             items += TimelineItem(
                 key = "task-${t.id}", slot = DaySlot.ANYTIME, emoji = "📌", title = t.title,
-                subtitle = if (t.targetDate < today.toString()) "Overdue · ${t.targetDate}" else "Due today",
+                subtitle = if (t.targetDate < today.toString()) "Overdue · ${com.example.loom.ui.home.components.shortDateLabel(t.targetDate)}" else "Due today",
                 done = t.isCompleted, action = TimelineAction.ToggleTask(t)
             )
         }

@@ -12,14 +12,16 @@ plugins {
 
 android {
     namespace = "com.example.loom"
+    // Exported schemas let the migration test build old database versions
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.example.loom"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -92,6 +94,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.room.testing)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)

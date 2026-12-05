@@ -57,7 +57,6 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     fun getTodayExercises(): Flow<List<Exercise>> = DateUtils.todayDateIdFlow.flatMapLatest { dao.getExercisesForDate(it) }
 
     fun getDailyRecordFlow(dateId: String): Flow<DailyRecord?> = dao.getDailyRecordFlow(dateId)
-    fun getRecordsForMonth(monthPrefix: String): Flow<List<DailyRecord>> = dao.getRecordsForMonth(monthPrefix)
     suspend fun getExerciseHistory(name: String): List<Exercise> = dao.getExerciseHistory(name)
     fun getAllExercises(): Flow<List<Exercise>> = dao.getAllExercises()
     fun getRecordsBetween(from: java.time.LocalDate, to: java.time.LocalDate): Flow<List<DailyRecord>> = dao.getRecordsBetween(from.toString(), to.toString())
@@ -173,17 +172,6 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
         }
     }
 
-    suspend fun setNutrition(cals: Int, pro: Int, carbs: Int, fats: Int, targetDateId: String = DateUtils.getTodayDateId()) {
-        editRecord(targetDateId) { record ->
-            record.copy(
-                calories = cals.coerceAtLeast(0),
-                protein = pro.coerceAtLeast(0),
-                carbs = carbs.coerceAtLeast(0),
-                fats = fats.coerceAtLeast(0),
-                consumedFoodsJson = if (cals == 0 && pro == 0 && carbs == 0 && fats == 0) "[]" else record.consumedFoodsJson
-            )
-        }
-    }
 
     // --- FOOD PANTRY ---
     /** Word-prefix matches from the full-text index first, then any substring matches. */
@@ -346,7 +334,7 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     // --- Diary Notes & Tags ---
     fun getAllDiaryNotes(): Flow<List<DiaryNote>> = dao.getAllDiaryNotes()
     fun getDiaryNotesBetween(from: java.time.LocalDate, to: java.time.LocalDate): Flow<List<DiaryNote>> = dao.getDiaryNotesBetween(from.toString(), to.toString())
-    suspend fun insertDiaryNoteAndGetId(note: DiaryNote): Long = dao.insertDiaryNote(note)
+    fun getMoodsBetween(from: java.time.LocalDate, to: java.time.LocalDate) = dao.getMoodsBetween(from.toString(), to.toString())
     suspend fun deleteDiaryNote(note: DiaryNote) = dao.deleteDiaryNote(note)
     fun getAllNoteTags(): Flow<List<NoteTag>> = dao.getAllNoteTags()
     suspend fun insertNoteTag(name: String, colorHex: String) = dao.insertNoteTag(NoteTag(name, colorHex))
@@ -468,10 +456,6 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
         }
     }
 
-
-    suspend fun updateDailyRecord(record: DailyRecord) = dao.updateDailyRecord(record)
-
-    fun getExercisesForMonth(monthPrefix: String): Flow<List<Exercise>> = dao.getExercisesForMonth(monthPrefix)
 }
 
 @PublishedApi

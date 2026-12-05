@@ -228,3 +228,6 @@ object FoodSearch {
         return if (tokens.isEmpty()) null else tokens.joinToString(" ") { "$it*" }
     }
 }
+
+/** A journal day and its mood (0 = none), for charts. */
+data class DayMood(val dateId: String, val mood: Int)

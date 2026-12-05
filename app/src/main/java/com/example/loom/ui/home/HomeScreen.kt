@@ -678,7 +678,7 @@ fun CreateTaskDialog(
                     Text("Deadline:", style = MaterialTheme.typography.labelMedium)
                     OutlinedButton(onClick = { showDatePicker = true }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(18.dp)); Spacer(modifier = Modifier.width(8.dp))
-                        Text(deadlineStr.ifBlank { "No Deadline" })
+                        Text(if (deadlineStr.isBlank()) "No Deadline" else com.example.loom.ui.home.components.shortDateLabel(deadlineStr))
                     }
                 }
 

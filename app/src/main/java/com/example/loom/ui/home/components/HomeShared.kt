@@ -37,7 +37,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
@@ -51,11 +50,6 @@ fun GaplessProgressBar(
     Box(modifier = modifier.clip(RoundedCornerShape(50)).background(trackColor)) {
         Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(color))
     }
-}
-
-// --- FIX: Formatter is now dynamically generated to ensure it always uses the current Locale ---
-fun getGlobalDateFormatter(): SimpleDateFormat {
-    return SimpleDateFormat("yyyy-MM-dd", Locale.US)
 }
 
 fun getRemainingDaysText(targetDate: String): String? {
@@ -163,6 +157,19 @@ object MacroColors {
 fun proteinColor(): Color = MaterialTheme.colorScheme.primary
 
 /** Short clock time in the device's style (e.g. 14:05 or 2:05 PM). */
+/**
+ * A short date for a stored yyyy-MM-dd: "Dec 5" (with the year when it isn't this year), or with the
+ * Persian calendar "۱۴ آذر" kept in its own right-to-left run so it reads correctly inside English text.
+ */
+fun shortDateLabel(dateId: String, jalali: Boolean = com.example.loom.util.DateUtils.jalali): String {
+    val date = runCatching { java.time.LocalDate.parse(dateId) }.getOrNull() ?: return dateId
+    val thisYear = date.year == java.time.LocalDate.now().year
+    if (!jalali) return date.format(DateTimeFormatter.ofPattern(if (thisYear) "MMM d" else "MMM d, yyyy", Locale.getDefault()))
+    val j = com.example.loom.util.Jalali.fromGregorian(date)
+    val text = "${j.day} ${com.example.loom.util.Jalali.monthNames[j.month - 1]}" + if (thisYear) "" else " ${j.year}"
+    return "\u2067" + com.example.loom.util.Jalali.persianDigits(text) + "\u2069"
+}
+
 fun formatClock(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
 

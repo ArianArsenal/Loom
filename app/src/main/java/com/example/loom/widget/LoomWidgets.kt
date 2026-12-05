@@ -80,8 +80,7 @@ private data class WidgetData(
             val fastingText = if (prefs.isFastingFlow.first()) {
                 val start = prefs.fastingStartTimeFlow.first()
                 val goal = prefs.fastingGoalHoursFlow.first()
-                val fmt = DateTimeFormatter.ofPattern("HH:mm")
-                fun t(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(fmt)
+                fun t(ms: Long) = com.example.loom.ui.home.components.formatClock(ms)
                 "Fasting since ${t(start)} · ${goal}h goal ends ${t(start + goal * 3_600_000L)}"
             } else null
             return WidgetData(
@@ -171,7 +170,7 @@ private fun TodayContent(data: WidgetData) {
         }
         val task = data.nextTask
         Text(
-            if (task == null) "No open tasks" else "Next: ${task.title}" + (if (task.targetDate.isNotBlank()) " · ${task.targetDate}" else ""),
+            if (task == null) "No open tasks" else "Next: ${task.title}" + (if (task.targetDate.isNotBlank()) " · ${com.example.loom.ui.home.components.shortDateLabel(task.targetDate)}" else ""),
             style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp),
             maxLines = 2
         )

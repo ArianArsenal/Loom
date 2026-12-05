@@ -144,6 +144,9 @@ fun HealthWorkout(viewModel: HealthViewModel) {
     var sessionToDelete by rememberSaveable { mutableStateOf<String?>(null) }
     var editingExerciseId by rememberSaveable { mutableStateOf<Int?>(null) }
 
+    // Unticked sets per exercise, parsed once per change (rows use it for the rest timer)
+    val openSets = remember(todayExercises) { todayExercises.associate { e -> e.id to WorkoutSets.of(e).count { !it.done } } }
+    val openSetsTotal = remember(openSets) { openSets.values.sum() }
     val sessions = remember(todayExercises) {
         todayExercises.groupBy { it.sessionId ?: it.presetName?.takeIf { n -> n.isNotBlank() }?.let { n -> "routine:$n" } ?: "single" }
             .map { (key, list) -> WorkoutSession(key, list.first().presetName?.takeIf { it.isNotBlank() }, list) }
@@ -238,10 +241,11 @@ fun HealthWorkout(viewModel: HealthViewModel) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     session.exercises.forEach { exercise ->
                         key(exercise.id) {
+                            val otherSetsLeft = openSetsTotal - (openSets[exercise.id] ?: 0)
                             ExerciseRow(
                                 exercise = exercise,
                                 viewModel = viewModel,
-                                otherSetsLeft = todayExercises.filter { it.id != exercise.id }.sumOf { e -> WorkoutSets.of(e).count { !it.done } },
+                                otherSetsLeft = otherSetsLeft,
                                 onEdit = { editingExerciseId = exercise.id },
                                 onDelete = {
                                     viewModel.deleteExercise(exercise)

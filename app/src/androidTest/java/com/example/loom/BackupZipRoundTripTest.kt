@@ -45,7 +45,7 @@ class BackupZipRoundTripTest {
         userPreferences = UserPreferences(context)
         // Restores rewrite app settings: remember them and put them back afterwards
         savedPrefs = runBlocking { userPreferences.snapshot() }
-        backupManager = BackupManager(context, db, db.trackerDao, db.sandboxDao, userPreferences, db.habitDao)
+        backupManager = BackupManager(context, db, db.trackerDao, db.sandboxDao, userPreferences, db.habitDao, db.birthdayDao)
         mediaFile = File(context.filesDir, "media_roundtrip_test.png").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
     }
 

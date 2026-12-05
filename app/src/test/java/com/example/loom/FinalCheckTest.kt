@@ -29,4 +29,16 @@ class FinalCheckTest {
         assertTrue(adjusted.any(MacroAdjustment::isAdjustment))
         assertEquals(1, adjusted.filterNot(MacroAdjustment::isAdjustment).size)
     }
+
+    @Test
+    fun shortDatesFollowTheCalendarSetting() {
+        val year = java.time.LocalDate.now().year
+        assertEquals("Mar 21", com.example.loom.ui.home.components.shortDateLabel("$year-03-21", jalali = false))
+        assertEquals("Mar 21, 2001", com.example.loom.ui.home.components.shortDateLabel("2001-03-21", jalali = false))
+        // 1 Farvardin, isolated as right-to-left text with Persian digits
+        val persian = com.example.loom.ui.home.components.shortDateLabel("$year-03-21", jalali = true)
+        assertTrue(persian.startsWith("⁧") && persian.endsWith("⁩"))
+        assertTrue(persian.contains("۱ فروردین"))
+        assertEquals("not a date", com.example.loom.ui.home.components.shortDateLabel("not a date", jalali = false))
+    }
 }

@@ -20,6 +20,9 @@ object DateUtils {
     // --- Updated by HomeViewModel from the "New day starts at" setting ---
     private val rolloverHours = MutableStateFlow(2)
 
+    /** The Persian calendar setting, kept here (like the rollover hour) for text built outside screens. */
+    @Volatile var jalali: Boolean = false
+
     var rolloverOffsetHours: Int
         get() = rolloverHours.value
         set(value) { rolloverHours.value = value }
