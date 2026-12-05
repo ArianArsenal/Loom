@@ -57,6 +57,7 @@ class MainActivity : FragmentActivity() {
             lastStoppedAt = android.os.SystemClock.elapsedRealtime()
             com.example.loom.util.SecurityManager.diaryUnlocked = false
             com.example.loom.util.SecurityManager.spacesUnlocked = false
+            com.example.loom.util.SecurityManager.unlockedSpaceIds.clear()
         }
     }
 
@@ -157,20 +158,21 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    if (showEmergencyDialog) {
+                    if (showEmergencyDialog && !locked.value) {
                         AlertDialog(
                             onDismissRequest = { },
-                            title = { Text("App Recovered from Crash", color = MaterialTheme.colorScheme.error, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
-                            text = { Text("Loom closed unexpectedly, but we successfully intercepted and saved your data before the crash.\n\nWould you like to export this emergency backup to your phone to keep it safe?") },
+                            title = { com.example.loom.ui.home.components.DialogTitle("App recovered from a crash") },
+                            text = { Text("Loom closed unexpectedly, but your data was saved before the crash.\n\nExport this emergency backup to your phone to keep it safe?") },
                             confirmButton = {
-                                Button(onClick = {
-                                    val dateStr = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.getDefault()).format(Date())
-                                    emergencyExportLauncher.launch("Loom_Emergency_Backup_$dateStr.json")
-                                    showEmergencyDialog = false
-                                }) { Text("Export Backup") }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { emergencyFile.delete(); showEmergencyDialog = false }) { Text("Discard", color = Color.Gray) }
+                                com.example.loom.ui.home.components.DialogActions(
+                                    onCancel = { emergencyFile.delete(); showEmergencyDialog = false }
+                                ) {
+                                    com.example.loom.ui.home.components.DialogButton(onClick = {
+                                        val dateStr = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.getDefault()).format(Date())
+                                        emergencyExportLauncher.launch("Loom_Emergency_Backup_$dateStr.json")
+                                        showEmergencyDialog = false
+                                    }) { Text("Export") }
+                                }
                             }
                         )
                     }

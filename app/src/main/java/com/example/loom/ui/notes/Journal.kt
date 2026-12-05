@@ -27,6 +27,14 @@ object JournalMerge {
 
     data class Result(val save: List<DiaryNote>, val delete: List<DiaryNote>)
 
+    /** All entries after giving undated notes their day and merging same-day ones (restore uses this). */
+    fun prepareAll(notes: List<DiaryNote>, rolloverHours: Int, zone: ZoneId = ZoneId.systemDefault()): List<DiaryNote> {
+        if (notes.none { it.dateId.isBlank() }) return notes
+        val result = merge(notes, rolloverHours, zone)
+        val replaced = (result.delete + result.save).mapTo(HashSet()) { it.id }
+        return notes.filter { it.id !in replaced } + result.save
+    }
+
     private fun blocksOf(n: DiaryNote): List<NoteBlock> {
         val blocks = try { json.decodeFromString<List<NoteBlock>>(n.blocksJson) } catch (_: Exception) { emptyList() }
         return if (blocks.isEmpty() && n.content.isNotBlank()) listOf(textBlock(n.content)) else blocks

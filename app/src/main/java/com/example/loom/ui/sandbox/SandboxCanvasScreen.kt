@@ -309,7 +309,7 @@ fun NotionCanvasScreen(
                                     enabled = isPrivate || canLock,
                                     onClick = {
                                         // This page is open, so it counts as unlocked for the session
-                                        if (!isPrivate) com.example.loom.util.SecurityManager.spacesUnlocked = true
+                                        if (!isPrivate) com.example.loom.util.SecurityManager.unlockedSpaceIds.add(space.id)
                                         isPrivate = !isPrivate
                                         showSpaceMenu = false
                                     }

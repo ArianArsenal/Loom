@@ -52,15 +52,27 @@ fun DiaryScreen(viewModel: DiaryViewModel = hiltViewModel(), openDate: LocalDate
     var openEntryId by rememberSaveable { mutableStateOf<Int?>(null) }
     var newEntryDate by rememberSaveable { mutableStateOf<String?>(null) }
     val unlocker = remember { PrivateUnlocker() }
+    var unreadable by remember { mutableStateOf(false) }
     PrivateUnlockDialogs(unlocker)
+    if (unreadable) {
+        AlertDialog(
+            onDismissRequest = { unreadable = false },
+            title = { DialogTitle("Can't open this entry") },
+            text = { Text("This private entry was locked with a key that isn't on this phone (for example after moving to a new phone). Restore it from a Loom backup to read it.") },
+            confirmButton = { DialogButton(onClick = { unreadable = false }) { Text("OK") } }
+        )
+    }
 
+    var directNote by remember { mutableStateOf<DiaryNote?>(null) }
     fun startEditor(id: Int?, date: String?) { openEntryId = id; newEntryDate = date; editorSession = UUID.randomUUID().toString() }
     fun open(note: DiaryNote) {
+        if (com.example.loom.util.NoteCrypto.isEncrypted(note.blocksJson)) { unreadable = true; return }
         if (note.isPrivate && !SecurityManager.diaryUnlocked) unlocker.request(context, scope, biometric) { startEditor(note.id, null) }
         else startEditor(note.id, null)
     }
     fun openDay(dateId: String) = scope.launch {
         val existing = viewModel.findEntry(dateId)
+        directNote = existing
         if (existing != null) open(existing) else startEditor(null, dateId)
     }
 
@@ -71,7 +83,7 @@ fun DiaryScreen(viewModel: DiaryViewModel = hiltViewModel(), openDate: LocalDate
     val session = editorSession
     if (session != null) {
         NoteEditor(
-            initialNote = remember(session) { entries.firstOrNull { it.id == openEntryId } },
+            initialNote = remember(session) { entries.firstOrNull { it.id == openEntryId } ?: directNote?.takeIf { it.id == openEntryId } },
             startDate = newEntryDate ?: viewModel.today(),
             draftKey = session,
             allTags = tags,

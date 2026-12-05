@@ -18,8 +18,17 @@ import androidx.core.app.NotificationManagerCompat
 object FocusTimer {
     private const val CHANNEL = "focus_timer"
     private const val EXTRA_TEXT = "text"
+    // Every armed timer ("endsAt|armedAt|text" by block id): to cancel ones whose block is gone and re-arm after a reboot
+    private const val PREFS = "loom_focus_timers"
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun schedule(context: Context, blockId: String, endsAt: Long, text: String) {
+        prefs(context).edit().putString(blockId, "$endsAt|${System.currentTimeMillis()}|$text").apply()
+        arm(context, blockId, endsAt, text)
+    }
+
+    private fun arm(context: Context, blockId: String, endsAt: Long, text: String) {
         val am = context.getSystemService(AlarmManager::class.java)
         val pi = pendingIntent(context, blockId, text)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endsAt, pi)
@@ -27,7 +36,31 @@ object FocusTimer {
     }
 
     fun cancel(context: Context, blockId: String) {
+        prefs(context).edit().remove(blockId).apply()
         context.getSystemService(AlarmManager::class.java).cancel(pendingIntent(context, blockId, ""))
+    }
+
+    /** Cancels armed timers whose block no longer exists or isn't running ([runningIds] = running timer blocks). */
+    fun reconcile(context: Context, runningIds: Set<String>) {
+        // Just started ones may not be saved yet (saves wait half a second): leave them a moment
+        val recent = System.currentTimeMillis() - 10_000
+        prefs(context).all.filter { (id, v) -> id !in runningIds && ((v as? String)?.split("|")?.getOrNull(1)?.toLongOrNull() ?: 0L) < recent }
+            .keys.forEach { cancel(context, it) }
+    }
+
+    fun cancelAll(context: Context) {
+        prefs(context).all.keys.forEach { cancel(context, it) }
+    }
+
+    /** After a reboot alarms are gone: arm the ones still in the future again. */
+    fun rearm(context: Context) {
+        val now = System.currentTimeMillis()
+        prefs(context).all.forEach { (id, value) ->
+            val parts = (value as? String)?.split("|", limit = 3)
+            val endsAt = parts?.getOrNull(0)?.toLongOrNull() ?: 0L
+            if (endsAt > now) arm(context, id, endsAt, parts?.getOrNull(2).orEmpty())
+            else prefs(context).edit().remove(id).apply()
+        }
     }
 
     private fun pendingIntent(context: Context, blockId: String, text: String): PendingIntent = PendingIntent.getBroadcast(

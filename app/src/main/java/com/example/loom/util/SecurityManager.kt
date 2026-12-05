@@ -28,6 +28,11 @@ object SecurityManager {
     /** Same for private spaces. */
     @Volatile var spacesUnlocked = false
 
+    /** Spaces made private during this session: open to whoever locked them, not every private space. */
+    val unlockedSpaceIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    fun isSpaceUnlocked(spaceId: String): Boolean = spacesUnlocked || spaceId in unlockedSpaceIds
+
     private tailrec fun Context.getActivity(): FragmentActivity? = when (this) {
         is FragmentActivity -> this
         is ContextWrapper -> baseContext.getActivity()

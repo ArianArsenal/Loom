@@ -74,8 +74,8 @@ fun SandboxMainScreen(
 
     // A page restored after the app was closed must not open a private space without unlocking
     LaunchedEffect(spaceSummaries) {
-        if (spaceSummaries.isEmpty() || SecurityManager.spacesUnlocked) return@LaunchedEffect
-        val ids = spaceSummaries.filter { it.isPrivate }.mapTo(HashSet()) { it.id }
+        if (spaceSummaries.isEmpty()) return@LaunchedEffect
+        val ids = spaceSummaries.filter { it.isPrivate && !SecurityManager.isSpaceUnlocked(it.id) }.mapTo(HashSet()) { it.id }
         if (spaceBackstack.any { it in ids }) {
             spaceBackstack = emptyList()
             currentRoute = SandboxRoute.HUB
@@ -94,7 +94,7 @@ fun SandboxMainScreen(
 
     /** Runs [action] right away, or after unlocking when [space] is private (once per session). */
     val withUnlock = { space: SandboxSpace?, action: () -> Unit ->
-        if (space?.isPrivate == true && !SecurityManager.spacesUnlocked) {
+        if (space?.isPrivate == true && !SecurityManager.isSpaceUnlocked(space.id)) {
             focusManager.clearFocus()
             unlocker.request(context, scope, isBiometricEnabled, action)
         } else action()

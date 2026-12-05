@@ -29,7 +29,8 @@ import kotlin.time.Duration.Companion.milliseconds
 @HiltViewModel
 class SandboxViewModel @Inject constructor(
     private val sandboxDao: SandboxDao,
-    userPreferences: UserPreferences
+    userPreferences: UserPreferences,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
 
     val isBiometricEnabled: StateFlow<Boolean> = userPreferences.biometricEnabledFlow
@@ -69,6 +70,10 @@ class SandboxViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
+        // A timer whose block was deleted, trashed or undone away must not ring later
+        viewModelScope.launch(Dispatchers.IO) {
+            sandboxDao.observeRunningTimerIds().collect { ids -> com.example.loom.reminders.FocusTimer.reconcile(appContext, ids.toSet()) }
+        }
         val cutoff = System.currentTimeMillis() - TRASH_DAYS * 24L * 60 * 60 * 1000
         SpaceWrites.enqueue {
             val expired = sandboxDao.expiredTrash(cutoff)

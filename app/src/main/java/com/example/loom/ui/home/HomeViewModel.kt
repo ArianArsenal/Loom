@@ -371,25 +371,9 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             try {
-                // Last-resort copy in app storage in case the wipe was a mistake
-                backupManager.writeSafetyCopy("pre-wipe")
-
-                trackerDao.wipeDailyRecords()
-                trackerDao.wipeTasks()
-                trackerDao.wipeTaskSections()
-                trackerDao.wipeExercises()
-                trackerDao.wipeFastingSessions()
-                trackerDao.wipeWorkoutPresets()
-                trackerDao.wipeExerciseTemplates()
-                trackerDao.wipeDiaryNotes()
-                trackerDao.wipeNoteTags()
-                trackerDao.wipeSkincareProducts()
-                trackerDao.wipeSkincareRoutines()
-                trackerDao.wipeUserCreatedFoodItems()
-                sandboxDao.wipeAllSpaces()
-                habitDao.wipeChecks()
-                habitDao.wipeHabits()
-                birthdayDao.wipe()
+                // Last-resort copy in app storage in case the wipe was a mistake: no copy, no wipe
+                backupManager.writeSafetyCopy("pre-wipe") ?: throw IllegalStateException("Couldn't save a safety copy first, so nothing was erased")
+                backupManager.wipeDatabase()
 
                 // "Wipe database and preferences" must also clear bio data, supplements, name and PIN
                 userPreferences.clearAll()
@@ -401,6 +385,17 @@ class HomeViewModel @Inject constructor(
                 com.example.loom.data.backup.AutoBackup.reset(context)
                 com.example.loom.data.health.HealthConnectSync.setEnabled(context, false)
                 context.filesDir.listFiles { f -> f.name.startsWith("media_") }?.forEach { it.delete() }
+                // Small stores outside the database, timers, unlocks and caches
+                listOf("loom_templates", "spaces_hub", "loom_rest_timer", "loom_prefs", "loom_focus_timers").forEach { name ->
+                    context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().apply()
+                }
+                com.example.loom.reminders.RestTimer.stop(context)
+                com.example.loom.reminders.FocusTimer.cancelAll(context)
+                com.example.loom.util.SecurityManager.diaryUnlocked = false
+                com.example.loom.util.SecurityManager.spacesUnlocked = false
+                com.example.loom.util.SecurityManager.unlockedSpaceIds.clear()
+                java.io.File(context.cacheDir, "emergency_backup.json").delete()
+                java.io.File(context.cacheDir, "image_cache").deleteRecursively()
 
                 repository.initializeTodayRecord()
                 repository.prepopulateTemplatesIfEmpty()

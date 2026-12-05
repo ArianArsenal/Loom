@@ -61,7 +61,9 @@ class BackupManager @Inject constructor(
     private val habitDao: com.example.loom.data.local.dao.HabitDao,
     private val birthdayDao: com.example.loom.data.local.dao.BirthdayDao
 ) {
-    suspend fun createBackup(): LoomBackup {
+    /** [openPrivate]: exports carry private entries readable (they must restore on another phone);
+     *  safety copies kept inside the app leave them sealed. */
+    suspend fun createBackup(openPrivate: Boolean = true): LoomBackup {
         // Include trashed spaces too: import wipes the whole spaces table
         val spaces = sandboxDao.getAllSpacesOnce().map { it.toDomainModel() }.map { space ->
             SpaceBackupDto(
@@ -81,7 +83,7 @@ class BackupManager @Inject constructor(
             exercises = trackerDao.getAllExercises().first(),
             workoutPresets = trackerDao.getAllPresets().first(),
             exerciseTemplates = trackerDao.getAllTemplates().first(),
-            diaryNotes = trackerDao.getAllDiaryNotes().first().map { com.example.loom.util.NoteCrypto.open(it) },
+            diaryNotes = trackerDao.getAllDiaryNotes().first().map { if (openPrivate) com.example.loom.util.NoteCrypto.open(it) else it },
             noteTags = trackerDao.getAllNoteTags().first(),
             skincareProducts = trackerDao.getAllSkincareProducts().first(),
             skincareRoutines = trackerDao.getAllSkincareRoutines().first(),
@@ -163,8 +165,8 @@ class BackupManager @Inject constructor(
     }
 
     /** Streams the backup as JSON instead of building one giant string in memory. */
-    suspend fun writeBackup(out: OutputStream) {
-        val data = createBackup()
+    suspend fun writeBackup(out: OutputStream, openPrivate: Boolean = true) {
+        val data = createBackup(openPrivate)
         out.bufferedWriter().use { writer -> prettyGson.toJson(data, writer) }
     }
 
@@ -212,7 +214,10 @@ class BackupManager @Inject constructor(
             presets.size + skincareRoutines.size + foodItems.size
         require(totalItems > 0 || !backup.preferences.isNullOrEmpty()) { "Backup contains no data" }
 
-        writeSafetyCopy("pre-import")
+        writeSafetyCopy("pre-import") ?: throw IllegalStateException("Couldn't save a safety copy first, so nothing was changed")
+        val rollover = userPreferences.dayRolloverHourFlow.first()
+        val storedNotes = com.example.loom.ui.notes.JournalMerge.prepareAll(diaryNotes.map(com.example.loom.util.NoteCrypto::open), rollover)
+            .map(com.example.loom.util.NoteCrypto::seal)
 
         // All-or-nothing: a bad row (e.g. a missing NOT NULL field) rolls the whole import back
         db.withTransaction {
@@ -239,7 +244,7 @@ class BackupManager @Inject constructor(
             trackerDao.insertExercises(exercises)
             trackerDao.insertPresets(presets)
             trackerDao.insertTemplates(templates)
-            trackerDao.insertDiaryNotes(diaryNotes)
+            trackerDao.insertDiaryNotes(storedNotes)
             trackerDao.insertNoteTags(noteTags)
             trackerDao.insertSkincareProducts(skincareProducts)
             trackerDao.insertSkincareRoutines(skincareRoutines)
@@ -274,11 +279,31 @@ class BackupManager @Inject constructor(
         return normalized.skippedItems
     }
 
+    /** Empties every table, all or nothing (Settings ▸ Erase). */
+    suspend fun wipeDatabase() = db.withTransaction {
+        trackerDao.wipeDailyRecords()
+        trackerDao.wipeTasks()
+        trackerDao.wipeTaskSections()
+        trackerDao.wipeExercises()
+        trackerDao.wipeFastingSessions()
+        trackerDao.wipeWorkoutPresets()
+        trackerDao.wipeExerciseTemplates()
+        trackerDao.wipeDiaryNotes()
+        trackerDao.wipeNoteTags()
+        trackerDao.wipeSkincareProducts()
+        trackerDao.wipeSkincareRoutines()
+        trackerDao.wipeUserCreatedFoodItems()
+        sandboxDao.wipeAllSpaces()
+        habitDao.wipeChecks()
+        habitDao.wipeHabits()
+        birthdayDao.wipe()
+    }
+
     /** Writes the current data to filesDir/backups, keeping only the newest few copies per label. */
     suspend fun writeSafetyCopy(label: String): File? = try {
         val dir = File(context.filesDir, "backups").apply { mkdirs() }
         val file = File(dir, "$label-${System.currentTimeMillis()}.json")
-        file.outputStream().use { writeBackup(it) }
+        file.outputStream().use { writeBackup(it, openPrivate = false) }
         dir.listFiles { f -> f.name.startsWith("$label-") }
             ?.sortedByDescending { it.lastModified() }
             ?.drop(MAX_SAFETY_COPIES)

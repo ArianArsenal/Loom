@@ -66,9 +66,23 @@ class DiaryViewModel @Inject constructor(
     private val backupManager: com.example.loom.data.backup.BackupManager
 ) : ViewModel() {
 
+    // Autosave, back and leaving the screen can all save: one at a time, and a new entry is inserted once.
+    // The one-time merge in prepare() takes it too, so it can't overwrite a save.
+    private val saveMutex = Mutex()
+
+    // Decrypting through the Keystore is slow: each sealed entry is opened once per version
+    private val openedCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+    private fun openCached(note: DiaryNote): DiaryNote {
+        if (!NoteCrypto.isEncrypted(note.blocksJson) && !NoteCrypto.isEncrypted(note.title)) return note
+        val (title, blocks) = openedCache.getOrPut(note.title + "\u0000" + note.blocksJson) {
+            NoteCrypto.open(note).let { it.title to it.blocksJson }
+        }
+        return note.copy(title = title, blocksJson = blocks)
+    }
+
     /** Entries, newest day first, readable (private ones decrypted in memory only). */
     val entries: StateFlow<List<DiaryNote>> = repository.getAllDiaryNotes()
-        .map { list -> list.map(NoteCrypto::open) }
+        .map { list -> list.map(::openCached) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val tags: StateFlow<List<NoteTag>> = repository.getAllNoteTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -87,13 +101,14 @@ class DiaryViewModel @Inject constructor(
      * Notes from before the journal (or from an older backup) have no day: give them one and merge
      * same-day notes into one entry (safety copy first). Private entries saved before encryption get sealed.
      */
-    private suspend fun prepare() {
+    private suspend fun prepare() = saveMutex.withLock {
         val all = dao.getAllDiaryNotesOnce()
         if (all.any { it.dateId.isBlank() }) {
-            runCatching { backupManager.writeSafetyCopy("pre-journal") }
-            val result = JournalMerge.merge(all.map(NoteCrypto::open), userPreferences.dayRolloverHourFlow.first())
-            result.delete.forEach { dao.deleteDiaryNote(it) }
-            result.save.forEach { dao.insertDiaryNote(NoteCrypto.seal(it)) }
+            // No merge without a safety copy
+            if (backupManager.writeSafetyCopy("pre-journal") != null) {
+                val result = JournalMerge.merge(all.map(NoteCrypto::open), userPreferences.dayRolloverHourFlow.first())
+                dao.applyJournalMerge(result.delete, result.save.map(NoteCrypto::seal))
+            }
         }
         dao.getAllDiaryNotesOnce().filter { it.isPrivate && !NoteCrypto.isEncrypted(it.blocksJson) }.forEach { dao.insertDiaryNote(NoteCrypto.seal(it)) }
     }
@@ -102,7 +117,6 @@ class DiaryViewModel @Inject constructor(
     suspend fun findEntry(dateId: String): DiaryNote? = withContext(Dispatchers.IO) { dao.getDiaryNoteByDate(dateId)?.let(NoteCrypto::open) }
 
     // Autosave, back and leaving the screen can all save: one at a time, and a new entry is inserted once
-    private val saveMutex = Mutex()
     private val draftIds = mutableMapOf<String, Int>()
 
     suspend fun saveEntry(draftKey: String, d: EntryDraft): Int = withContext(Dispatchers.IO) {

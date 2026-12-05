@@ -51,6 +51,7 @@ private val listJson = Json { ignoreUnknownKeys = true }
 
 /** Readable text of an entry for previews and search (checklist items marked). */
 internal fun entryPreview(note: DiaryNote): String {
+    if (com.example.loom.util.NoteCrypto.isEncrypted(note.blocksJson)) return "Private entry that can't be opened on this phone"
     val blocks = try { listJson.decodeFromString<List<NoteBlock>>(note.blocksJson) } catch (_: Exception) { emptyList() }
     return blocks.filter { it.type == "text" || it.type == "check" }
         .joinToString("\n") { (if (it.type == "check") (if (it.isChecked) "[x] " else "[ ] ") else "") + it.content.replace(ZWSP, "") }
@@ -254,7 +255,7 @@ fun NoteCard(note: DiaryNote, tagColor: Color?, height: androidx.compose.ui.unit
                         Text("Locked", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic)
                     }
                 } else {
-                    if (note.title.isNotBlank()) {
+                    if (note.title.isNotBlank() && !com.example.loom.util.NoteCrypto.isEncrypted(note.title)) {
                         Text(note.title, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(preview, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)

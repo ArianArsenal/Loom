@@ -2,6 +2,7 @@ package com.example.loom.data.local.dao
 
 import androidx.room.Dao
 import androidx.room.Delete
+import androidx.room.Transaction
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -192,6 +193,13 @@ interface TrackerDao {
 
     @Delete
     suspend fun deleteDiaryNote(note: DiaryNote)
+
+    /** The one-time journal merge, all or nothing. */
+    @Transaction
+    suspend fun applyJournalMerge(delete: List<DiaryNote>, save: List<DiaryNote>) {
+        delete.forEach { deleteDiaryNote(it) }
+        save.forEach { insertDiaryNote(it) }
+    }
 
     @Query("SELECT * FROM note_tags ORDER BY name ASC")
     fun getAllNoteTags(): Flow<List<NoteTag>>

@@ -98,6 +98,10 @@ interface SandboxDao {
     @Query("DELETE FROM notion_spaces")
     suspend fun wipeAllSpaces()
 
+    /** Pomodoro blocks that are counting down, in spaces not in the trash (their alarm must stay). */
+    @Query("SELECT b.id FROM notion_blocks b JOIN notion_spaces s ON s.id = b.spaceId WHERE b.type = 'TIMER' AND s.isDeleted = 0 AND b.secondaryContent LIKE '%endsAt%'")
+    fun observeRunningTimerIds(): Flow<List<String>>
+
     @Query("UPDATE notion_spaces SET isPinned = :pinned WHERE id = :spaceId")
     suspend fun setPinned(spaceId: String, pinned: Boolean)
 

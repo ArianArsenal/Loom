@@ -77,7 +77,10 @@ class ReminderReceiver : BroadcastReceiver() {
                         if (kind != null) notify(app, kind, iconFor(kind), "${kind.channelName} (test)", "This is how Loom's ${kind.channelName.lowercase()} will look.")
                     }
                     // Boot, app update, clock or time-zone change: alarms must be re-armed
-                    else -> ReminderScheduler.rescheduleAll(app, deps.userPreferences())
+                    else -> {
+                        ReminderScheduler.rescheduleAll(app, deps.userPreferences())
+                        FocusTimer.rearm(app)
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.e("Reminders", "Reminder handling failed", e)

@@ -153,7 +153,9 @@ fun cleanBlocksForDB(blocks: List<SandboxBlock>): List<SandboxBlock> {
  * template or import applied twice would otherwise move blocks out of the first space.
  */
 fun reIdBlocks(blocks: List<SandboxBlock>): List<SandboxBlock> = blocks.map {
-    it.copy(id = java.util.UUID.randomUUID().toString(), children = reIdBlocks(it.children))
+    // A copied Pomodoro starts stopped: its alarm belongs to the original
+    val content = if (it.type == BlockType.TIMER) Json.encodeToString(com.example.loom.ui.sandbox.blocks.TimerMeta.parse(it.secondaryContent).copy(endsAt = 0L, remainingSec = -1)) else it.secondaryContent
+    it.copy(id = java.util.UUID.randomUUID().toString(), secondaryContent = content, children = reIdBlocks(it.children))
 }
 
 private fun SandboxBlock.isEmptyPlaceholder(): Boolean =
