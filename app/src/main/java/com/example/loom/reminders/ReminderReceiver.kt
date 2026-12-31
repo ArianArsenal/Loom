@@ -71,6 +71,7 @@ class ReminderReceiver : BroadcastReceiver() {
                             deps.trackerDao().updateTask(task.copy(status = "DONE", isCompleted = true, completionDateMillis = System.currentTimeMillis()))
                         }
                         NotificationManagerCompat.from(app).cancel(ReminderKind.TASKS.notificationId)
+                        NotificationManagerCompat.from(app).cancel(30_000 + taskId)
                     }
                     ACTION_TEST -> {
                         val kind = runCatching { ReminderKind.valueOf(intent.getStringExtra(EXTRA_KIND) ?: "") }.getOrNull()
@@ -131,6 +132,30 @@ class ReminderReceiver : BroadcastReceiver() {
                     matching.joinToString { it.name }.ifBlank { "Time for your routine." })
             }
 
+            ReminderKind.TASK_DUE -> {
+                // Every task whose reminder time came (once each), up to a few hours late
+                val E = com.example.loom.data.tasks.TaskExtras
+                val reminders = E.reminders(context)
+                val now = System.currentTimeMillis()
+                deps.trackerDao().getAllTasks().first().filter { !it.isCompleted }.forEach { t ->
+                    val r = reminders[t.id.toString()] ?: return@forEach
+                    val at = E.remindAt(t, r) ?: return@forEach
+                    val key = E.shownKey(t, r)
+                    if (at <= now + 30_000 && at > now - 6 * 3_600_000L && !E.wasShown(context, key)) {
+                        E.markShown(context, key)
+                        val due = E.dueAt(t, r)
+                        val text = when {
+                            r.before == 0 -> "Due now"
+                            r.before >= 1440 -> "Due tomorrow at " + due?.toLocalTime()
+                            else -> "Due at " + due?.toLocalTime()
+                        }
+                        notify(context, kind, R.drawable.checklist, t.title, text,
+                            action = if (!t.isRecurring) Triple("Done", ACTION_TASK_DONE, Intent().putExtra(EXTRA_TASK_ID, t.id)) else null,
+                            notificationId = 30_000 + t.id)
+                    }
+                }
+            }
+
             ReminderKind.TASKS -> {
                 val due = deps.trackerDao().getDueTasks(todayId)
                 if (due.isEmpty()) return
@@ -158,7 +183,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 val left = deps.habitDao().getActiveHabitsOnce().filter { it.isScheduledOn(today) && it.id !in done }
                 if (left.isEmpty()) return // all habits done today
                 notify(context, kind, R.drawable.checklist, "${left.size} habit${if (left.size == 1) "" else "s"} left today",
-                    left.take(6).joinToString("\n") { "${it.emoji} ${it.name}" })
+                    left.take(6).joinToString("\n") { if (it.emoji.contains("|")) it.name else "${it.emoji} ${it.name}" })
             }
 
             ReminderKind.BIRTHDAYS -> {
@@ -182,7 +207,7 @@ class ReminderReceiver : BroadcastReceiver() {
         ReminderKind.WATER -> R.drawable.bottle
         ReminderKind.SUPPLEMENTS -> R.drawable.pills
         ReminderKind.SKINCARE -> R.drawable.dropper
-        ReminderKind.TASKS, ReminderKind.HABITS -> R.drawable.checklist
+        ReminderKind.TASKS, ReminderKind.HABITS, ReminderKind.TASK_DUE -> R.drawable.checklist
         ReminderKind.FASTING -> R.drawable.clock
         ReminderKind.RECAP -> R.drawable.bell
     }
@@ -194,7 +219,8 @@ class ReminderReceiver : BroadcastReceiver() {
         icon: Int,
         title: String,
         text: String,
-        action: Triple<String, String, Intent?>? = null
+        action: Triple<String, String, Intent?>? = null,
+        notificationId: Int = kind.notificationId
     ) {
         val nm = NotificationManagerCompat.from(context)
         if (!nm.areNotificationsEnabled()) return
@@ -215,7 +241,7 @@ class ReminderReceiver : BroadcastReceiver() {
             val pi = PendingIntent.getBroadcast(context, 100 + kind.ordinal, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             builder.addAction(0, label, pi)
         }
-        nm.notify(kind.notificationId, builder.build())
+        nm.notify(notificationId, builder.build())
     }
 
     companion object {

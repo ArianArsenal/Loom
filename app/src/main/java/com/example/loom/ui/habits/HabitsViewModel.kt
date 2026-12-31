@@ -133,7 +133,7 @@ class HabitsViewModel @Inject constructor(
         val completedSupplements = decodeList<String>(record?.completedSupplementsJson)
         decodeList<SupplementItem>(rosterJson).filter { it.isScheduledOn(today) }.forEach { s ->
             items += TimelineItem(
-                key = "supp-${s.id}", slot = slotFor(s.timeOfUse), emoji = "💊", title = s.name, subtitle = s.dosage,
+                key = "supp-${s.id}", slot = slotFor(s.timeOfUse), emoji = "ui:pill", title = s.name, subtitle = s.dosage,
                 done = s.id in completedSupplements, action = TimelineAction.ToggleSupplement(s.id)
             )
         }
@@ -145,7 +145,7 @@ class HabitsViewModel @Inject constructor(
             // Done means every step is ticked, exactly as in the Skincare card
             val done = if (products.isEmpty()) r.name in completedRoutines else products.all { "${r.name}_$it" in completedSteps }
             items += TimelineItem(
-                key = "skin-${r.id}", slot = skincareSlot(r), emoji = "🧴", title = r.name,
+                key = "skin-${r.id}", slot = skincareSlot(r), emoji = "ui:lotion-outline", title = r.name,
                 subtitle = if (products.isEmpty()) "" else "${products.count { "${r.name}_$it" in completedSteps }}/${products.size} steps",
                 done = done, action = TimelineAction.ToggleSkincare(r.name, products)
             )
@@ -153,7 +153,7 @@ class HabitsViewModel @Inject constructor(
 
         dueTasks.forEach { t ->
             items += TimelineItem(
-                key = "task-${t.id}", slot = DaySlot.ANYTIME, emoji = "📌", title = t.title,
+                key = "task-${t.id}", slot = DaySlot.ANYTIME, emoji = "ui:pin-outline", title = t.title,
                 subtitle = if (t.targetDate < today.toString()) "Overdue · ${com.example.loom.ui.home.components.shortDateLabel(t.targetDate)}" else "Due today",
                 done = t.isCompleted, action = TimelineAction.ToggleTask(t)
             )
@@ -162,7 +162,7 @@ class HabitsViewModel @Inject constructor(
         val (fastingOn, start, goal) = fasting
         if (fastingOn && start > 0) {
             val end = com.example.loom.ui.home.components.formatClock(start + goal * 3_600_000L)
-            items += TimelineItem(key = "fasting", slot = DaySlot.ANYTIME, emoji = "⏳", title = "Fasting", subtitle = "${goal}h goal · ends $end",
+            items += TimelineItem(key = "fasting", slot = DaySlot.ANYTIME, emoji = "ui:timer-sand", title = "Fasting", subtitle = "${goal}h goal · ends $end",
                 done = System.currentTimeMillis() >= start + goal * 3_600_000L)
         }
 
@@ -173,6 +173,8 @@ class HabitsViewModel @Inject constructor(
     // --- Actions ---
 
     fun toggleHabit(habitId: Int) = viewModelScope.launch { habitDao.toggleCheck(habitId, DateUtils.getTodayDateId()) }
+    /** Ticks or unticks a habit on any day (a forgotten one, from its 12-week grid) */
+    fun toggleHabitOn(habitId: Int, day: LocalDate) = viewModelScope.launch { if (!day.isAfter(DateUtils.getLogicalToday())) habitDao.toggleCheck(habitId, day.toString()) }
 
     /** Tasks are completed through [onToggleTask] (HomeViewModel handles recurring tasks). */
     fun perform(action: TimelineAction, onToggleTask: (Task) -> Unit) {
@@ -197,14 +199,45 @@ class HabitsViewModel @Inject constructor(
         }
     }
 
-    fun saveHabit(habit: Habit) = viewModelScope.launch {
+    private val links get() = repository.habitLinks
+
+    /** Habit id -> what completes it automatically */
+    val habitLinks: StateFlow<Map<Int, com.example.loom.data.habits.HabitLinks.Kind>> = (links?.linksFlow ?: kotlinx.coroutines.flow.flowOf(emptyMap()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    /** Your own areas (prefs "habit_areas", at first Sleep/Body/Work/Mind), plus any a habit still uses */
+    val areas: StateFlow<List<String>> = combine(userPreferences.stringFlow(AREAS_KEY, ""), habits) { json, list ->
+        val mine = HabitAreas.parse(json)
+        mine + list.map { it.area }.filter { it.isNotBlank() && it !in mine }.distinct()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Habit.AREAS)
+
+    fun saveHabit(habit: Habit, link: com.example.loom.data.habits.HabitLinks.Kind? = habitLinks.value[habit.id]) = viewModelScope.launch {
         val toSave = if (habit.id == 0) habit.copy(orderIndex = habitDao.nextOrderIndex(), createdAt = System.currentTimeMillis()) else habit
-        habitDao.upsertHabit(toSave)
+        val rowId = habitDao.upsertHabit(toSave)
+        val id = if (toSave.id != 0) toSave.id else rowId.toInt()
+        if (id > 0) links?.setLink(id, link, DateUtils.getTodayDateId())
+    }
+
+    fun addArea(name: String) = viewModelScope.launch {
+        val clean = name.trim(); if (clean.isEmpty()) return@launch
+        val now = areas.value
+        if (clean !in now) userPreferences.setString(AREAS_KEY, HabitAreas.encode(now + clean))
+    }
+    /** Renames an area in the list and on every habit in it */
+    fun renameArea(from: String, to: String) = viewModelScope.launch {
+        val clean = to.trim(); if (clean.isEmpty() || clean == from) return@launch
+        userPreferences.setString(AREAS_KEY, HabitAreas.encode(areas.value.map { if (it == from) clean else it }.distinct()))
+        habits.value.filter { it.area == from }.takeIf { it.isNotEmpty() }?.let { habitDao.updateHabits(it.map { h -> h.copy(area = clean) }) }
+    }
+    /** Takes an area off the list and off its habits (they keep everything else) */
+    fun deleteArea(name: String) = viewModelScope.launch {
+        userPreferences.setString(AREAS_KEY, HabitAreas.encode(areas.value - name))
+        habits.value.filter { it.area == name }.takeIf { it.isNotEmpty() }?.let { habitDao.updateHabits(it.map { h -> h.copy(area = "") }) }
     }
 
     fun setArchived(habit: Habit, archived: Boolean) = viewModelScope.launch { habitDao.upsertHabit(habit.copy(archived = archived)) }
 
-    fun deleteHabit(habit: Habit) = viewModelScope.launch { habitDao.deleteHabit(habit) }
+    fun deleteHabit(habit: Habit) = viewModelScope.launch { habitDao.deleteHabit(habit); links?.forget(habit.id) }
 
     /** Moves a habit up (-1) or down (+1) among the active habits. */
     fun move(habit: Habit, direction: Int) = viewModelScope.launch {
@@ -238,4 +271,14 @@ class HabitsViewModel @Inject constructor(
             else -> DaySlot.ANYTIME
         }
     }
+}
+
+private const val AREAS_KEY = "habit_areas"
+
+/** The habit areas list as the laptop stores it: a JSON list of names */
+object HabitAreas {
+    fun parse(json: String): List<String> = if (json.isBlank()) Habit.AREAS else runCatching {
+        kotlinx.serialization.json.Json.decodeFromString<List<String>>(json)
+    }.getOrDefault(Habit.AREAS)
+    fun encode(list: List<String>): String = kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), list)
 }

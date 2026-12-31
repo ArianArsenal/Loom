@@ -115,6 +115,17 @@ fun TimelineBlockRenderer(
     val currentBlock by rememberUpdatedState(block)
 
     var showSettings by remember { mutableStateOf(false) }
+    // Undo for a deleted event; deleting the whole timeline asks first (as on the laptop)
+    val undo = remember { com.example.loom.ui.sandbox.BlockUndo() }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete this timeline?") },
+        text = { Text("All its events go with it.") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; showSettings = false; onDeleteBlock("", true) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+    )
+    com.example.loom.ui.sandbox.BlockUndoBar(undo)
 
     val settings = remember(currentBlock.secondaryContent) { try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString<TimelineSettings>(currentBlock.secondaryContent) } catch (_: Exception) { TimelineSettings() } }
 
@@ -481,8 +492,7 @@ fun TimelineBlockRenderer(
                     Spacer(Modifier.height(24.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = {
-                            onDeleteBlock("", true)
-                            showSettings = false
+                            confirmDelete = true
                         }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete Timeline") }
                         Spacer(modifier = Modifier.weight(1f))
                         Button(onClick = {
@@ -526,10 +536,12 @@ fun TimelineBlockRenderer(
                             }
                             IconButton(onClick = { cardToEditProps = canvasCard; isNewCard = false }) { Icon(Icons.Default.Edit, "Edit Event Properties", tint = MaterialTheme.colorScheme.primary) }
                             IconButton(onClick = {
+                                val before = currentBlock
                                 val newChildren = currentBlock.children.toMutableList()
                                 newChildren.removeIf { it.id == canvasCard.id }
                                 onUpdate(currentBlock.copy(children = newChildren))
                                 activeCanvasCardId = null
+                                undo.show("Event deleted") { onUpdate(before) }
                             }) { Icon(Icons.Default.Delete, "Delete Event", tint = MaterialTheme.colorScheme.error) }
                         }
                     }
@@ -731,7 +743,7 @@ fun TimelineBlockRenderer(
                                 modifier = Modifier.background(MaterialTheme.colorScheme.surface)
                             ) {
                                 DropdownMenuItem(text = { Text("Timeline Settings") }, onClick = { showSettings = true; showTimelineMenu = false })
-                                DropdownMenuItem(text = { Text("Delete Timeline", color = MaterialTheme.colorScheme.error) }, onClick = { onDeleteBlock("", true) })
+                                DropdownMenuItem(text = { Text("Delete Timeline", color = MaterialTheme.colorScheme.error) }, onClick = { confirmDelete = true })
                             }
                         }
                     }

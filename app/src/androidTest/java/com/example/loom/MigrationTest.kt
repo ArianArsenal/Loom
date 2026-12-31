@@ -29,11 +29,13 @@ class MigrationTest {
             insert(this, "notion_spaces", mapOf("id" to "s1", "title" to "Space", "icon" to "📄", "tagsJson" to "[]", "isDeleted" to 1))
             close()
         }
-        val db = helper.runMigrationsAndValidate(name, 40, true, *AppDatabase.MIGRATIONS)
+        val db = helper.runMigrationsAndValidate(name, 41, true, *AppDatabase.MIGRATIONS)
         db.query("SELECT COUNT(*) FROM daily_records").use { it.moveToFirst(); assertEquals(1, it.getInt(0)) }
         db.query("SELECT dateId, mood FROM diary_notes").use { it.moveToFirst(); assertEquals("", it.getString(0)); assertEquals(0, it.getInt(1)) }
         // A space already in the trash gets a deletion time, so it isn't removed right away
         db.query("SELECT deletedAt FROM notion_spaces WHERE id = 's1'").use { it.moveToFirst(); assert(it.getLong(0) > 0) }
+        // v41: blocks keep the laptop's indent and per-block calendar
+        db.query("SELECT indent, dateSystem FROM notion_blocks").use { assertEquals(2, it.columnCount) }
         db.close()
     }
 

@@ -84,7 +84,9 @@ data class SandboxBlockEntity(
     val sketchStrokesJson: String,
     val galleryItemsJson: String,
     val pinnedTab: String,
-    val isLocked: Boolean
+    val isLocked: Boolean,
+    val indent: Int = 0,
+    val dateSystem: String? = null
 ) {
     fun toDomainModel(): SandboxBlock {
         return SandboxBlock(
@@ -100,7 +102,7 @@ data class SandboxBlockEntity(
             kanbanColumns = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString(kanbanColumnsJson) } catch(_: Exception){ emptyList() }, // --- FIX: Unused e ---
             sketchStrokes = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString(sketchStrokesJson) } catch(_: Exception){ emptyList() }, // --- FIX: Unused e ---
             galleryItems = try { com.example.loom.ui.sandbox.SpacesJson.decodeFromString(galleryItemsJson) } catch(_: Exception){ emptyList() }, // --- FIX: Unused e ---
-            pinnedTab = pinnedTab, isLocked = isLocked, children = emptyList()
+            pinnedTab = pinnedTab, isLocked = isLocked, indent = indent, dateSystem = dateSystem, children = emptyList()
         )
     }
 }

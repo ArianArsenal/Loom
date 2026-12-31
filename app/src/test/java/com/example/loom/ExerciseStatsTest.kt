@@ -58,4 +58,14 @@ class ExerciseStatsTest {
         assertEquals(listOf(SetLog(8, 50f, 0, true), SetLog(8, 50f, 0, true)), WorkoutSets.of(old))
         assertTrue(WorkoutSets.estimatedOneRepMax(100f, 10) > 133f)
     }
+
+    @Test
+    fun warmUpSetsAreKeptAndLeftOutOfRecords() {
+        val e = Exercise(dateId = "2026-12-30", exerciseName = "Squat")
+        val sets = listOf(SetLog(reps = 5, weight = 40f, done = true, warm = true), SetLog(reps = 5, weight = 100f, done = true))
+        val saved = WorkoutSets.apply(e, sets)
+        assertTrue(saved.setLogJson.contains("\"warm\":true"))
+        assertEquals(sets, WorkoutSets.of(saved))
+        assertEquals(listOf(100f), WorkoutSets.doneSets(saved).map { it.weight })
+    }
 }

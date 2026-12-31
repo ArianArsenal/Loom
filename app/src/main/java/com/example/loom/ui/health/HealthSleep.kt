@@ -47,7 +47,11 @@ fun SleepRecoveryCard(viewModel: HealthViewModel) {
     val rating = todayRecord?.sleepRating ?: 0
     var showDialog by rememberSaveable { mutableStateOf(false) }
 
-    if (showDialog) SleepDialog(hours, rating, onSave = { h, r -> viewModel.logSleep(h, r); showDialog = false }, onDismiss = { showDialog = false })
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val today = com.example.loom.util.DateUtils.getTodayDateId()
+    var timesVersion by remember { mutableIntStateOf(0) }
+    val times = remember(timesVersion) { SleepTimes.all(context) }
+    if (showDialog) SleepDialog(hours, rating, times[today], onSave = { h, r, t -> viewModel.logSleep(h, r); SleepTimes.set(context, today, t); timesVersion++; showDialog = false }, onDismiss = { showDialog = false })
 
     HomeCard(title = "Sleep", action = { HomeCardAction(if (hours > 0f) "Edit" else "+ Log") { showDialog = true } }) {
         Spacer(Modifier.height(8.dp))
@@ -72,6 +76,11 @@ fun SleepRecoveryCard(viewModel: HealthViewModel) {
         } else {
             Text("How did you sleep last night?", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        times[today]?.let { (bed, wake) -> Text("Bed $bed · up $wake", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        // How regular bedtime is over the last 7 nights with times (as on the laptop)
+        SleepTimes.spread(times, java.time.LocalDate.parse(today))?.let { m ->
+            Text("Bedtime varies by about $m min", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         trends.sleep.takeIf { trends.days >= 7 }?.let { series ->
             val week = series.points.takeLast(7).mapNotNull { it.value }
             if (week.isNotEmpty()) {
@@ -83,7 +92,11 @@ fun SleepRecoveryCard(viewModel: HealthViewModel) {
 }
 
 @Composable
-private fun SleepDialog(loggedHours: Float, loggedRating: Int, onSave: (Float, Int) -> Unit, onDismiss: () -> Unit) {
+@OptIn(ExperimentalMaterial3Api::class)
+private fun SleepDialog(loggedHours: Float, loggedRating: Int, loggedTimes: Pair<String, String>?, onSave: (Float, Int, Pair<String, String>?) -> Unit, onDismiss: () -> Unit) {
+    var bed by rememberSaveable { mutableStateOf(loggedTimes?.first ?: "") }
+    var wake by rememberSaveable { mutableStateOf(loggedTimes?.second ?: "") }
+    var picking by remember { mutableStateOf<String?>(null) } // "bed" or "wake"
     // Picker steps are half hours from 1 to 16; an older odd value snaps to the nearest one
     val steps = remember { (2..32).map { it / 2f } }
     var hours by rememberSaveable { mutableFloatStateOf(if (loggedHours > 0f) ((loggedHours * 2).roundToInt() / 2f).coerceIn(1f, 16f) else 7.5f) }
@@ -123,8 +136,50 @@ private fun SleepDialog(loggedHours: Float, loggedRating: Int, onSave: (Float, I
                     }
                 }
                 Text(RATING_WORDS[rating], style = MaterialTheme.typography.labelLarge)
+                // Bedtime and wake time fill in the hours (as on the laptop)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
+                    AssistChip(onClick = { picking = "bed" }, label = { Text(if (bed.isBlank()) "Bedtime" else "Bed $bed") })
+                    AssistChip(onClick = { picking = "wake" }, label = { Text(if (wake.isBlank()) "Wake time" else "Up $wake") })
+                }
             }
         },
-        confirmButton = { DialogActions(onCancel = onDismiss) { DialogButton(onClick = { onSave(hours, rating) }) { Text("Save") } } }
+        confirmButton = { DialogActions(onCancel = onDismiss) { DialogButton(onClick = { onSave(hours, rating, if (bed.isNotBlank() && wake.isNotBlank()) bed to wake else null) }) { Text("Save") } } }
     )
+    picking?.let { which ->
+        val start = (if (which == "bed") bed.ifBlank { "23:00" } else wake.ifBlank { "07:00" }).split(":").map { it.toIntOrNull() ?: 0 }
+        val state = rememberTimePickerState(initialHour = start[0], initialMinute = start.getOrElse(1) { 0 }, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { picking = null },
+            text = { TimePicker(state = state) },
+            confirmButton = { TextButton(onClick = {
+                val t = "%02d:%02d".format(state.hour, state.minute)
+                if (which == "bed") bed = t else wake = t
+                if (bed.isNotBlank() && wake.isNotBlank()) SleepTimes.hoursBetween(bed, wake)?.let { hours = it }
+                picking = null
+            }) { Text("OK") } },
+            dismissButton = { TextButton(onClick = { if (which == "bed") bed = "" else wake = ""; picking = null }) { Text("Clear") } }
+        )
+    }
+}
+
+/** Bedtime and wake time by day (this phone's own, as on the laptop where they're laptop-only) */
+object SleepTimes {
+    private fun store(c: android.content.Context) = c.getSharedPreferences("sleep_times", android.content.Context.MODE_PRIVATE)
+    fun all(c: android.content.Context): Map<String, Pair<String, String>> =
+        store(c).all.mapNotNull { (k, v) -> (v as? String)?.split("|")?.takeIf { it.size == 2 }?.let { k to (it[0] to it[1]) } }.toMap()
+    fun set(c: android.content.Context, day: String, t: Pair<String, String>?) =
+        store(c).edit().apply { if (t == null) remove(day) else putString(day, t.first + "|" + t.second) }.apply()
+    private fun minutes(t: String) = t.split(":").let { (it[0].toIntOrNull() ?: 0) * 60 + (it.getOrNull(1)?.toIntOrNull() ?: 0) }
+    /** Half hours between bedtime and wake time (1–16) */
+    fun hoursBetween(bed: String, wake: String): Float? {
+        val span = (minutes(wake) - minutes(bed) + 1440) % 1440
+        return ((span / 60f) * 2).roundToInt().div(2f).coerceIn(1f, 16f).takeIf { span > 0 }
+    }
+    /** How far bedtimes wander over the last 7 nights with times (minutes; null with fewer than 3) */
+    fun spread(times: Map<String, Pair<String, String>>, today: java.time.LocalDate): Int? {
+        val beds = (0L..6L).mapNotNull { times[today.minusDays(it).toString()]?.first }.map { ((minutes(it) + 720) % 1440) - 720 }
+        if (beds.size < 3) return null
+        val avg = beds.average()
+        return kotlin.math.sqrt(beds.sumOf { (it - avg) * (it - avg) } / beds.size).roundToInt()
+    }
 }

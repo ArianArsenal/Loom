@@ -71,7 +71,8 @@ fun SettingsScreen(
     viewModel: HomeViewModel,
     healthViewModel: HealthViewModel,
     onNavigateBack: () -> Unit,
-    onNavigateToBugReport: () -> Unit
+    onNavigateToBugReport: () -> Unit,
+    onNavigateToSync: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -84,6 +85,14 @@ fun SettingsScreen(
     }
 
     val userName by viewModel.userName.collectAsStateWithLifecycle()
+    val profilePhoto by viewModel.profilePhoto.collectAsStateWithLifecycle()
+    var photoMenu by remember { mutableStateOf(false) }
+    val pickPhoto = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.loom.ui.components.ProfilePhoto.save(context, uri) }
+            if (url != null) { viewModel.setProfilePhoto(url); say("Profile picture saved") } else say("Couldn't read that picture")
+        }
+    }
     val appTheme by viewModel.appTheme.collectAsStateWithLifecycle()
     val biometricSetting by viewModel.biometricSetting.collectAsStateWithLifecycle()
     val isBiometricEnabled = biometricSetting == true
@@ -244,14 +253,21 @@ fun SettingsScreen(
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(12.dp))
+                    Box {
+                        com.example.loom.ui.components.ProfileAvatar(profilePhoto, 48.dp, Modifier.clip(CircleShape).clickable(onClickLabel = "Profile picture") { photoMenu = true })
+                        DropdownMenu(expanded = photoMenu, onDismissRequest = { photoMenu = false }) {
+                            DropdownMenuItem(text = { Text(if (profilePhoto.isBlank()) "Choose a picture" else "Change picture") }, onClick = {
+                                photoMenu = false
+                                pickPhoto.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            })
+                            if (profilePhoto.isNotBlank()) DropdownMenuItem(text = { Text("Remove picture", color = MaterialTheme.colorScheme.error) }, onClick = { photoMenu = false; viewModel.setProfilePhoto(null) })
+                        }
                     }
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
                         Text(userName.ifBlank { "Add your name" }, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (profileSet && age > 0 && height > 0 && weight > 0f) "$age yrs  •  $height cm  •  ${ProfileInput.format(weight)} kg" else "Tap to set your age, height and weight",
+                            if (profileSet && age > 0 && height > 0 && weight > 0f) "$age yrs  •  ${com.example.loom.util.Units.height(height.toFloat())}  •  ${com.example.loom.util.Units.weight(weight)}" else "Tap to set your age, height and weight",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -322,6 +338,27 @@ fun SettingsScreen(
                     if (effectiveDark) "True black backgrounds (saves battery on OLED screens)" else "Only in dark mode",
                     amoled, enabled = effectiveDark
                 ) { viewModel.setAmoled(it) }
+                // Metric or Imperial (as on the laptop): only what's shown and typed changes
+                Text("Units", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    listOf(false to "Metric (kg, cm)", true to "Imperial (lb, ft)").forEachIndexed { index, (imp, label) ->
+                        SegmentedButton(
+                            selected = com.example.loom.util.Units.imperial == imp,
+                            onClick = { com.example.loom.util.Units.imperial = imp; scope.launch { viewModel.setUnits(imp) } },
+                            shape = SegmentedButtonDefaults.itemShape(index, 2),
+                            colors = SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.primary, activeContentColor = MaterialTheme.colorScheme.onPrimary)
+                        ) { Text(label) }
+                    }
+                }
+                // The festive look (as on the laptop): red, pine and gold, with snow on Home
+                val festive by viewModel.festive.collectAsStateWithLifecycle()
+                val festiveSnow by viewModel.festiveSnow.collectAsStateWithLifecycle()
+                val festiveKeepAccent by viewModel.festiveKeepAccent.collectAsStateWithLifecycle()
+                SettingsSwitchRow(null, "Festive look", "Christmas colours, with snow on Home", festive) { viewModel.setFestive("festive", it) }
+                if (festive) {
+                    SettingsSwitchRow(null, "Snow", "Gently falling snow on Home", festiveSnow) { viewModel.setFestive("festive_snow", it) }
+                    SettingsSwitchRow(null, "Keep my accent colour", "Only the rest turns festive", festiveKeepAccent) { viewModel.setFestive("festive_keep_accent", it) }
+                }
 
                 if (!dynamicColor) {
                     Text("Accent colour", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
@@ -384,6 +421,13 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // --- Sync with the laptop ---
+            HomeCard(title = "Laptop") {
+                SettingsRow(Icons.Default.Laptop, "Sync with laptop", "Over your Wi-Fi with Loom on your computer. Both ways, no internet",
+                    onClick = onNavigateToSync,
+                    trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
             }
 
             // --- Backup & restore ---
@@ -497,6 +541,10 @@ fun SettingsScreen(
                 val version = info?.let { "${it.versionName} (build ${it.versionCode})" } ?: "unknown"
                 val flavour = if (context.packageName.endsWith(".debug")) " · test build" else ""
                 SettingsRow(Icons.Default.Info, "Loom $version$flavour", "Your data stays on this phone unless you export it")
+                UpdateRow()
+                var showWhatsNew by remember { mutableStateOf(false) }
+                SettingsRow(Icons.Default.NewReleases, "What's new", "What changed in each version", onClick = { showWhatsNew = true })
+                if (showWhatsNew) WhatsNewDialog { showWhatsNew = false }
             }
 
             // --- Danger zone ---
@@ -520,6 +568,24 @@ fun SettingsScreen(
         var heightInput by rememberSaveable { mutableStateOf(if (height > 0) "$height" else "") }
         var weightInput by rememberSaveable { mutableStateOf(if (weight > 0f) ProfileInput.format(weight) else "") }
         val checked = ProfileInput.check(ageInput, heightInput, weightInput)
+        val savedBirth by viewModel.birthDate.collectAsStateWithLifecycle()
+        var birthInput by rememberSaveable { mutableStateOf(savedBirth) }
+        var pickBirth by remember { mutableStateOf(false) }
+        if (pickBirth) {
+            val state = rememberDatePickerState(initialSelectedDateMillis = runCatching { java.time.LocalDate.parse(birthInput).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull())
+            DatePickerDialog(
+                onDismissRequest = { pickBirth = false },
+                confirmButton = { TextButton(onClick = {
+                    state.selectedDateMillis?.let { ms ->
+                        val d = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                        birthInput = d.toString()
+                        java.time.Period.between(d, java.time.LocalDate.now()).years.takeIf { it in 1..129 }?.let { ageInput = "$it" }
+                    }
+                    pickBirth = false
+                }) { Text("OK") } },
+                dismissButton = { TextButton(onClick = { birthInput = ""; pickBirth = false }) { Text("Clear") } }
+            ) { DatePicker(state = state) }
+        }
 
         AlertDialog(
             onDismissRequest = { showEditProfile = false },
@@ -527,6 +593,8 @@ fun SettingsScreen(
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ProfileField("Your name", nameInput, if (nameInput.isBlank()) "Enter your name" else null, KeyboardType.Text) { nameInput = it }
+                    // A birth date keeps the age right by itself (as on the laptop)
+                    TextButton(onClick = { pickBirth = true }, contentPadding = PaddingValues(0.dp)) { Text(if (birthInput.isBlank()) "Add your birth date (optional)" else "Born ${birthInput}") }
                     ProfileField("Age", ageInput, checked.ageError.takeIf { ageInput.isNotBlank() }, KeyboardType.Number) { ageInput = it }
                     ProfileField("Height (cm)", heightInput, checked.heightError.takeIf { heightInput.isNotBlank() }, KeyboardType.Decimal) { heightInput = it }
                     ProfileField("Weight (kg)", weightInput, checked.weightError.takeIf { weightInput.isNotBlank() }, KeyboardType.Decimal) { weightInput = it }
@@ -535,6 +603,7 @@ fun SettingsScreen(
             confirmButton = {
                 DialogButton(enabled = nameInput.isNotBlank() && checked.valid, onClick = {
                     viewModel.saveUserName(nameInput.trim())
+                    viewModel.setBirthDate(birthInput)
                     healthViewModel.saveBioMetrics(
                         weight = checked.weight!!, height = checked.height!!, age = checked.age!!,
                         gender = gender, activity = activity, goal = goal, bodyFat = bodyFat,

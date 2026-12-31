@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Window
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ private val listJson = Json { ignoreUnknownKeys = true }
 
 /** Readable text of an entry for previews and search (checklist items marked). */
 internal fun entryPreview(note: DiaryNote): String {
+    if (com.example.loom.util.NoteCrypto.isLaptopSealed(note)) return "Locked with your laptop's password"
     if (com.example.loom.util.NoteCrypto.isEncrypted(note.blocksJson)) return "Private entry that can't be opened on this phone"
     val blocks = try { listJson.decodeFromString<List<NoteBlock>>(note.blocksJson) } catch (_: Exception) { emptyList() }
     return blocks.filter { it.type == "text" || it.type == "check" }
@@ -79,9 +81,13 @@ fun NoteListScreen(
     val searchable = remember(notes) {
         notes.associate { n -> n.id to JournalMerge.normalize(if (n.isPrivate) "" else n.title + " " + entryPreview(n)) }
     }
-    val filteredNotes = remember(notes, searchQuery, tagFilter, searchable) {
+    val extras by viewModel.extraTags.collectAsStateWithLifecycle()
+    val filteredNotes = remember(notes, searchQuery, tagFilter, searchable, extras) {
         val q = JournalMerge.normalize(searchQuery.trim())
-        notes.filter { n -> (tagFilter == null || n.tag == tagFilter) && (q.isEmpty() || searchable[n.id].orEmpty().contains(q) || JournalMerge.normalize(n.tag).contains(q)) }
+        notes.filter { n ->
+            val tags = JournalTags.tagsOf(n, extras)
+            (tagFilter == null || tagFilter in tags) && (q.isEmpty() || searchable[n.id].orEmpty().contains(q) || tags.any { JournalMerge.normalize(it).contains(q) })
+        }
     }
     val pinnedNotes = remember(filteredNotes) { filteredNotes.filter { it.isPinned } }
     val unpinnedNotes = remember(filteredNotes) { filteredNotes.filter { !it.isPinned } }
@@ -129,7 +135,7 @@ fun NoteListScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Diary", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                Text("Journal", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
 
                 IconButton(onClick = { viewModel.setViewMode((viewMode + 1) % 3) }) {
                     val icon = when (viewMode) { 0 -> Icons.Default.ViewAgenda; 1 -> Icons.Default.GridView; else -> Icons.Default.Window }
@@ -243,7 +249,7 @@ fun NoteCard(note: DiaryNote, tagColor: Color?, height: androidx.compose.ui.unit
                         dateLabel, style = MaterialTheme.typography.titleMedium.merge(if (jalali) TextStyle(textDirection = TextDirection.Rtl) else TextStyle()),
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                     )
-                    Moods.face(note.mood)?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                    com.example.loom.ui.components.EmojiIcons.mood(note.mood)?.let { com.example.loom.ui.components.UiIcon(it, 22.dp) }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))

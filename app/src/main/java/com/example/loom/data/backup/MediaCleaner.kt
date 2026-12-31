@@ -24,6 +24,8 @@ object MediaCleaner {
                 space.blocks.forEach { append(it.toString()).append('\n') }
             }
             trackerDao.getAllDiaryNotes().first().forEach { append(com.example.loom.util.NoteCrypto.open(it).toString()).append('\n') }
+            // Settings hold photos and recordings too: the profile picture, progress photos, journal voice notes
+            com.example.loom.data.local.preferences.UserPreferences(context.applicationContext).snapshot().forEach { append(it.value).append('\n') }
         }
 
         val cutoff = System.currentTimeMillis() - MIN_AGE_MILLIS

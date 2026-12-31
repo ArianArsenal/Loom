@@ -164,6 +164,7 @@ fun SandboxMainScreen(
                     viewModel.flushPendingSaves()
                     navigateTo(copy.id, spaceBackstack.size > 1)
                 },
+                onMoveBlocks = { moved, toId -> viewModel.appendBlocks(toId, moved) },
                 onTrashPage = {
                     viewModel.moveToTrash(space.id)
                     trashedFromPage = space

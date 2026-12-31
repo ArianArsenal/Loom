@@ -176,7 +176,7 @@ internal fun CheckRow(
         Box(
             modifier = Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clearAndSetSemantics { },
             contentAlignment = Alignment.Center
-        ) { Text(emoji, fontSize = 17.sp) }
+        ) { com.example.loom.ui.components.LoomIcon(emoji, 19.dp) }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             val titleColor by animateColorAsState(if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, label = "checkTitle")

@@ -86,8 +86,57 @@ fun NotionCanvasScreen(
     canLock: Boolean = true,
     onTogglePin: () -> Unit = {},
     onDuplicatePage: () -> Unit = {},
-    onTrashPage: () -> Unit = {}
+    onTrashPage: () -> Unit = {},
+    onMoveBlocks: (List<SandboxBlock>, String) -> Unit = { _, _ -> }
 ) {
+    // Sealed on the laptop with its password: opened with that password (asked once), and saved sealed again so
+    // the laptop still opens it; until then shown as locked and never edited or saved here
+    if (space.blocks.size == 1 && space.blocks[0].type == BlockType.ENCRYPTED) {
+        val vaultContext = LocalContext.current
+        val salt by remember { com.example.loom.data.local.preferences.UserPreferences(vaultContext.applicationContext).stringFlow("enc_salt") }.collectAsState("")
+        var vaultVersion by remember { mutableIntStateOf(0) }
+        val sealedText = space.blocks[0].content
+        val opened = remember(sealedText, salt, vaultVersion) {
+            com.example.loom.util.LaptopVault.open(vaultContext, salt, sealedText)?.let { runCatching { SpacesJson.decodeFromString<List<SandboxBlock>>(it) }.getOrNull() }
+        }
+        if (opened != null) {
+            NotionCanvasScreen(
+                space = space.copy(blocks = opened), allSpaces = allSpaces, onBack = onBack, onNavigateToSpace = onNavigateToSpace,
+                onCreateLinkedSpace = onCreateLinkedSpace, backlinks = backlinks, canLock = canLock, onTogglePin = onTogglePin,
+                onDuplicatePage = onDuplicatePage, onTrashPage = onTrashPage, onMoveBlocks = onMoveBlocks,
+                onSave = { s ->
+                    val json = kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(SandboxBlock.serializer()), s.blocks)
+                    // Locked again meanwhile: nothing is saved in the clear
+                    com.example.loom.util.LaptopVault.seal(vaultContext, salt, json)?.let { sealed ->
+                        onSave(s.copy(blocks = listOf(SandboxBlock(id = "sealed", type = BlockType.ENCRYPTED, content = sealed))))
+                    }
+                }
+            )
+            return
+        }
+        var askPassword by remember { mutableStateOf(false) }
+        if (askPassword) com.example.loom.ui.components.LaptopPasswordDialog(
+            hasSalt = salt.isNotBlank(),
+            onTry = { pw -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.example.loom.util.LaptopVault.unlock(vaultContext, pw, salt, sealedText) } },
+            onDone = { ok -> askPassword = false; if (ok) vaultVersion++ }
+        )
+        androidx.activity.compose.BackHandler(onBack = onBack)
+        Column(
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("🔒", fontSize = 42.sp)
+            Spacer(Modifier.height(12.dp))
+            Text(space.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("Encrypted with your laptop's Loom password.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(20.dp))
+            Button(onClick = { askPassword = true }) { Text("Open with the laptop password") }
+            TextButton(onClick = onBack) { Text("Back") }
+        }
+        return
+    }
     var title by remember { mutableStateOf(space.title) }
     var spaceIcon by remember { mutableStateOf(space.icon) }
     var bannerUrl by remember { mutableStateOf(space.bannerUrl) }
@@ -118,8 +167,7 @@ fun NotionCanvasScreen(
     var bodyOffsetY by remember { mutableFloatStateOf(0f) }
     val numberIndices by remember {
         derivedStateOf {
-            var run = 0
-            blocks.map { b -> if (b.type == BlockType.NUMBER) ++run else { run = 0; 1 } }
+            numberedIndices(blocks)
         }
     }
 
@@ -222,6 +270,65 @@ fun NotionCanvasScreen(
     val iconName = if (isCustomIcon) iconParts[0] else ""
     val iconColorHex = if (isCustomIcon) iconParts[1] else ""
     val iconTint = try { Color(iconColorHex.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.onSurface } // --- FIX: KTX & Unused e ---
+
+    // Find & replace across the page (as on the laptop)
+    var showFind by remember { mutableStateOf(false) }
+    if (showFind) {
+        var find by remember { mutableStateOf("") }
+        var replace by remember { mutableStateOf("") }
+        fun count(list: List<SandboxBlock>): Int = list.sumOf { b -> (if (find.isEmpty()) 0 else b.content.windowed(find.length) { it.toString().equals(find, true) }.count { it }) + count(b.children) }
+        fun swap(list: List<SandboxBlock>): List<SandboxBlock> = list.map { b ->
+            b.copy(content = if (find.isEmpty()) b.content else b.content.replace(find, replace, ignoreCase = true), textFormats = if (b.content.contains(find, true)) emptyList() else b.textFormats, children = swap(b.children))
+        }
+        val found = count(blocks)
+        AlertDialog(
+            onDismissRequest = { showFind = false },
+            title = { Text("Find & replace") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(find, { find = it }, label = { Text("Find") }, singleLine = true, supportingText = { if (find.isNotEmpty()) Text(if (found == 0) "Not on this page" else "$found found") })
+                    OutlinedTextField(replace, { replace = it }, label = { Text("Replace with") }, singleLine = true)
+                }
+            },
+            confirmButton = { TextButton(enabled = found > 0, onClick = { val next = swap(blocks.toList()); blocks.clear(); blocks.addAll(next); showFind = false }) { Text("Replace all") } },
+            dismissButton = { TextButton(onClick = { showFind = false }) { Text("Close") } }
+        )
+    }
+
+    // Several blocks picked at once (the phone's take on the laptop's drag-select and Ctrl+C/X/V)
+    var selecting by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableStateListOf<String>() }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    fun picked() = blocks.filter { it.id in selectedIds }
+    fun endSelect() { selecting = false; selectedIds.clear() }
+    // Move blocks to another space (as "Move to…" on the laptop)
+    var movingBlocks by remember { mutableStateOf<List<SandboxBlock>?>(null) }
+    movingBlocks?.let { moving ->
+        AlertDialog(
+            onDismissRequest = { movingBlocks = null },
+            title = { Text("Move ${if (moving.size == 1) "this block" else "${moving.size} blocks"} to…") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(allSpaces.filter { it.id != currentSpaceId && !it.isDeleted }.size) { i ->
+                        val target = allSpaces.filter { it.id != currentSpaceId && !it.isDeleted }[i]
+                        TextButton(onClick = {
+                            onMoveBlocks(moving, target.id)
+                            val ids = moving.map { it.id }.toSet()
+                            blocks.removeAll { it.id in ids }
+                            movingBlocks = null; endSelect()
+                        }) { Text(target.title.ifBlank { "Untitled" }) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { movingBlocks = null }) { Text("Cancel") } }
+        )
+    }
+    fun copyPicked() {
+        val list = picked()
+        BlockClipboard.blocks = list
+        // Other apps get Markdown (as from the laptop)
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(exportSpaceToMarkdown("", list).trim()))
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
 
@@ -357,6 +464,10 @@ fun NotionCanvasScreen(
                                 // Page actions
                                 HorizontalDivider()
                                 DropdownMenuItem(
+                                    text = { Text("Find & replace") },
+                                    onClick = { showSpaceMenu = false; showFind = true }
+                                )
+                                DropdownMenuItem(
                                     text = { Text(if (space.isPinned) "Unpin Space" else "Pin Space") },
                                     leadingIcon = { Icon(Icons.Default.PushPin, null) },
                                     onClick = { showSpaceMenu = false; onTogglePin() }
@@ -406,7 +517,9 @@ fun NotionCanvasScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     AnimatedContent(targetState = isCustomIcon, label = "IconTransition") { custom ->
-                        if (custom) {
+                        if (spaceIcon.startsWith("mdi:")) {
+                            com.example.loom.ui.components.LoomIcon(spaceIcon, 48.dp, fallback = "📄")
+                        } else if (custom) {
                             val resId = remember(iconName) { context.resources.getIdentifier(iconName, "drawable", context.packageName) }
                             if (resId != 0) {
                                 Icon(painterResource(resId), contentDescription = "Space Icon", tint = iconTint, modifier = Modifier.size(48.dp))
@@ -468,9 +581,12 @@ fun NotionCanvasScreen(
                     val currentNumberedIndex = numberIndices.getOrElse(index) { 1 }
 
                     key(block.id) {
-                        Box(modifier = Modifier.onGloballyPositioned { coords ->
+                        // The line's indent (as on the laptop)
+                        Row(modifier = Modifier.padding(start = (block.indent.coerceIn(0, 6) * 24).dp).onGloballyPositioned { coords ->
                             blockPositions[block.id] = coords.positionInParent().y
-                        }) {
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            if (selecting) Checkbox(checked = block.id in selectedIds, onCheckedChange = { on -> if (on) selectedIds.add(block.id) else selectedIds.remove(block.id) })
+                            Box(Modifier.weight(1f)) {
                             BlockRenderer(
                                 block = block,
                                 numberIndex = currentNumberedIndex,
@@ -478,6 +594,12 @@ fun NotionCanvasScreen(
                                     val index = blocks.indexOfFirst { it.id == block.id }
                                     if (index != -1) blocks.add(index + 1, reIdBlocks(listOf(blocks[index])).first())
                                 },
+                                onStartSelect = { selecting = true; selectedIds.clear(); selectedIds.add(block.id) },
+                                onMoveTo = { movingBlocks = listOf(block) },
+                                onPasteBelow = BlockClipboard.blocks.takeIf { it.isNotEmpty() }?.let { copied -> {
+                                    val index = blocks.indexOfFirst { it.id == block.id }
+                                    if (index != -1) blocks.addAll(index + 1, reIdBlocks(copied))
+                                } },
                                 allSpaces = allSpaces,
                                 currentSpaceId = currentSpaceId,
                                 recentTableColors = recentTableColors,
@@ -557,6 +679,7 @@ fun NotionCanvasScreen(
                                     }
                                 }
                             )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -596,6 +719,27 @@ fun NotionCanvasScreen(
 
         Box(modifier = Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding()) {
             com.example.loom.ui.home.components.LoomSnackbarHost(snackbarHostState)
+        }
+    
+        // The picked blocks: what to do with them
+        if (selecting) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                shape = RoundedCornerShape(18.dp), tonalElevation = 6.dp, shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${selectedIds.size} selected", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                    TextButton(enabled = selectedIds.isNotEmpty(), onClick = { copyPicked(); endSelect() }) { Text("Copy") }
+                    TextButton(enabled = selectedIds.isNotEmpty(), onClick = { copyPicked(); blocks.removeAll { it.id in selectedIds }; endSelect() }) { Text("Cut") }
+                    TextButton(enabled = selectedIds.isNotEmpty(), onClick = {
+                        val list = picked(); val last = blocks.indexOfLast { it.id in selectedIds }
+                        if (last != -1) blocks.addAll(last + 1, reIdBlocks(list)); endSelect()
+                    }) { Text("Duplicate") }
+                    TextButton(enabled = selectedIds.isNotEmpty(), onClick = { movingBlocks = picked() }) { Text("Move") }
+                    TextButton(enabled = selectedIds.isNotEmpty(), onClick = { blocks.removeAll { it.id in selectedIds }; endSelect() }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { endSelect() }) { Text("Done") }
+                }
+            }
         }
     }
 
@@ -738,13 +882,12 @@ fun NotionCanvasScreen(
     }
 
     if (showIconPicker) {
-        SpaceIconPicker(
-            initialIcon = spaceIcon,
-            onIconSelected = { newIcon ->
-                spaceIcon = newIcon
-                showIconPicker = false
-            },
-            onDismiss = { showIconPicker = false }
+        // The same picker as the laptop (emojis, doodles, the icon pack); a colour tap recolours at once
+        com.example.loom.ui.components.LoomIconPicker(
+            current = spaceIcon,
+            onPick = { spaceIcon = it },
+            onDismiss = { showIconPicker = false },
+            onRemove = { spaceIcon = ""; showIconPicker = false }
         )
     }
 }
@@ -774,25 +917,7 @@ fun SpaceIconPicker(
 
     var selectedCategory by remember { mutableStateOf("All") }
 
-    val iconLibrary = remember {
-        mapOf(
-            "Arrows" to listOf("arrow", "arrow_circle_down", "arrow_circle_left", "arrow_circle_right", "arrow_circle_up", "arrow_down", "arrow_left", "arrow_right", "arrow_single_down", "arrow_single_left", "arrow_single_right", "arrow_single_up", "arrow_square_down", "arrow_square_left", "arrow_square_right", "arrow_square_up", "backward", "chevrons", "chevrons_down", "chevrons_left", "chevrons_right", "forward"),
-            "Currency" to listOf("dollar", "euro", "franc", "pound", "ruble", "rupee"),
-            "E-Commerce" to listOf("bag", "bag_2", "basket", "box", "box_2", "card", "card_2", "card_3", "cart", "cart_delete", "cart_remove", "conveyor_belt", "factory", "hand_truck", "location", "offer", "qr", "sale", "shop", "shopping_cart", "shopping_cart_2", "shopping_cart_3", "tag", "tag_2", "truck"),
-            "Emojis" to listOf("confused_emoji", "cool_emoji", "crying_emoji", "grinning_squinting_emoji", "happy_emoji", "heart_eyes_emoji", "laugh_emoji", "sad_emoji", "shocked_emoji", "smiling_emoji", "smiling_with_eyes_emoji", "surprised_emoji"),
-            "Files" to listOf("doc", "doc_remove", "file", "file_attachment", "file_audio", "file_code", "file_contract", "file_figma", "file_form", "file_image", "file_image_2", "file_invoice", "file_list", "file_mp4", "file_notes", "file_spreadsheet", "file_text", "file_vector", "folder", "folder_delete", "folder_empty", "folder_remove", "png"),
-            "Finance" to listOf("bank", "bill", "cash", "coin", "coin_2", "diamond", "money_plant", "piggy_bank", "safe", "saving", "trend", "trend_down", "trend_down_square"),
-            "Food" to listOf("burger", "cake", "candy", "cutlery", "dish", "drink", "egg", "fork", "ice_cream", "pizza", "pizza_2", "popsicle", "spoon"),
-            "Gender" to listOf("bisexual", "femaile", "gay", "genderless", "hetro", "intersex", "lesbian", "male", "non_binary_transgender", "other_gender", "transgender", "transgender_2"),
-            "Gestures" to listOf("clap", "folded_hands", "free_drag", "hand", "horizontal_scroll", "multi_touch", "ok", "page_move", "point", "point_down", "point_left", "point_right", "rotate", "scan", "scan_fingerprint", "screen_rotate", "scroll", "scroll_down", "scroll_left", "scroll_left_1", "swipe_left", "swipe_right", "tap", "tap_1", "thumbs", "thumbs_down", "touch_hold", "transform", "vibrate", "_2", "_2_double_tap", "_2_scroll_left", "_2_scroll_right", "_2_scroll_up", "_2_scroll_up_1", "_2_tap_1", "_2_touch_hold", "_3", "_3_scroll_down", "_3_scroll_up", "_3_tap_scroll"),
-            "Health" to listOf("blood", "bottle", "dropper", "first", "firstaid_2", "flask", "heart_beat", "injection", "lungs", "medical_logo", "microscope", "pills", "stethoscope", "tablet", "test_tube", "tooth"),
-            "Interface" to listOf("analytics", "at_the_rate", "bell", "bell_2", "bluetooth", "bookmark", "bot", "bug", "bulb", "calculator", "calendar", "call", "camera", "caution", "center_align", "center_align_2", "checklist", "chip", "clock", "cloud", "cloud_down", "coffee_cup_1", "coffee_cup_2", "cookie", "copy", "crop", "cross", "cut", "dashboard", "dashboard_2", "dashboard_3", "dashboard_4", "delete", "download", "drawer", "eject", "eraser", "filter", "flag", "flag_2", "flip", "floppy", "gift", "globe", "grid", "grid_2", "headphone", "heart", "hide", "home", "home_1", "info", "key", "layer", "left_align", "left_align_2", "link", "list", "lock", "login", "logout", "magic_wand", "mail", "mail_gift", "mail_open", "mail_surprise", "map", "maximize", "megaphone", "menu", "menu_2", "message", "message_2", "mic", "mic_2", "minimize", "move", "movie_clapper", "music", "music_2", "music_3", "mute", "navigation", "navigation_2", "note", "paint_brush", "paint_brush_2", "paint_bucket", "paint_roller", "paper_clip", "paper_clip_2", "paste", "pause", "pen", "pencil", "pencil_2", "pencil_3", "pencil_ruler", "pen_tool", "phone", "phone_setting", "photo", "pie", "pin", "play", "puzzle", "puzzle_2", "qr", "question", "question_2", "record", "rectangle", "right_align", "right_align_2", "rss", "ruler", "search", "send", "send_2", "send_3", "server", "setting", "setting_2", "setting_3", "shape", "shield", "shield_2", "shuffle", "signal", "speaker", "square", "star", "stopwatch", "suitcase", "switch_1", "sync", "target", "target_2", "tick", "tick_2", "unhide", "upload", "user", "user_caution", "user_delete", "user_female", "user_male", "user_remove", "video_camera", "zap", "zoom_in"),
-            "Logos" to listOf("apple", "behance", "codepen", "dribbble", "dropbox", "facebook", "facebook_2", "fb_messenger", "google", "instagram", "linkedin", "paypal", "pinterest", "product_hunt", "skype", "snapchat", "spotify", "tik_tok", "tumblr", "twitch", "uber", "webflow"),
-            "Misc" to listOf("automation", "bus", "car", "fire", "hot_air_balloon", "plane", "rocket", "satellite", "ship", "trophy"),
-            "Objects" to listOf("anchor", "balloon", "balloon_2", "crown", "flashlight", "frame", "guitar", "sofa", "tv"),
-            "Weather" to listOf("night", "rain_heavy", "rain_light", "snow", "snowflake", "snowman", "sun", "sun_2", "sun_3", "sun_4", "sunny", "thunderstorm", "tornado")
-        )
-    }
+    val iconLibrary = DoodleLibrary
 
     val categoriesList = listOf("All") + iconLibrary.keys.toList()
 
@@ -957,4 +1082,28 @@ private fun topLevelIndexOf(blocks: List<SandboxBlock>, id: String): Int {
 /** Words in the page's text (nested blocks included), for the page menu. */
 private fun countWords(blocks: List<SandboxBlock>): Int = blocks.sumOf { b ->
     b.content.replace(ZWSP, " ").split(Regex("\\s+")).count { it.isNotBlank() } + countWords(b.children)
+}
+
+/** The doodle icons (drawables, tinted), by category: space icons, habits and callouts */
+val DoodleLibrary: Map<String, List<String>> = linkedMapOf(
+    "Arrows" to listOf("arrow", "arrow_circle_down", "arrow_circle_left", "arrow_circle_right", "arrow_circle_up", "arrow_down", "arrow_left", "arrow_right", "arrow_single_down", "arrow_single_left", "arrow_single_right", "arrow_single_up", "arrow_square_down", "arrow_square_left", "arrow_square_right", "arrow_square_up", "backward", "chevrons", "chevrons_down", "chevrons_left", "chevrons_right", "forward"),
+    "Currency" to listOf("dollar", "euro", "franc", "pound", "ruble", "rupee"),
+    "E-Commerce" to listOf("bag", "bag_2", "basket", "box", "box_2", "card", "card_2", "card_3", "cart", "cart_delete", "cart_remove", "conveyor_belt", "factory", "hand_truck", "location", "offer", "qr", "sale", "shop", "shopping_cart", "shopping_cart_2", "shopping_cart_3", "tag", "tag_2", "truck"),
+    "Emojis" to listOf("confused_emoji", "cool_emoji", "crying_emoji", "grinning_squinting_emoji", "happy_emoji", "heart_eyes_emoji", "laugh_emoji", "sad_emoji", "shocked_emoji", "smiling_emoji", "smiling_with_eyes_emoji", "surprised_emoji"),
+    "Files" to listOf("doc", "doc_remove", "file", "file_attachment", "file_audio", "file_code", "file_contract", "file_figma", "file_form", "file_image", "file_image_2", "file_invoice", "file_list", "file_mp4", "file_notes", "file_spreadsheet", "file_text", "file_vector", "folder", "folder_delete", "folder_empty", "folder_remove", "png"),
+    "Finance" to listOf("bank", "bill", "cash", "coin", "coin_2", "diamond", "money_plant", "piggy_bank", "safe", "saving", "trend", "trend_down", "trend_down_square"),
+    "Food" to listOf("burger", "cake", "candy", "cutlery", "dish", "drink", "egg", "fork", "ice_cream", "pizza", "pizza_2", "popsicle", "spoon"),
+    "Gender" to listOf("bisexual", "femaile", "gay", "genderless", "hetro", "intersex", "lesbian", "male", "non_binary_transgender", "other_gender", "transgender", "transgender_2"),
+    "Gestures" to listOf("clap", "folded_hands", "free_drag", "hand", "horizontal_scroll", "multi_touch", "ok", "page_move", "point", "point_down", "point_left", "point_right", "rotate", "scan", "scan_fingerprint", "screen_rotate", "scroll", "scroll_down", "scroll_left", "scroll_left_1", "swipe_left", "swipe_right", "tap", "tap_1", "thumbs", "thumbs_down", "touch_hold", "transform", "vibrate", "_2", "_2_double_tap", "_2_scroll_left", "_2_scroll_right", "_2_scroll_up", "_2_scroll_up_1", "_2_tap_1", "_2_touch_hold", "_3", "_3_scroll_down", "_3_scroll_up", "_3_tap_scroll"),
+    "Health" to listOf("blood", "bottle", "dropper", "first", "firstaid_2", "flask", "heart_beat", "injection", "lungs", "medical_logo", "microscope", "pills", "stethoscope", "tablet", "test_tube", "tooth"),
+    "Interface" to listOf("analytics", "at_the_rate", "bell", "bell_2", "bluetooth", "bookmark", "bot", "bug", "bulb", "calculator", "calendar", "call", "camera", "caution", "center_align", "center_align_2", "checklist", "chip", "clock", "cloud", "cloud_down", "coffee_cup_1", "coffee_cup_2", "cookie", "copy", "crop", "cross", "cut", "dashboard", "dashboard_2", "dashboard_3", "dashboard_4", "delete", "download", "drawer", "eject", "eraser", "filter", "flag", "flag_2", "flip", "floppy", "gift", "globe", "grid", "grid_2", "headphone", "heart", "hide", "home", "home_1", "info", "key", "layer", "left_align", "left_align_2", "link", "list", "lock", "login", "logout", "magic_wand", "mail", "mail_gift", "mail_open", "mail_surprise", "map", "maximize", "megaphone", "menu", "menu_2", "message", "message_2", "mic", "mic_2", "minimize", "move", "movie_clapper", "music", "music_2", "music_3", "mute", "navigation", "navigation_2", "note", "paint_brush", "paint_brush_2", "paint_bucket", "paint_roller", "paper_clip", "paper_clip_2", "paste", "pause", "pen", "pencil", "pencil_2", "pencil_3", "pencil_ruler", "pen_tool", "phone", "phone_setting", "photo", "pie", "pin", "play", "puzzle", "puzzle_2", "qr", "question", "question_2", "record", "rectangle", "right_align", "right_align_2", "rss", "ruler", "search", "send", "send_2", "send_3", "server", "setting", "setting_2", "setting_3", "shape", "shield", "shield_2", "shuffle", "signal", "speaker", "square", "star", "stopwatch", "suitcase", "switch_1", "sync", "target", "target_2", "tick", "tick_2", "unhide", "upload", "user", "user_caution", "user_delete", "user_female", "user_male", "user_remove", "video_camera", "zap", "zoom_in"),
+    "Logos" to listOf("apple", "behance", "codepen", "dribbble", "dropbox", "facebook", "facebook_2", "fb_messenger", "google", "instagram", "linkedin", "paypal", "pinterest", "product_hunt", "skype", "snapchat", "spotify", "tik_tok", "tumblr", "twitch", "uber", "webflow"),
+    "Misc" to listOf("automation", "bus", "car", "fire", "hot_air_balloon", "plane", "rocket", "satellite", "ship", "trophy"),
+    "Objects" to listOf("anchor", "balloon", "balloon_2", "crown", "flashlight", "frame", "guitar", "sofa", "tv"),
+    "Weather" to listOf("night", "rain_heavy", "rain_light", "snow", "snowflake", "snowman", "sun", "sun_2", "sun_3", "sun_4", "sunny", "thunderstorm", "tornado")
+)
+
+/** Blocks copied in Loom (pasted with their content; other apps get them as Markdown) */
+object BlockClipboard {
+    var blocks: List<SandboxBlock> = emptyList()
 }

@@ -201,7 +201,18 @@ class CalendarViewModel @Inject constructor(
         com.example.loom.data.birthdays.BirthdayMath.occurrencesBetween(list, month.from.minusDays(7), month.to.plusDays(7))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    fun saveBirthday(b: Birthday) = viewModelScope.launch { birthdayDao.upsert(b.copy(name = b.name.trim(), note = b.note.trim())) }
+    /** Which birthday is yours (setting "my_birthday_id", as on the laptop) */
+    val myBirthdayId: StateFlow<Int> = userPreferences.intFlow(com.example.loom.data.birthdays.BirthdayMath.MY_BIRTHDAY_KEY)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    fun saveBirthday(b: Birthday, isMe: Boolean? = null) = viewModelScope.launch {
+        val row = birthdayDao.upsert(b.copy(name = b.name.trim(), note = b.note.trim()))
+        val id = if (b.id != 0) b.id else row.toInt()
+        val key = com.example.loom.data.birthdays.BirthdayMath.MY_BIRTHDAY_KEY
+        if (isMe == true && id > 0) userPreferences.setInt(key, id)
+        // No longer yours: nobody is (a name with "(Me)" isn't taken as yours either)
+        if (isMe == false && com.example.loom.data.birthdays.BirthdayMath.mine(birthdays.value, myBirthdayId.value)?.id == id) userPreferences.setInt(key, -1)
+    }
     fun deleteBirthday(b: Birthday) = viewModelScope.launch { birthdayDao.delete(b) }
     fun restoreBirthday(b: Birthday) = viewModelScope.launch { birthdayDao.upsert(b) }
     fun addBirthdays(list: List<Birthday>) = viewModelScope.launch { list.forEach { birthdayDao.upsert(it) } }

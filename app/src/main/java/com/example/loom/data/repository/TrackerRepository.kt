@@ -32,6 +32,9 @@ import javax.inject.Inject
 
 class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
 
+    /** Habits that complete themselves when their source (water, skincare, supplements) changes */
+    var habitLinks: com.example.loom.data.habits.HabitLinks? = null
+
     // --- Daily Records ---
     // Every read-modify-write of a DailyRecord goes through editRecord under this lock, so two quick
     // taps (or Home + Health at once) can't overwrite each other with stale copies.
@@ -64,10 +67,13 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
 
     /** Atomically applies [transform] to the freshest copy of a day's record, creating the day if needed. */
     suspend fun editRecord(dateId: String = DateUtils.getTodayDateId(), transform: (DailyRecord) -> DailyRecord) {
-        recordLock.withLock {
+        val (before, after) = recordLock.withLock {
             val current = dao.getDailyRecordSync(dateId) ?: DailyRecord(dateId = dateId).also { dao.insertDailyRecord(it) }
-            dao.updateDailyRecord(transform(current.copy()))
+            val next = transform(current.copy())
+            dao.updateDailyRecord(next)
+            current to next
         }
+        runCatching { habitLinks?.afterEdit(before, after) }
     }
 
     /** Detailed hydration log (Health tab): intake is recomputed from the logs and their hydration factors. */
@@ -175,10 +181,16 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
 
     // --- FOOD PANTRY ---
     /** Word-prefix matches from the full-text index first, then any substring matches. */
-    fun searchFoodItems(query: String): Flow<List<FoodItem>> {
-        val fts = com.example.loom.data.local.entity.FoodSearch.ftsQuery(query) ?: return dao.searchFoodItemsGrouped(query)
-        return kotlinx.coroutines.flow.combine(dao.searchFoodItemsFts(fts), dao.searchFoodItemsGrouped(query)) { indexed, substring ->
-            (indexed + substring).distinctBy { it.name }.take(30)
+    fun searchFoodItems(query: String, lang: String = "all"): Flow<List<FoodItem>> {
+        val R = com.example.loom.data.food.FoodRank
+        val clean = R.normalize(query)
+        val fts = com.example.loom.data.local.entity.FoodSearch.ftsQuery(R.words(clean).joinToString(" ")) ?: return dao.searchFoodItemsGrouped(clean).let { f -> kotlinx.coroutines.flow.flow { f.collect { l -> emit(l.filter { R.keep(it, lang) }) } } }
+        // English words for a Persian dish: its Persian foods follow the English ones
+        val persian = if (lang != "en") R.persianFor(clean)?.let { com.example.loom.data.local.entity.FoodSearch.ftsQuery(it) } else null
+        val extra = persian?.let { dao.searchFoodItemsFtsMany(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList())
+        return kotlinx.coroutines.flow.combine(dao.searchFoodItemsFtsMany(fts), extra, dao.searchFoodItemsGrouped(clean)) { indexed, dishes, substring ->
+            val ranked = R.order(indexed.filter { R.keep(it, lang) }, clean).take(30)
+            (ranked + dishes.sortedBy { it.name.length } + substring.filter { R.keep(it, lang) }).distinctBy { it.name }.take(30)
         }
     }
     suspend fun insertFoodItem(food: FoodItem) = dao.insertFoodItem(food)
@@ -198,7 +210,7 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
             to.plusDays(1).atTime(rollover, 0).atZone(zone).toInstant().toEpochMilli()
         )
     }
-    suspend fun insertTask(task: Task) = dao.insertTask(task)
+    suspend fun insertTask(task: Task): Long = dao.insertTask(task)
     suspend fun updateTask(task: Task) = dao.updateTask(task)
     suspend fun getTaskById(id: Int): Task? = dao.getTaskById(id)
     suspend fun deleteTask(task: Task) = dao.deleteTask(task)
@@ -210,10 +222,11 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     suspend fun prepopulateTaskSectionsIfEmpty() {
         if (dao.getTaskSectionCount() == 0) {
             val defaults = listOf(
+                // The same generic start as the laptop
                 TaskSection(name = "General", orderIndex = 0),
-                TaskSection(name = "University", orderIndex = 1),
-                TaskSection(name = "Dev Projects", orderIndex = 2),
-                TaskSection(name = "Fitness & Health", orderIndex = 3)
+                TaskSection(name = "Work", orderIndex = 1),
+                TaskSection(name = "Study", orderIndex = 2),
+                TaskSection(name = "Health & Fitness", orderIndex = 3)
             )
             defaults.forEach { dao.insertTaskSection(it) }
         }
@@ -342,8 +355,8 @@ class TrackerRepository @Inject constructor(private val dao: TrackerDao) {
     suspend fun prepopulateTagsIfEmpty() {
         if (dao.getNoteTagCount() == 0) {
             val defaultTags = listOf(
-                NoteTag("Personal", "#4CAF50"), NoteTag("University", "#2196F3"),
-                NoteTag("Code", "#9C27B0"), NoteTag("Gym", "#F44336")
+                NoteTag("Personal", "#4CAF50"), NoteTag("Work", "#2196F3"),
+                NoteTag("Study", "#9C27B0"), NoteTag("Health", "#F44336")
             )
             defaultTags.forEach { dao.insertNoteTag(it) }
         }

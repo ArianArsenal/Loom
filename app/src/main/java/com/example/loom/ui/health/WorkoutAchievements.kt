@@ -293,8 +293,9 @@ private fun MilestoneTile(m: Milestone) {
         Column(Modifier.padding(12.dp).alpha(if (m.achieved) 1f else 0.55f), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 // Locked: grey, faded emoji with a small lock
-                Text(m.emoji, style = MaterialTheme.typography.headlineSmall, modifier = if (m.achieved) Modifier else Modifier.scale(0.85f).alpha(0.35f).grayscale())
-                if (!m.achieved) Text("🔒", style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.BottomEnd))
+                // Gold when done, grey when locked (as on the laptop)
+                com.example.loom.ui.components.UiIcon(m.emoji, 34.dp, tone = if (m.achieved) "gold" else "muted")
+                if (!m.achieved) com.example.loom.ui.components.UiIcon("lock-outline", 14.dp, Modifier.align(Alignment.BottomEnd), tone = "muted")
             }
             Text(m.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, color = if (m.achieved) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
             Text(m.description, style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.height(32.dp))

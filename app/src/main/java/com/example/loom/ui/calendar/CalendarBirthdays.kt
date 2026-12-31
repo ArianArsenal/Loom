@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -86,6 +87,8 @@ fun BirthdaysSheet(viewModel: CalendarViewModel, onDismiss: () -> Unit) {
     val upcoming by viewModel.upcomingBirthdays.collectAsStateWithLifecycle()
     val all by viewModel.birthdays.collectAsStateWithLifecycle()
     val system by viewModel.calendarSystem.collectAsStateWithLifecycle()
+    val myId by viewModel.myBirthdayId.collectAsStateWithLifecycle()
+    val mine = BirthdayMath.mine(all, myId)
     // 0 = new, an id = edit, null = closed
     var editingId by rememberSaveable { mutableStateOf<Int?>(null) }
     var showImport by rememberSaveable { mutableStateOf(false) }
@@ -96,7 +99,8 @@ fun BirthdaysSheet(viewModel: CalendarViewModel, onDismiss: () -> Unit) {
             BirthdayEditDialog(
                 initial = existing,
                 defaultJalali = system == "Jalali",
-                onSave = { viewModel.saveBirthday(it); editingId = null },
+                isMe = existing != null && existing.id == mine?.id,
+                onSave = { b, me -> viewModel.saveBirthday(b, me); editingId = null },
                 onDelete = existing?.let { b -> { editingId = null; delete(viewModel, b, showMessage) } },
                 onDismiss = { editingId = null }
             )
@@ -118,22 +122,27 @@ fun BirthdaysSheet(viewModel: CalendarViewModel, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp)
                 )
             } else {
-                Text("Tap to edit, hold to delete.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Tap to edit, hold for more.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyColumn(Modifier.heightIn(max = 520.dp)) {
                     items(upcoming, key = { it.birthday.id }) { u ->
                         val b = u.birthday
+                        var menu by remember { mutableStateOf(false) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; editingId = b.id })
+                            DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; delete(viewModel, b, showMessage) })
+                        }
                         Row(
                             Modifier.fillMaxWidth()
-                                .combinedClickable(onClickLabel = "Edit", onLongClickLabel = "Delete", onClick = { editingId = b.id }, onLongClick = { delete(viewModel, b, showMessage) })
+                                .combinedClickable(onClickLabel = "Edit", onLongClickLabel = "Options", onClick = { editingId = b.id }, onLongClick = { menu = true })
                                 .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(if (u.daysLeft == 0) "🎉" else "🎂", style = MaterialTheme.typography.titleLarge)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(b.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                Text(b.name + if (b.id == mine?.id) " (you)" else "", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    BirthdayMath.dateLabel(b) + (u.turns?.let { " · turns $it" } ?: ""),
+                                    BirthdayMath.dateLabel(b, system == "Jalali") + (u.turns?.let { " · turns $it" } ?: ""),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (b.note.isNotBlank()) Text(b.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
@@ -163,7 +172,8 @@ private val REMIND_OPTIONS = listOf(0 to "On the day", 1 to "1 day before", 3 to
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BirthdayEditDialog(initial: Birthday?, defaultJalali: Boolean, onSave: (Birthday) -> Unit, onDelete: (() -> Unit)?, onDismiss: () -> Unit) {
+private fun BirthdayEditDialog(initial: Birthday?, defaultJalali: Boolean, isMe: Boolean, onSave: (Birthday, Boolean) -> Unit, onDelete: (() -> Unit)?, onDismiss: () -> Unit) {
+    var me by rememberSaveable { mutableStateOf(isMe) }
     var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
     var calendar by rememberSaveable { mutableStateOf(initial?.calendar ?: if (defaultJalali) Birthday.JALALI else Birthday.GREGORIAN) }
     var month by rememberSaveable { mutableIntStateOf(initial?.month ?: 1) }
@@ -222,6 +232,13 @@ private fun BirthdayEditDialog(initial: Birthday?, defaultJalali: Boolean, onSav
                     }
                 }
                 if (remind > 0) Text("You'll also get a reminder on the day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("This is me", style = MaterialTheme.typography.bodyLarge)
+                        Text("Your birthday shows as a special day on Home and in Calendar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Switch(checked = me, onCheckedChange = { me = it })
+                }
             }
         },
         confirmButton = {
@@ -231,7 +248,8 @@ private fun BirthdayEditDialog(initial: Birthday?, defaultJalali: Boolean, onSav
                         (initial ?: Birthday(name = "", month = 1, day = 1)).copy(
                             name = name, calendar = calendar, month = month, day = day ?: 1,
                             year = yearText.trim().toIntOrNull(), note = note, remindDaysBefore = remind
-                        )
+                        ),
+                        me
                     )
                 }, enabled = canSave) { Text("Save") }
             }

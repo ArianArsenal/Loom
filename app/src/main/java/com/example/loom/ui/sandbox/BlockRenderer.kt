@@ -1,5 +1,8 @@
 package com.example.loom.ui.sandbox
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -104,7 +107,11 @@ fun BlockRenderer(
     onUpdate: (SandboxBlock) -> Unit,
     onSplitBlock: (String, BlockType, String) -> Unit,
     onDeleteBlock: (remainder: String, deleteEntirely: Boolean) -> Unit,
-    onDuplicate: (() -> Unit)? = null
+    onDuplicate: (() -> Unit)? = null,
+    /** Pick several blocks (copy, cut, duplicate, delete), and paste copied ones below this one */
+    onStartSelect: (() -> Unit)? = null,
+    onMoveTo: (() -> Unit)? = null,
+    onPasteBelow: (() -> Unit)? = null
 ) {
     val currentBlock by rememberUpdatedState(block)
     val context = LocalContext.current
@@ -394,6 +401,7 @@ fun BlockRenderer(
             ) {
                 // Tap the handle for block actions; drag it to reorder
                 var showHandleMenu by remember { mutableStateOf(false) }
+                val menuDates = LocalSpacesDates.current
                 if (showHandle) {
                     Icon(
                         Icons.Default.DragIndicator, "Drag to reorder, tap for options", tint = Color.LightGray,
@@ -402,10 +410,54 @@ fun BlockRenderer(
                         }
                     )
                 }
-                DropdownMenu(expanded = showHandleMenu, onDismissRequest = { showHandleMenu = false }) {
-                    if (onDuplicate != null) {
-                        DropdownMenuItem(text = { Text("Duplicate") }, onClick = { showHandleMenu = false; onDuplicate() })
+                DropdownMenu(expanded = showHandleMenu, onDismissRequest = { showHandleMenu = false }, modifier = Modifier.width(300.dp)) {
+                    // The laptop's line menu: Turn into, Duplicate, Move, Indent, Colour, Delete
+                    Text("Turn into", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp))
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+                        BLOCK_CHOICES.forEach { c ->
+                            Box(Modifier.clip(RoundedCornerShape(10.dp)).then(if (c.type == block.type) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier)
+                                .clickable(onClickLabel = "Turn into ${c.label}") {
+                                    showHandleMenu = false
+                                    var nb = currentBlock.copy(type = c.type, isExpanded = if (c.type == BlockType.TOGGLE) true else currentBlock.isExpanded,
+                                        dateSystem = if (c.type in DATE_BLOCKS && currentBlock.dateSystem == null) (if (menuDates.jalali) "JALALI" else "GREGORIAN") else currentBlock.dateSystem)
+                                    if (c.type == BlockType.TABLE && nb.tableData.isEmpty()) nb = nb.copy(tableData = List(3) { List(3) { encodeCell(TableCellData()) } })
+                                    onUpdate(nb)
+                                }.padding(3.dp)) { BlockIcon(c.type, 30.dp) }
+                        }
                     }
+                    if (onDuplicate != null) DropdownMenuItem(text = { Text("Duplicate") }, onClick = { showHandleMenu = false; onDuplicate() })
+                    DropdownMenuItem(text = { Text("Move up") }, onClick = { showHandleMenu = false; onMove(-1) })
+                    DropdownMenuItem(text = { Text("Move down") }, onClick = { showHandleMenu = false; onMove(1) })
+                    // Indent the line (as Tab / Shift+Tab on the laptop)
+                    DropdownMenuItem(text = { Text("Indent") }, enabled = block.indent < 6, onClick = { showHandleMenu = false; onUpdate(currentBlock.copy(indent = block.indent + 1)) })
+                    DropdownMenuItem(text = { Text("Outdent") }, enabled = block.indent > 0, onClick = { showHandleMenu = false; onUpdate(currentBlock.copy(indent = block.indent - 1)) })
+                    if (isTextBased) {
+                        Text("Colour", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 4.dp))
+                        // Text colour and highlight for the whole line (the laptop's swatches)
+                        fun colour(kind: String, hex: String) {
+                            val without = currentBlock.textFormats.filter { it.type != kind }
+                            onUpdate(currentBlock.copy(textFormats = if (hex.isEmpty()) without else without + TextFormatSpan(0, currentBlock.content.length, kind, hex)))
+                        }
+                        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                            listOf("" to "Default", "#E53935" to "Red", "#FB8C00" to "Orange", "#43A047" to "Green", "#1E88E5" to "Blue", "#8E24AA" to "Purple", "#757575" to "Grey").forEach { (hex, name) ->
+                                Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClickLabel = "Text colour $name") { showHandleMenu = false; colour("COLOR", hex) }, contentAlignment = Alignment.Center) {
+                                    Text("A", fontWeight = FontWeight.Bold, color = if (hex.isEmpty()) MaterialTheme.colorScheme.onSurface else Color(android.graphics.Color.parseColor(hex)))
+                                }
+                            }
+                        }
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                            listOf("" to "None", "#FFF17680" to "Yellow", "#A5D6A780" to "Green", "#90CAF980" to "Blue", "#F48FB180" to "Pink").forEach { (hex, name) ->
+                                Box(Modifier.size(30.dp).clip(CircleShape).background(if (hex.isEmpty()) Color.Transparent else Color(android.graphics.Color.parseColor("#" + hex.drop(7) + hex.substring(1, 7))))
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape).clickable(onClickLabel = "Highlight $name") { showHandleMenu = false; colour("HIGHLIGHT", hex) }, contentAlignment = Alignment.Center) {
+                                    if (hex.isEmpty()) Text("⊘", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    if (onMoveTo != null) DropdownMenuItem(text = { Text("Move to…") }, onClick = { showHandleMenu = false; onMoveTo() })
+                    if (onStartSelect != null) DropdownMenuItem(text = { Text("Select blocks") }, onClick = { showHandleMenu = false; onStartSelect() })
+                    if (onPasteBelow != null) DropdownMenuItem(text = { Text("Paste blocks below") }, onClick = { showHandleMenu = false; onPasteBelow() })
                     DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { showHandleMenu = false; onDeleteBlock("", true) })
                 }
             }
@@ -472,16 +524,17 @@ fun BlockRenderer(
                                         imageVector = if (block.isChecked) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                                         contentDescription = if (block.isChecked) "Done" else "Not done",
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(22.dp).padding(end = 8.dp).clickable(enabled = !isReadOnly) { onUpdate(currentBlock.copy(isChecked = !currentBlock.isChecked)) }
+                                        modifier = Modifier.size(22.dp).padding(end = 8.dp).clickable { onUpdate(currentBlock.copy(isChecked = !currentBlock.isChecked)) }
                                     )
                                 }
                                 BlockType.CALLOUT -> {
-                                    BasicTextField(
-                                        value = block.icon,
-                                        onValueChange = { if (it.length <= 4 && !isReadOnly) onUpdate(currentBlock.copy(icon = it)) },
-                                        textStyle = MaterialTheme.typography.titleMedium,
-                                        modifier = Modifier.width(32.dp).padding(end = 8.dp),
-                                        readOnly = isReadOnly
+                                    // The callout's icon: tap for the picker (emojis, doodles, the icon pack), as on the laptop
+                                    var pickIcon by remember { mutableStateOf(false) }
+                                    Box(Modifier.padding(end = 10.dp).clickable(enabled = !isReadOnly, onClickLabel = "Change icon") { pickIcon = true }) {
+                                        com.example.loom.ui.components.LoomIcon(block.icon, 22.dp, fallback = "💡")
+                                    }
+                                    if (pickIcon) com.example.loom.ui.components.LoomIconPicker(
+                                        current = block.icon, onPick = { onUpdate(currentBlock.copy(icon = it)) }, onDismiss = { pickIcon = false }
                                     )
                                 }
                                 BlockType.TOGGLE -> {
@@ -617,8 +670,20 @@ fun BlockRenderer(
                 }
             } else {
                 // Locked cards: whatever a block offers, nothing it does may change or delete it
-                val onUpdate: (SandboxBlock) -> Unit = if (isReadOnly) { _ -> } else onUpdate
+                val onUpdate: (SandboxBlock) -> Unit = if (isReadOnly) { nb -> if (lockedChangeAllowed(block, nb)) onUpdate(nb) } else onUpdate
                 val onDeleteBlock: (String, Boolean) -> Unit = if (isReadOnly) { _, _ -> } else onDeleteBlock
+                // A date block's own calendar (absent = follow Settings), with its switch, as on the laptop
+                val settingsDates = LocalSpacesDates.current
+                val blockJalali = block.dateSystem?.let { it == "JALALI" } ?: settingsDates.jalali
+                if (block.type in DATE_BLOCKS && !isReadOnly) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { onUpdate(currentBlock.copy(dateSystem = if (blockJalali) "GREGORIAN" else "JALALI")) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(28.dp)
+                        ) { Text(if (blockJalali) "Jalali" else "Gregorian", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+                androidx.compose.runtime.CompositionLocalProvider(LocalSpacesDates provides settingsDates.copy(jalali = blockJalali)) {
                 when (block.type) {
                     BlockType.CALENDAR -> CalendarBlockRenderer(currentBlock, onUpdate, onDeleteBlock)
                     BlockType.SKETCH -> SketchBlockRenderer(currentBlock, textState, handleTextChange, commonModifier, placeholderUI, onUpdate, onDeleteBlock, isReadOnly)
@@ -643,15 +708,20 @@ fun BlockRenderer(
                     BlockType.SPACE -> SpaceBlockRenderer(currentBlock, isReadOnly, allSpaces, currentSpaceId, onUpdate, onDeleteBlock, onScrollToTop, onNavigateToSpace, onCreateLinkedSpace)
                     BlockType.DIVIDER -> DividerBlockRenderer(isReadOnly, onDeleteBlock)
                     BlockType.TOC -> TocBlockRenderer(textState, handleTextChange, commonModifier, placeholderUI, isReadOnly, allBlocks, onScrollToBlock, onDeleteBlock)
+                    // Sealed on the laptop: kept exactly as it is (never shown or saved as text)
+                    BlockType.ENCRYPTED -> Text("🔒 Locked with your laptop's password", color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp))
                     else -> {}
+                }
                 }
             }
 
             TextFormatToolbar(isFocused && !isReadOnly, textState, currentBlock, recentTableColors, onUpdate, applyFormat)
+            val slashDates = LocalSpacesDates.current
             SlashCommandMenu(showMenu, { showMenu = false }, commandQuery) { type ->
                 val cleanText = textState.text.substringBeforeLast('/')
                 textState = textState.copy(text = cleanText, selection = TextRange(cleanText.length))
-                val updated = currentBlock.copy(type = type, content = cleanText)
+                // A new date block starts in the calendar Settings uses (and keeps it)
+                val updated = currentBlock.copy(type = type, content = cleanText, dateSystem = if (type in DATE_BLOCKS) (if (slashDates.jalali) "JALALI" else "GREGORIAN") else currentBlock.dateSystem)
                 if (type == BlockType.TABLE) updated.tableData = List(3) { List(3) { encodeCell(TableCellData()) } }
                 onUpdate(updated)
                 showMenu = false

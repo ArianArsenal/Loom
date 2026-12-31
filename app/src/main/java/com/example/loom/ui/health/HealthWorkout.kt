@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.loom.ui.health
 
 import androidx.compose.material.icons.outlined.EmojiEvents
@@ -216,6 +217,7 @@ fun HealthWorkout(viewModel: HealthViewModel) {
                 TextButton(onClick = { logTab = 1; showLogDialog = true }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("Start a routine") }
             }
         } else {
+            SessionTimerBar(com.example.loom.util.DateUtils.getTodayDateId(), viewModel.userPreferences) { text, undo -> messenger.show(text, undo) }
             RestTimerBar(viewModel)
             sessions.forEach { session ->
                 key(session.key) {
@@ -338,10 +340,12 @@ private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, otherSet
             ) { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onError) }
         }
     ) {
+        // Hold an exercise for its menu (as right-click on the laptop)
+        var menu by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxWidth().background(com.example.loom.ui.home.components.homeCardColor()).animateContentSize()) {
             Row(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .clickable(onClickLabel = if (expanded) "Hide sets" else "Show sets") { expanded = !expanded }
+                    .combinedClickable(onClickLabel = if (expanded) "Hide sets" else "Show sets", onLongClickLabel = "Options", onLongClick = { menu = true }) { expanded = !expanded }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -374,7 +378,6 @@ private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, otherSet
                     )
                 }
                 Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                var menu by remember { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Options for ${exercise.exerciseName}") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -389,6 +392,7 @@ private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, otherSet
                         SetRow(
                             index = i, set = set, isTimeBased = exercise.isTimeBased,
                             onChange = { updated -> viewModel.updateSets(exercise, sets.toMutableList().also { it[i] = updated }) },
+                            onWarm = { viewModel.updateSets(exercise, sets.toMutableList().also { it[i] = set.copy(warm = !set.warm) }) },
                             onToggle = {
                                 val updated = sets.toMutableList().also { it[i] = set.copy(done = !set.done) }
                                 viewModel.updateSets(exercise, updated)
@@ -400,8 +404,9 @@ private fun ExerciseRow(exercise: Exercise, viewModel: HealthViewModel, otherSet
                         )
                     }
                 }
+                ExerciseNoteField(exercise.id, viewModel.userPreferences)
                 Row(Modifier.padding(start = 40.dp, bottom = 4.dp)) {
-                    TextButton(onClick = { viewModel.updateSets(exercise, sets + (sets.lastOrNull()?.copy(done = false) ?: SetLog(reps = 10))) }, enabled = sets.size < WorkoutSets.MAX_SETS) {
+                    TextButton(onClick = { viewModel.updateSets(exercise, sets + (sets.lastOrNull()?.copy(done = false, warm = false) ?: SetLog(reps = 10))) }, enabled = sets.size < WorkoutSets.MAX_SETS) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Add set")
                     }
                     if (sets.size > 1) {
@@ -421,14 +426,14 @@ private fun setSummary(sets: List<SetLog>, isTimeBased: Boolean): String {
     val repsText = reps.joinToString("/")
     return when {
         weights.size == 1 && weights[0] <= 0f -> "$repsText reps"
-        weights.size == 1 -> "$repsText reps @ ${weights[0].formatWeight()} kg"
-        else -> "$repsText reps @ ${sets.joinToString(", ") { it.weight.formatWeight() }} kg"
+        weights.size == 1 -> "$repsText reps @ ${com.example.loom.util.Units.weight(weights[0])}"
+        else -> "$repsText reps @ ${sets.joinToString(", ") { com.example.loom.util.Units.weightNumber(it.weight) }} ${com.example.loom.util.Units.weightUnit}"
     }
 }
 
 /** One set: tick it, change its reps/seconds and weight in place. */
 @Composable
-private fun SetRow(index: Int, set: SetLog, isTimeBased: Boolean, onChange: (SetLog) -> Unit, onToggle: () -> Unit) {
+private fun SetRow(index: Int, set: SetLog, isTimeBased: Boolean, onChange: (SetLog) -> Unit, onWarm: () -> Unit, onToggle: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             modifier = Modifier.clip(RoundedCornerShape(12.dp)).toggleable(value = set.done, role = Role.Checkbox, onValueChange = { onToggle() })
@@ -436,14 +441,20 @@ private fun SetRow(index: Int, set: SetLog, isTimeBased: Boolean, onChange: (Set
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(checked = set.done, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-            Text("Set ${index + 1}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(48.dp))
         }
+        // Tap the label to make it a warm-up set (left out of records, volume and medals)
+        Text(
+            if (set.warm) "Warm-up" else "Set ${index + 1}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (set.warm) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.width(64.dp).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = if (set.warm) "Make it a working set" else "Make it a warm-up set", onClick = onWarm).padding(vertical = 10.dp)
+        )
         if (isTimeBased) {
             NumberCell(set.seconds.toString(), "s", Modifier.weight(1f)) { t -> NumberInput.whole(t, 1, 36_000)?.let { onChange(set.copy(seconds = it)) } }
         } else {
             NumberCell(set.reps.toString(), "reps", Modifier.weight(1f)) { t -> NumberInput.whole(t, 1, 1000)?.let { onChange(set.copy(reps = it)) } }
             Spacer(Modifier.width(8.dp))
-            NumberCell(if (set.weight > 0f) set.weight.formatWeight() else "", "kg", Modifier.weight(1f)) { t -> NumberInput.amount(t)?.let { onChange(set.copy(weight = it)) } }
+            NumberCell(if (set.weight > 0f) com.example.loom.util.Units.weightNumber(set.weight) else "", com.example.loom.util.Units.weightUnit, Modifier.weight(1f)) { t -> NumberInput.amount(t)?.let { onChange(set.copy(weight = Math.round(com.example.loom.util.Units.fromWeight(it) * 100) / 100f)) } }
         }
     }
 }
@@ -458,7 +469,7 @@ private fun NumberCell(value: String, suffix: String, modifier: Modifier, onVali
         suffix = { Text(suffix) },
         singleLine = true,
         isError = text.isNotBlank() && NumberInput.amount(text) == null,
-        keyboardOptions = KeyboardOptions(keyboardType = if (suffix == "kg") KeyboardType.Decimal else KeyboardType.Number),
+        keyboardOptions = KeyboardOptions(keyboardType = if (suffix == "kg" || suffix == "lb") KeyboardType.Decimal else KeyboardType.Number),
         shape = LoomFieldShape,
         textStyle = MaterialTheme.typography.bodyMedium,
         modifier = modifier

@@ -19,6 +19,29 @@ object BirthdayMath {
     fun maxDay(calendar: String, month: Int): Int =
         if (calendar == Birthday.JALALI) (if (month <= 6) 31 else 30) else Month.of(month).maxLength()
 
+    /** The setting that says which birthday is yours (as on the laptop): an id, -1 = none, 0 = a name with "(Me)" */
+    const val MY_BIRTHDAY_KEY = "my_birthday_id"
+    private val ME = Regex("""\(\s*me\s*\)""", RegexOption.IGNORE_CASE)
+
+    /** The birthday in the list that is yours, if any */
+    fun mine(list: List<Birthday>, myId: Int): Birthday? = when {
+        myId > 0 -> list.firstOrNull { it.id == myId }
+        myId < 0 -> null
+        else -> list.firstOrNull { ME.containsMatchIn(it.name) }
+    }
+
+    /** Who has a birthday on [today]: yours apart, with the ages turned */
+    fun today(list: List<Birthday>, myId: Int, today: LocalDate, birthDate: String = ""): TodayBirthdays {
+        val me = mine(list, myId) ?: birthDate.takeIf { myId >= 0 }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?.let { Birthday(id = -1, name = "", month = it.monthValue, day = it.dayOfMonth, year = it.year) }
+        val on = (list + listOfNotNull(me?.takeIf { it.id == -1 })).filter { nextOccurrence(it, today) == today }
+        return TodayBirthdays(
+            mine = on.any { it.id == me?.id },
+            myAge = me?.takeIf { m -> on.any { it.id == m.id } }?.let { turns(it, today) },
+            others = on.filter { it.id != me?.id }.map { it.name to turns(it, today) }
+        )
+    }
+
     /** The birthday on or after [from] (Gregorian). Feb 29 is Feb 28, Esfand 30 is Esfand 29 in short years. */
     fun nextOccurrence(b: Birthday, from: LocalDate): LocalDate {
         if (b.isJalali) {
@@ -74,6 +97,22 @@ object BirthdayMath {
         if (b.isJalali) RTL_ISOLATE + Jalali.persianDigits("${b.day} ${Jalali.monthNames[b.month - 1]}" + (b.year?.let { " $it" } ?: "")) + POP_ISOLATE
         else "${b.day} ${Month.of(b.month).getDisplayName(TextStyle.FULL, Locale.getDefault())}" + (b.year?.let { " $it" } ?: "")
 
+    /** The date in the calendar being shown (as on the laptop): with its year when known, else the next one. */
+    fun dateLabel(b: Birthday, jalali: Boolean, today: LocalDate = LocalDate.now()): String {
+        if (b.isJalali == jalali) return dateLabel(b)
+        val y = b.year
+        val greg = when {
+            y == null -> nextOccurrence(b, today)
+            b.isJalali -> Jalali.toGregorian(y, b.month, b.day.coerceAtMost(Jalali.monthLength(y, b.month)))
+            else -> Month.of(b.month).let { m -> LocalDate.of(y, m, b.day.coerceAtMost(m.length(java.time.Year.isLeap(y.toLong())))) }
+        }
+        if (jalali) {
+            val j = Jalali.fromGregorian(greg)
+            return RTL_ISOLATE + Jalali.persianDigits("${j.day} ${Jalali.monthNames[j.month - 1]}" + (if (y != null) " ${j.year}" else "")) + POP_ISOLATE
+        }
+        return "${greg.dayOfMonth} ${greg.month.getDisplayName(TextStyle.FULL, Locale.getDefault())}" + (if (y != null) " ${greg.year}" else "")
+    }
+
     /** "Today", "Tomorrow", "in 12 days". */
     fun daysLeftLabel(days: Int): String = when (days) {
         0 -> "Today"
@@ -99,3 +138,6 @@ object BirthdayMath {
         return Triple(m, d, y)
     }
 }
+
+/** Home's birthday line: whether today is yours (and the age you turn), and everyone else's (name, age) */
+data class TodayBirthdays(val mine: Boolean = false, val myAge: Int? = null, val others: List<Pair<String, Int?>> = emptyList())

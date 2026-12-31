@@ -1,6 +1,8 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.example.loom.ui.sandbox.blocks
+
+import androidx.compose.foundation.combinedClickable
 
 import kotlinx.coroutines.launch
 import android.content.Intent
@@ -352,10 +354,15 @@ fun DatabaseBlockRenderer(
                                 },
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            IconButton(
-                                onClick = { onUpdate(block.copy(tableData = rows.filterIndexed { i, _ -> i != rIndex })) },
-                                modifier = Modifier.size(32.dp)
-                            ) { Icon(Icons.Default.Close, "Delete row", tint = Color.Gray, modifier = Modifier.size(16.dp)) }
+                            // Hold the row end for Duplicate / Delete (as right-click on the laptop)
+                            var rowMenu by remember { mutableStateOf(false) }
+                            Box(Modifier.combinedClickable(onLongClickLabel = "Row options", onLongClick = { rowMenu = true }) { onUpdate(block.copy(tableData = rows.filterIndexed { i, _ -> i != rIndex })) }.size(32.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Close, "Delete row (hold for more)", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                            }
+                            DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
+                                DropdownMenuItem(text = { Text("Duplicate row") }, onClick = { rowMenu = false; onUpdate(block.copy(tableData = rows.toMutableList().apply { add(rIndex + 1, rows[rIndex]) })) })
+                                DropdownMenuItem(text = { Text("Delete row", color = MaterialTheme.colorScheme.error) }, onClick = { rowMenu = false; onUpdate(block.copy(tableData = rows.filterIndexed { i, _ -> i != rIndex })) })
+                            }
                         }
                     }
                     }
@@ -644,7 +651,7 @@ fun DatabaseCell(
             }
 
             Text(
-                text = value.ifEmpty { "Empty" },
+                text = com.example.loom.ui.sandbox.spacesDateCell(value, com.example.loom.ui.sandbox.LocalSpacesDates.current.jalali).ifEmpty { "Empty" },
                 color = if (value.isEmpty()) Color.LightGray else MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true }

@@ -1,5 +1,7 @@
 package com.example.loom.ui
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
@@ -47,7 +49,7 @@ sealed class BottomNavItem(val route: String, val title: String, val icon: Image
     data object Home : BottomNavItem("home", "Home", Icons.Default.Home)
     data object Health : BottomNavItem("health", "Health", Icons.Default.Favorite)
     data object Calendar : BottomNavItem("calendar", "Calendar", Icons.Default.DateRange)
-    data object Diary : BottomNavItem("diary", "Diary", Icons.Default.Book)
+    data object Diary : BottomNavItem("diary", "Journal", Icons.Default.Book)
     data object Spaces : BottomNavItem("spaces", "Spaces", Icons.Default.Dashboard)
 }
 
@@ -138,7 +140,11 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
         NavHost(
             navController = navController,
             startDestination = BottomNavItem.Home.route,
-            modifier = Modifier.padding(bottom = if (isBottomBarVisible) innerPadding.calculateBottomPadding() else 0.dp)
+            // The bottom bar's space counts as used, so a screen's keyboard padding (imePadding) only adds what the
+            // keyboard covers beyond it (it was counted twice, hiding fields like Sync's address under the keyboard)
+            modifier = (if (isBottomBarVisible) innerPadding.calculateBottomPadding() else 0.dp).let { b ->
+                Modifier.padding(bottom = b).consumeWindowInsets(androidx.compose.foundation.layout.PaddingValues(bottom = b))
+            }
         ) {
             composable(BottomNavItem.Home.route) {
                 isBottomBarVisible = true
@@ -230,7 +236,17 @@ fun LoomMainScreen(viewModel: HomeViewModel) {
                     viewModel = viewModel,
                     healthViewModel = healthViewModel,
                     onNavigateBack = { navController.popBackStack() },
-                    onNavigateToBugReport = { navController.navigate("bug_report") }
+                    onNavigateToBugReport = { navController.navigate("bug_report") },
+                    onNavigateToSync = { navController.navigate("sync") }
+                )
+            }
+
+            // Sync with the laptop over Wi-Fi (discovery runs only while this is open)
+            composable("sync") {
+                isBottomBarVisible = true
+                com.example.loom.ui.settings.SyncScreen(
+                    viewModel = androidx.hilt.navigation.compose.hiltViewModel(),
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 

@@ -1,4 +1,7 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.loom.ui.health
+
+import androidx.compose.foundation.combinedClickable
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -119,9 +122,10 @@ fun SupplementsCard(viewModel: HealthViewModel) {
                 items.forEach { item ->
                     key(item.id) {
                         val done = item.id in completed
+                        var menu by remember { mutableStateOf(false) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Row(
-                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).toggleable(value = done, role = Role.Checkbox, onValueChange = { viewModel.toggleSupplement(item.id) }),
+                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).combinedClickable(role = Role.Checkbox, onClickLabel = if (done) "Untick" else "Tick", onLongClickLabel = "Options", onLongClick = { menu = true }) { viewModel.toggleSupplement(item.id) },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Checkbox(checked = done, onCheckedChange = null, modifier = Modifier.padding(12.dp))
@@ -131,7 +135,6 @@ fun SupplementsCard(viewModel: HealthViewModel) {
                                     if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            var menu by remember { mutableStateOf(false) }
                             Box {
                                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Options for ${item.name}") }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

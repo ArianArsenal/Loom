@@ -106,6 +106,7 @@ data class LoomBackup(
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: Context,
     private val repository: TrackerRepository,
     private val userPreferences: UserPreferences,
     private val trackerDao: TrackerDao,
@@ -120,6 +121,17 @@ class HomeViewModel @Inject constructor(
     // --- User Name State ---
     val userName: StateFlow<String> = userPreferences.userNameFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    /** The profile picture's address (setting "profile_photo", as on the laptop) */
+    val profilePhoto: StateFlow<String> = userPreferences.stringFlow(com.example.loom.ui.components.ProfilePhoto.KEY)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+    fun setProfilePhoto(url: String?) = viewModelScope.launch { userPreferences.setString(com.example.loom.ui.components.ProfilePhoto.KEY, url) }
+
+    /** Today's birthdays for Home: yours (with the age you turn) and everyone else's */
+    val todayBirthdays: StateFlow<com.example.loom.data.birthdays.TodayBirthdays> = kotlinx.coroutines.flow.combine(
+        birthdayDao.observeAll(), userPreferences.intFlow(com.example.loom.data.birthdays.BirthdayMath.MY_BIRTHDAY_KEY), com.example.loom.util.DateUtils.todayDateIdFlow
+    ) { list, myId, todayId -> com.example.loom.data.birthdays.BirthdayMath.today(list, myId, java.time.LocalDate.parse(todayId), userPreferences.getString("birth_date")) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.loom.data.birthdays.TodayBirthdays())
 
     /** null until the saved name has loaded, so the welcome dialog never flashes for returning users. */
     val loadedUserName: StateFlow<String?> = userPreferences.userNameFlow.map<String, String?> { it }
@@ -158,6 +170,15 @@ class HomeViewModel @Inject constructor(
     val weekStart: StateFlow<String> = userPreferences.weekStartFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "SUNDAY")
     fun setDynamicColor(on: Boolean) = viewModelScope.launch { userPreferences.setDynamicColor(on) }
     fun setAmoled(on: Boolean) = viewModelScope.launch { userPreferences.setAmoled(on) }
+
+    /** The festive look and its snow (this phone's choice, as on the laptop) */
+    val festive: StateFlow<Boolean> = userPreferences.boolFlow("festive").stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val festiveSnow: StateFlow<Boolean> = userPreferences.boolFlow("festive_snow", true).stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val festiveKeepAccent: StateFlow<Boolean> = userPreferences.boolFlow("festive_keep_accent").stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val birthDate: StateFlow<String> = userPreferences.stringFlow("birth_date").stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    fun setBirthDate(value: String) = viewModelScope.launch { userPreferences.setString("birth_date", value.ifBlank { null }) }
+    suspend fun setUnits(imperial: Boolean) = userPreferences.setString("units", if (imperial) "imperial" else "metric")
+    fun setFestive(key: String, on: Boolean) = viewModelScope.launch { userPreferences.setBool(key, on) }
     val homeCardOrder: StateFlow<List<String>> = userPreferences.homeCardOrderFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     fun saveHomeCardOrder(order: List<String>) = viewModelScope.launch { userPreferences.saveHomeCardOrder(order) }
     val tasksKanban: StateFlow<Boolean> = userPreferences.tasksKanbanFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -229,7 +250,12 @@ class HomeViewModel @Inject constructor(
     val targetFats: StateFlow<Int> = userPreferences.targetFatsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 75)
     val defaultWaterIncrement: StateFlow<Int> = userPreferences.defaultWaterIncrementFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 250)
 
-    val allNoteTags: StateFlow<List<NoteTag>> = repository.getAllNoteTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    // Tasks' own tags (kept apart from the Journal's, as on the laptop)
+    private val tagScopeVersion = MutableStateFlow(0)
+    val allNoteTags: StateFlow<List<NoteTag>> = kotlinx.coroutines.flow.combine(repository.getAllNoteTags(), repository.getAllTasks(), repository.getAllDiaryNotes(), tagScopeVersion) { rows, tasks, notes, _ ->
+        com.example.loom.data.tags.TagScopes.place(appContext, rows, tasks.flatMap { com.example.loom.data.repository.decodeList<String>(it.tagsJson) }.toSet(), notes.mapTo(HashSet()) { it.tag })
+        com.example.loom.data.tags.TagScopes.scoped(appContext, rows, com.example.loom.data.tags.TagScopes.TASK)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val pinnedSkincareRoutines: StateFlow<List<SkincareRoutine>> = repository.getPinnedSkincareRoutines().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -430,6 +456,8 @@ class HomeViewModel @Inject constructor(
     fun addWater() = viewModelScope.launch(Dispatchers.IO) { repository.addWater(userPreferences.defaultWaterIncrementFlow.first()) }
     fun removeWater() = viewModelScope.launch(Dispatchers.IO) { repository.removeWater(userPreferences.defaultWaterIncrementFlow.first()) }
 
+    override val foodLang: StateFlow<String> = foodLogger.lang.stateIn(viewModelScope, SharingStarted.Eagerly, "all")
+    override fun setFoodLang(lang: String) { viewModelScope.launch { foodLogger.setLang(lang) } }
     override fun updateFoodSearchQuery(query: String) {
         _foodSearchQuery.value = query
     }
@@ -450,11 +478,15 @@ class HomeViewModel @Inject constructor(
 
     fun saveSkincareRoutine(routine: SkincareRoutine) = viewModelScope.launch(Dispatchers.IO) { repository.saveSkincareRoutine(routine) }
 
-    fun addTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.insertTask(task) }
+    fun addTask(task: Task, reminder: com.example.loom.data.tasks.TaskExtras.Reminder? = null, rule: com.example.loom.data.tasks.TaskExtras.Rule? = null) = viewModelScope.launch(Dispatchers.IO) {
+        val id = repository.insertTask(task).toInt()
+        if (reminder != null || rule != null) setTaskExtras(id, reminder, rule)
+    }
     fun updateTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.updateTask(task) }
 
     /** Saves the task editor; marking a recurring task done there must still spawn the next one. */
-    fun saveEditedTask(previous: Task, edited: Task) = viewModelScope.launch(Dispatchers.IO) {
+    fun saveEditedTask(previous: Task, edited: Task, reminder: com.example.loom.data.tasks.TaskExtras.Reminder?, rule: com.example.loom.data.tasks.TaskExtras.Rule?) = viewModelScope.launch(Dispatchers.IO) {
+        setTaskExtras(edited.id, reminder, rule)
         if (edited.isCompleted && !previous.isCompleted && edited.isRecurring && edited.recurringInterval != "NONE") {
             spawnNextRecurringTask(edited)
             repository.updateTask(edited.copy(isRecurring = false))
@@ -506,7 +538,11 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun spawnNextRecurringTask(task: Task) {
         val currentDate = try { LocalDate.parse(task.targetDate) } catch (_: Exception) { com.example.loom.util.DateUtils.getLogicalToday() }
-        val nextDateStr = com.example.loom.util.Recurrence.next(currentDate, task.recurringInterval).toString()
+        // The task's own repeat rule (nth weekday, from when finished, until), kept on this phone as on the laptop
+        val rule = com.example.loom.data.tasks.TaskExtras.ruleOf(appContext, task.id)
+        val nextDate = if (rule != null) com.example.loom.data.tasks.TaskExtras.nextWithRule(task, rule, com.example.loom.util.DateUtils.getLogicalToday())
+            else com.example.loom.util.Recurrence.next(currentDate, task.recurringInterval)
+        val nextDateStr = nextDate?.toString() ?: return // past its end date: no more repeats
 
         val subtasks = try { Json.decodeFromString<List<SubTask>>(task.subtasksJson) } catch (_: Exception) { emptyList() }
         val resetSubtasks = subtasks.map { it.copy(isCompleted = false) }
@@ -519,17 +555,51 @@ class HomeViewModel @Inject constructor(
             completionDateMillis = 0L,
             subtasksJson = Json.encodeToString(resetSubtasks)
         )
-        repository.insertTask(nextTask)
+        val newId = repository.insertTask(nextTask).toInt()
+        // The next copy keeps the same rule and reminder
+        rule?.let { com.example.loom.data.tasks.TaskExtras.setRule(appContext, newId, it) }
+        com.example.loom.data.tasks.TaskExtras.reminderOf(appContext, task.id)?.let { com.example.loom.data.tasks.TaskExtras.setReminder(appContext, newId, it) }
+        rearmReminders()
     }
 
-    fun deleteTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.deleteTask(task) }
+    /** A task's due time and reminder, and its extra repeat rule (this phone's own, by task id) */
+    fun taskReminder(id: Int) = com.example.loom.data.tasks.TaskExtras.reminderOf(appContext, id)
+    fun taskRule(id: Int) = com.example.loom.data.tasks.TaskExtras.ruleOf(appContext, id)
+    fun setTaskExtras(id: Int, reminder: com.example.loom.data.tasks.TaskExtras.Reminder?, rule: com.example.loom.data.tasks.TaskExtras.Rule?) {
+        if (id <= 0) return
+        com.example.loom.data.tasks.TaskExtras.setReminder(appContext, id, reminder)
+        com.example.loom.data.tasks.TaskExtras.setRule(appContext, id, rule)
+        rearmReminders()
+    }
+    private fun rearmReminders() = viewModelScope.launch(Dispatchers.IO) { com.example.loom.reminders.ReminderScheduler.rescheduleAll(appContext, userPreferences) }
+
+    // A deleted task's reminder and rule, kept for its Undo (its id can be given to a new task)
+    private val deletedExtras = mutableMapOf<Int, Pair<com.example.loom.data.tasks.TaskExtras.Reminder?, com.example.loom.data.tasks.TaskExtras.Rule?>>()
+    fun deleteTask(task: Task) = viewModelScope.launch(Dispatchers.IO) {
+        deletedExtras[task.id] = taskReminder(task.id) to taskRule(task.id)
+        com.example.loom.data.tasks.TaskExtras.forget(appContext, task.id)
+        repository.deleteTask(task)
+        rearmReminders()
+    }
     /** Undo for [deleteTask]: puts the task back with its original id. */
-    fun restoreTask(task: Task) = viewModelScope.launch(Dispatchers.IO) { repository.insertTask(task) }
+    fun restoreTask(task: Task) = viewModelScope.launch(Dispatchers.IO) {
+        repository.insertTask(task)
+        deletedExtras.remove(task.id)?.let { (r, rule) -> if (r != null || rule != null) setTaskExtras(task.id, r, rule) }
+    }
     fun addTaskSection(name: String, order: Int = 0) = viewModelScope.launch(Dispatchers.IO) { repository.insertTaskSection(TaskSection(name = name, orderIndex = order)) }
     fun deleteTaskSection(section: TaskSection) = viewModelScope.launch(Dispatchers.IO) { repository.deleteTaskSection(section) }
 
-    fun addNoteTag(name: String, colorHex: String) = viewModelScope.launch(Dispatchers.IO) { repository.insertNoteTag(name, colorHex) }
-    fun deleteNoteTag(tag: NoteTag) = viewModelScope.launch(Dispatchers.IO) { repository.deleteNoteTag(tag) }
+    fun addNoteTag(name: String, colorHex: String) = viewModelScope.launch(Dispatchers.IO) {
+        com.example.loom.data.tags.TagScopes.add(appContext, name.trim(), com.example.loom.data.tags.TagScopes.TASK); repository.insertNoteTag(name.trim(), colorHex); tagScopeVersion.value++
+    }
+    /** Takes a tag off Tasks (and off every task); the tag itself goes only when the Journal doesn't use it either */
+    fun deleteNoteTag(tag: NoteTag) = viewModelScope.launch(Dispatchers.IO) {
+        repository.getAllTasks().first().filter { tag.name in com.example.loom.data.repository.decodeList<String>(it.tagsJson) }.forEach { t ->
+            repository.updateTask(t.copy(tagsJson = Json.encodeToString(com.example.loom.data.repository.decodeList<String>(t.tagsJson) - tag.name)))
+        }
+        if (com.example.loom.data.tags.TagScopes.remove(appContext, tag.name, com.example.loom.data.tags.TagScopes.TASK)) repository.deleteNoteTag(tag)
+        tagScopeVersion.value++
+    }
 
     override fun logManualMeal(name: String, cals: Int, pro: Int, carbs: Int, fats: Int) { viewModelScope.launch(Dispatchers.IO) { foodLogger.logManual(name, cals, pro, carbs, fats) } }
 

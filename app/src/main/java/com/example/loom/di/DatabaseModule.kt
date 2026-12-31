@@ -41,8 +41,8 @@ object DatabaseModule {
 
     @Provides
     @Singleton
-    fun provideTrackerRepository(dao: TrackerDao): TrackerRepository {
-        return TrackerRepository(dao)
+    fun provideTrackerRepository(dao: TrackerDao, database: AppDatabase, prefs: com.example.loom.data.local.preferences.UserPreferences): TrackerRepository {
+        return TrackerRepository(dao).also { it.habitLinks = com.example.loom.data.habits.HabitLinks(database.habitDao, dao, prefs) }
     }
 
     @Provides

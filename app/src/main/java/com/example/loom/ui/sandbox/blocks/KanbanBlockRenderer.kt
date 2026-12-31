@@ -168,7 +168,8 @@ fun KanbanBlockRenderer(
                                 .graphicsLayer {
                                     if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; scaleX = 1.03f; scaleY = 1.03f; shadowElevation = 12f }
                                 }
-                                .then(if (isReadOnly) Modifier else Modifier.pointerInput(card.id) {
+                                // Cards move even in a locked card (as on the laptop)
+                                .then(Modifier.pointerInput(card.id) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = { dragCardId = card.id; dragOffset = Offset.Zero },
                                         onDrag = { change, amount ->

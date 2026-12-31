@@ -29,7 +29,9 @@ import com.example.loom.data.models.SandboxSpace
 @Composable
 fun SpaceDynamicIcon(iconString: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    if (iconString.contains("|")) {
+    if (iconString.startsWith("mdi:")) {
+        com.example.loom.ui.components.LoomIcon(iconString, 24.dp, modifier, fallback = "📄")
+    } else if (iconString.contains("|")) {
         val parts = iconString.split("|")
         val iconName = parts.getOrNull(0) ?: ""
         val colorHex = parts.getOrNull(1) ?: "#808080"

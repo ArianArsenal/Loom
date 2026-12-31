@@ -45,6 +45,8 @@ fun DiaryScreen(viewModel: DiaryViewModel = hiltViewModel(), openDate: LocalDate
     val jalali by viewModel.jalali.collectAsStateWithLifecycle()
     val biometric by viewModel.isBiometricEnabled.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    // An entry just opened with the laptop password: opened again once its readable copy is in the list
+    var reopenId by remember { mutableStateOf<Int?>(null) }
     val context = LocalContext.current
 
     // Saved across rotation and tab switches: which entry is open, or which day a new one is for
@@ -53,7 +55,17 @@ fun DiaryScreen(viewModel: DiaryViewModel = hiltViewModel(), openDate: LocalDate
     var newEntryDate by rememberSaveable { mutableStateOf<String?>(null) }
     val unlocker = remember { PrivateUnlocker() }
     var unreadable by remember { mutableStateOf(false) }
+    var laptopSealed by remember { mutableStateOf(false) }
+    var laptopSealedNote by remember { mutableStateOf<DiaryNote?>(null) }
     PrivateUnlockDialogs(unlocker)
+    if (laptopSealed) {
+        val sample = laptopSealedNote?.content.orEmpty()
+        com.example.loom.ui.components.LaptopPasswordDialog(
+            hasSalt = viewModel.encSalt.collectAsStateWithLifecycle().value.isNotBlank(),
+            onTry = { pw -> viewModel.unlockLaptop(pw, sample) },
+            onDone = { opened -> laptopSealed = false; if (opened) reopenId = laptopSealedNote?.id },
+        )
+    }
     if (unreadable) {
         AlertDialog(
             onDismissRequest = { unreadable = false },
@@ -66,9 +78,15 @@ fun DiaryScreen(viewModel: DiaryViewModel = hiltViewModel(), openDate: LocalDate
     var directNote by remember { mutableStateOf<DiaryNote?>(null) }
     fun startEditor(id: Int?, date: String?) { openEntryId = id; newEntryDate = date; editorSession = UUID.randomUUID().toString() }
     fun open(note: DiaryNote) {
+        // Still sealed with the laptop's password: ask it (once), then open as any private entry
+        if (com.example.loom.util.NoteCrypto.isLaptopSealed(note)) { laptopSealedNote = note; laptopSealed = true; return }
         if (com.example.loom.util.NoteCrypto.isEncrypted(note.blocksJson)) { unreadable = true; return }
         if (note.isPrivate && !SecurityManager.diaryUnlocked) unlocker.request(context, scope, biometric) { startEditor(note.id, null) }
         else startEditor(note.id, null)
+    }
+    LaunchedEffect(reopenId, entries) {
+        val id = reopenId ?: return@LaunchedEffect
+        entries.firstOrNull { it.id == id && !com.example.loom.util.NoteCrypto.isLaptopSealed(it) }?.let { reopenId = null; open(it) }
     }
     fun openDay(dateId: String) = scope.launch {
         val existing = viewModel.findEntry(dateId)

@@ -27,6 +27,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
@@ -62,8 +63,11 @@ fun TableBlockRenderer(
     val rowHeights = if (block.rowHeights.size == rowCount) block.rowHeights else List(rowCount) { 48f }
 
     var activeTextFieldValue by remember { mutableStateOf(TextFieldValue("")) }
+    // Undo for a deleted row or column (as on the laptop)
+    val undo = remember { com.example.loom.ui.sandbox.BlockUndo() }
 
     Column(modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(4.dp)) {
+        com.example.loom.ui.sandbox.BlockUndoBar(undo)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             // --- FIX: Added the surface background modifier to remove the purple tint ---
             Box {
@@ -97,7 +101,12 @@ fun TableBlockRenderer(
                             // Rows grow with their text (the set height is the minimum)
                             Box(modifier = Modifier.width(colWidths.getOrElse(cIndex) { 120f }.dp).heightIn(min = rowHeights.getOrElse(rIndex) { 48f }.dp).fillMaxHeight()) {
                                 if (cell.isDeleted) {
-                                    Box(modifier = Modifier.fillMaxSize().padding(4.dp))
+                                    // A cell deleted with "Leave blank" can be restored (as on the laptop)
+                                    Box(modifier = Modifier.fillMaxSize().padding(4.dp).clickable(onClickLabel = "Restore cell") {
+                                        val newData = block.tableData.map { it.toMutableList() }.toMutableList()
+                                        newData[rIndex][cIndex] = encodeCell(cell.copy(isDeleted = false))
+                                        onUpdate(block.copy(tableData = newData))
+                                    }, contentAlignment = Alignment.Center) { Text("Restore", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
                                 } else {
                                     val isHeader = block.isChecked && rIndex == 0
                                     val bgColor = cell.colorHex?.let { try { Color(it.toColorInt()) } catch(_: Exception){Color.Transparent} }
@@ -143,7 +152,9 @@ fun TableBlockRenderer(
                                                     }
                                                     .padding(8.dp),
                                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                    color = MaterialTheme.colorScheme.onBackground,
+                                                    // Dark or light text picked by the cell's colour (as on the laptop)
+                                                    color = cell.colorHex?.let { runCatching { Color(it.toColorInt()) }.getOrNull() }?.takeIf { it.alpha > 0.5f }
+                                                        ?.let { if (it.luminance() > 0.5f) Color(0xFF1B1B1B) else Color.White } ?: MaterialTheme.colorScheme.onBackground,
                                                     fontWeight = if (isHeader) androidx.compose.ui.text.font.FontWeight.Bold else null,
                                                     textDirection = androidx.compose.ui.text.style.TextDirection.Content
                                                 ),
@@ -307,10 +318,12 @@ fun TableBlockRenderer(
                             if (block.tableData.size <= 1) {
                                 onDeleteBlock("", true)
                             } else {
+                                val before = block
                                 val newData = block.tableData.toMutableList().apply { removeAt(r) }
                                 val newHeights = rowHeights.toMutableList().apply { removeAt(r) }
                                 focusedCell = null // Fix State Leak
                                 onUpdate(block.copy(tableData = newData, rowHeights = newHeights))
+                                undo.show("Row deleted") { onUpdate(before) }
                             }
                             cellOptionsTarget = null
                         }) { Text("Delete Entire Row", color = MaterialTheme.colorScheme.error) }
@@ -319,10 +332,12 @@ fun TableBlockRenderer(
                             if ((block.tableData.firstOrNull()?.size ?: 0) <= 1) {
                                 onDeleteBlock("", true)
                             } else {
+                                val before = block
                                 val newData = block.tableData.map { it.toMutableList().apply { removeAt(c) } }
                                 val newWidths = colWidths.toMutableList().apply { removeAt(c) }
                                 focusedCell = null // Fix State Leak
                                 onUpdate(block.copy(tableData = newData, colWidths = newWidths))
+                                undo.show("Column deleted") { onUpdate(before) }
                             }
                             cellOptionsTarget = null
                         }) { Text("Delete Entire Column", color = MaterialTheme.colorScheme.error) }

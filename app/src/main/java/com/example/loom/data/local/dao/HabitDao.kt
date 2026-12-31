@@ -27,7 +27,7 @@ interface HabitDao {
     suspend fun nextOrderIndex(): Int
 
     @Upsert
-    suspend fun upsertHabit(habit: Habit)
+    suspend fun upsertHabit(habit: Habit): Long
 
     @Update
     suspend fun updateHabits(habits: List<Habit>)

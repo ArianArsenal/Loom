@@ -1,4 +1,7 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.loom.ui.health
+
+import androidx.compose.foundation.combinedClickable
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -98,7 +101,7 @@ fun AnimatedWaterProgressBar(progress: Float, modifier: Modifier = Modifier) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HealthHydration(viewModel: HealthViewModel) {
     val todayRecord by viewModel.todayRecord.collectAsStateWithLifecycle()
@@ -179,10 +182,46 @@ fun HealthHydration(viewModel: HealthViewModel) {
             Text("Today's Logs", style = MaterialTheme.typography.labelMedium)
             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.surfaceVariant)
             val sorted = remember(logs) { logs.sortedByDescending { it.timestamp } }
+            // A drink's time and amount (hold it, then Edit)
+            var editingLog by remember { mutableStateOf<WaterLog?>(null) }
+            editingLog?.let { log ->
+                val start = java.time.Instant.ofEpochMilli(log.timestamp).atZone(java.time.ZoneId.systemDefault())
+                val timeState = rememberTimePickerState(initialHour = start.hour, initialMinute = start.minute, is24Hour = true)
+                var amount by remember(log.id) { mutableStateOf(log.amountMl.toString()) }
+                val ml = amount.trim().toIntOrNull()?.takeIf { it in 1..5000 }
+                AlertDialog(
+                    onDismissRequest = { editingLog = null },
+                    title = { DialogTitle("Edit ${log.containerName}") },
+                    text = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            TimeInput(state = timeState)
+                            OutlinedTextField(amount, { amount = it }, label = { Text("Amount") }, suffix = { Text("ml") }, singleLine = true, isError = ml == null,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), shape = RoundedCornerShape(12.dp))
+                        }
+                    },
+                    confirmButton = { TextButton(enabled = ml != null, onClick = {
+                        val t = start.withHour(timeState.hour).withMinute(timeState.minute).toInstant().toEpochMilli()
+                        viewModel.editWaterLog(log.id, t, ml!!); editingLog = null
+                    }) { Text("Save") } },
+                    dismissButton = { TextButton(onClick = { editingLog = null }) { Text("Cancel") } }
+                )
+            }
             sorted.forEach { log ->
                 key(log.id) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(getContainerIcon(log.emoji), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    // Hold a drink for its menu (as right-click on the laptop)
+                    var menu by remember { mutableStateOf(false) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; editingLog = log })
+                        DropdownMenuItem(text = { Text("Log it again") }, onClick = { menu = false; containers.firstOrNull { it.name == log.containerName }?.let { viewModel.logDetailedWater(it) } })
+                        DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = {
+                            menu = false
+                            val day = com.example.loom.util.DateUtils.getTodayDateId()
+                            viewModel.removeDetailedWaterLog(log.id)
+                            messenger.show("Removed ${log.containerName}") { viewModel.restoreWaterLog(log, day) }
+                        })
+                    }
+                    Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Options", onLongClick = { menu = true }) { menu = true }, verticalAlignment = Alignment.CenterVertically) {
+                        com.example.loom.ui.components.UiIcon(com.example.loom.ui.components.EmojiIcons.container(log.emoji), 20.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(log.containerName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -273,7 +312,7 @@ private fun ContainersDialog(initial: List<WaterContainer>, onSave: (List<WaterC
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Edit ${c.name}") { editingId = c.id }.padding(start = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(getContainerIcon(c.iconEmoji), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        com.example.loom.ui.components.UiIcon(com.example.loom.ui.components.EmojiIcons.container(c.iconEmoji), 24.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(c.name, fontWeight = FontWeight.SemiBold)

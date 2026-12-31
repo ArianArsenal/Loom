@@ -1,5 +1,7 @@
 package com.example.loom.ui.health
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -65,7 +67,7 @@ fun SegmentedControl(options: List<String>, selectedOption: String, onOptionSele
 fun MacroBadge(emoji: String, amount: String, label: String) {
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.padding(4.dp).semantics(mergeDescendants = true) { }) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(emoji, fontSize = 18.sp)
+            com.example.loom.ui.components.LoomIcon(emoji, 20.dp)
             Spacer(Modifier.height(4.dp))
             Text(amount, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -127,6 +129,13 @@ fun HealthBio(viewModel: HealthViewModel) {
         )
     }
 
+    val scope = rememberCoroutineScope()
+    val byHand by viewModel.userPreferences.targetsByHandFlow.collectAsStateWithLifecycle(false)
+    var editTargets by remember { mutableStateOf(false) }
+    if (editTargets) TargetsDialog(listOf(targetCalories, targetProtein, targetCarbs, targetFats), byHand,
+        onSave = { t -> scope.launch { viewModel.userPreferences.setTargetsByHand(t) }.let { }; editTargets = false },
+        onDismiss = { editTargets = false })
+
     HomeCard(title = "Body & Goals", action = { HomeCardAction("Edit") { showEdit = true } }) {
         Spacer(Modifier.height(8.dp))
         // Phase progress by logical days, so it moves with the day rollover and never passes the end
@@ -154,7 +163,7 @@ fun HealthBio(viewModel: HealthViewModel) {
             TextButton(onClick = { showEdit = true }, contentPadding = PaddingValues(0.dp)) { Text("Set up my profile") }
         } else
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("${weight.formatWeight()} kg · $height cm · $age yrs", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text("${com.example.loom.util.Units.weight(weight)} · ${com.example.loom.util.Units.height(height.toFloat())} · $age yrs", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             if (height > 0) {
                 val bmi = weight / ((height / 100f) * (height / 100f))
                 val (label, color) = when {
@@ -173,8 +182,9 @@ fun HealthBio(viewModel: HealthViewModel) {
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Daily targets", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (isCycling) {
+            Text("Daily targets" + if (byHand) " · set by hand" else "", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { editTargets = true }) { Text("Set") }
+            if (isCycling && !byHand) {
                 SingleChoiceSegmentedButtonRow {
                     listOf("Train", "Rest").forEachIndexed { i, t ->
                         SegmentedButton(
@@ -187,14 +197,15 @@ fun HealthBio(viewModel: HealthViewModel) {
             }
         }
         // Cycling moves 10 % of calories between days through carbs only, so the macros still add up
-        val shift = if (isCycling) (targetCalories * 0.1f).roundToInt() * (if (cyclingTab == "Train") 1 else -1) else 0
+        // Targets typed by hand stay exactly as typed
+        val shift = if (isCycling && !byHand) (targetCalories * 0.1f).roundToInt() * (if (cyclingTab == "Train") 1 else -1) else 0
         val cals = targetCalories + shift
         val carbs = (targetCarbs + shift / 4).coerceAtLeast(0)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            MacroBadge("🔥", "$cals", "kcal")
-            MacroBadge("🥩", "${targetProtein}g", "Protein")
-            MacroBadge("🍞", "${carbs}g", "Carbs")
-            MacroBadge("🥑", "${targetFats}g", "Fats")
+            MacroBadge("ui:fire", "$cals", "kcal")
+            MacroBadge("ui:food-steak", "${targetProtein}g", "Protein")
+            MacroBadge("ui:bread-slice-outline", "${carbs}g", "Carbs")
+            MacroBadge("ui:oil", "${targetFats}g", "Fats")
         }
 
         val bmr = when {
@@ -220,7 +231,7 @@ fun HealthBio(viewModel: HealthViewModel) {
                     Icon(Icons.Outlined.Scale, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Today ${loggedWeight.formatWeight()} kg", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                        Text("Today ${com.example.loom.util.Units.weight(loggedWeight)}", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
                         if (base != null) {
                             val diff = loggedWeight - base
                             val good = (diff < 0f && goal == "Lose Weight") || (diff > 0f && goal == "Build Muscle") || (abs(diff) < 0.05f)
@@ -254,18 +265,19 @@ fun HealthBio(viewModel: HealthViewModel) {
 
 @Composable
 private fun WeightDialog(initial: Float, onSave: (Float) -> Unit, onDismiss: () -> Unit) {
-    var text by rememberSaveable { mutableStateOf(String.format(Locale.US, "%.1f", initial)) }
-    val value = NumberInput.positive(text)?.takeIf { it in 30f..300f }
-    fun step(by: Float) { val base = value ?: initial; text = String.format(Locale.US, "%.1f", (base + by).coerceIn(30f, 300f)) }
+    // Typed in the chosen unit, kept in kg
+    var text by rememberSaveable { mutableStateOf(String.format(Locale.US, "%.1f", com.example.loom.util.Units.toWeight(initial))) }
+    val value = NumberInput.positive(text)?.let { com.example.loom.util.Units.fromWeight(it) }?.takeIf { it in 30f..300f }
+    fun step(by: Float) { val base = NumberInput.positive(text) ?: com.example.loom.util.Units.toWeight(initial); text = String.format(Locale.US, "%.1f", base + by) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { DialogTitle("Today's weight") },
         text = {
             Column {
                 OutlinedTextField(
-                    value = text, onValueChange = { text = it }, suffix = { Text("kg") }, singleLine = true, shape = LoomFieldShape,
+                    value = text, onValueChange = { text = it }, suffix = { Text(com.example.loom.util.Units.weightUnit) }, singleLine = true, shape = LoomFieldShape,
                     textStyle = MaterialTheme.typography.headlineSmall,
-                    isError = value == null, supportingText = if (value == null) { { Text("Between 30 and 300 kg") } } else null,
+                    isError = value == null, supportingText = if (value == null) { { Text(if (com.example.loom.util.Units.imperial) "Between 66 and 661 lb" else "Between 30 and 300 kg") } } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -354,5 +366,32 @@ private fun BioEditDialog(viewModel: HealthViewModel, onDismiss: () -> Unit) {
                 }, enabled = valid) { Text("Save") }
             }
         }
+    )
+}
+
+/** Daily targets typed by hand (as on the laptop), or back to the ones worked out from your profile */
+@Composable
+private fun TargetsDialog(current: List<Int>, byHand: Boolean, onSave: (List<Int>?) -> Unit, onDismiss: () -> Unit) {
+    val labels = listOf("Calories (kcal)", "Protein (g)", "Carbs (g)", "Fats (g)")
+    val texts = remember { mutableStateListOf(*current.map { it.toString() }.toTypedArray()) }
+    val values = texts.map { it.trim().toIntOrNull()?.takeIf { v -> v in 0..20000 } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { DialogTitle("Daily targets") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Typed targets stay exactly as you set them: weigh-ins and profile changes leave them alone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                labels.forEachIndexed { i, l ->
+                    OutlinedTextField(
+                        value = texts[i], onValueChange = { texts[i] = it }, label = { Text(l) }, singleLine = true, isError = values[i] == null,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        shape = com.example.loom.ui.home.components.LoomFieldShape, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (byHand) TextButton(onClick = { onSave(null) }, contentPadding = PaddingValues(0.dp)) { Text("Use automatic targets") }
+            }
+        },
+        confirmButton = { DialogButton(enabled = values.all { it != null }, onClick = { onSave(values.map { it!! }) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

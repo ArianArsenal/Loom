@@ -1,4 +1,8 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.loom.ui.health
+
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -50,7 +54,22 @@ fun BodyMeasurementsCard(viewModel: HealthViewModel) {
             onDismiss = { showLog = false }
         )
     }
-    if (showHistory) MeasurementHistoryDialog(history) { showHistory = false }
+    // A past day's measurements opened for editing (hold one, as right-click on the laptop)
+    var editDay by remember { mutableStateOf<LocalDate?>(null) }
+    val messenger = LocalHealthMessenger.current
+    editDay?.let { day ->
+        MeasurementsDialog(
+            today = history.firstOrNull { it.first == day }?.second ?: emptyMap(), latest = latest,
+            onSave = { viewModel.logMeasurements(it, day.toString()); editDay = null }, onDismiss = { editDay = null },
+            title = "Measurements of ${shortDate(day)}"
+        )
+    }
+    val deleteOne: (LocalDate, String) -> Unit = { day, field ->
+        val old = history.firstOrNull { it.first == day }?.second?.get(field)
+        viewModel.logMeasurements(mapOf(field to null), day.toString())
+        if (old != null) messenger.show("$field of ${shortDate(day)} removed") { viewModel.logMeasurements(mapOf(field to old), day.toString()) }
+    }
+    if (showHistory) MeasurementHistoryDialog(history, onEdit = { editDay = it }, onDelete = deleteOne) { showHistory = false }
 
     HomeCard(title = "Measurements", action = { HomeCardAction("+ Log") { showLog = true } }) {
         Spacer(Modifier.height(8.dp))
@@ -60,16 +79,21 @@ fun BodyMeasurementsCard(viewModel: HealthViewModel) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
                 latest.forEach { m ->
                     val unit = MeasurementMath.unit(m.field)
-                    val description = "${m.field} ${m.value.formatWeight()} $unit" + (m.change?.let { ", ${changeText(it, unit)} since ${shortDate(m.previousDate!!)}" } ?: "")
+                    val description = "${m.field} ${MeasurementMath.show(m.field, m.value).formatWeight()} $unit" + (m.change?.let { ", ${changeText(MeasurementMath.show(m.field, it), unit)} since ${shortDate(m.previousDate!!)}" } ?: "")
+                    var menu by remember { mutableStateOf(false) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; editDay = m.date })
+                        DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; deleteOne(m.date, m.field) })
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = description }
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = { menu = true }) { editDay = m.date }.semantics(mergeDescendants = true) { contentDescription = description }
                     ) {
                         Column(Modifier.padding(10.dp)) {
                             Text(m.field, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${m.value.formatWeight()} $unit", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text("${MeasurementMath.show(m.field, m.value).formatWeight()} $unit", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             Text(
-                                m.change?.let { changeText(it, unit) } ?: shortDate(m.date),
+                                m.change?.let { changeText(MeasurementMath.show(m.field, it), unit) } ?: shortDate(m.date),
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
                             )
                         }
@@ -78,6 +102,8 @@ fun BodyMeasurementsCard(viewModel: HealthViewModel) {
             }
             TextButton(onClick = { showHistory = true }, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("History") }
         }
+        val messenger = LocalHealthMessenger.current
+        ProgressPhotos(viewModel.userPreferences) { text, undo -> messenger.show(text, undo) }
     }
 }
 
@@ -85,7 +111,7 @@ fun BodyMeasurementsCard(viewModel: HealthViewModel) {
 @Composable
 internal fun MeasurementsDialog(today: Map<String, Float>, latest: List<MeasurementLatest>, onSave: (Map<String, Float?>) -> Unit, onDismiss: () -> Unit, title: String = "Today's measurements") {
     val fields = MeasurementMath.FIELDS
-    val texts = fields.map { field -> rememberSaveable(field) { mutableStateOf(today[field]?.formatWeight() ?: "") } }
+    val texts = fields.map { field -> rememberSaveable(field) { mutableStateOf(today[field]?.let { MeasurementMath.show(field, it).formatWeight() } ?: "") } }
     fun valid(field: String, text: String): Boolean {
         if (text.isBlank()) return true
         val v = NumberInput.positive(text) ?: return false
@@ -102,7 +128,7 @@ internal fun MeasurementsDialog(today: Map<String, Float>, latest: List<Measurem
                     val last = latest.firstOrNull { it.field == field }
                     OutlinedTextField(
                         value = texts[i].value, onValueChange = { texts[i].value = it }, label = { Text(field) }, suffix = { Text(MeasurementMath.unit(field)) },
-                        placeholder = last?.let { { Text("Last: ${it.value.formatWeight()}") } },
+                        placeholder = last?.let { { Text("Last: ${MeasurementMath.show(field, it.value).formatWeight()}") } },
                         isError = !valid(field, texts[i].value), singleLine = true, shape = LoomFieldShape,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth()
                     )
@@ -112,7 +138,7 @@ internal fun MeasurementsDialog(today: Map<String, Float>, latest: List<Measurem
         confirmButton = {
             DialogActions(onCancel = onDismiss) {
                 DialogButton(onClick = {
-                    onSave(fields.indices.associate { fields[it] to NumberInput.positive(texts[it].value) })
+                    onSave(fields.indices.associate { fields[it] to NumberInput.positive(texts[it].value)?.let { v -> MeasurementMath.store(fields[it], v) } })
                 }, enabled = allValid) { Text("Save") }
             }
         }
@@ -121,7 +147,7 @@ internal fun MeasurementsDialog(today: Map<String, Float>, latest: List<Measurem
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MeasurementHistoryDialog(history: List<Pair<LocalDate, Map<String, Float>>>, onDismiss: () -> Unit) {
+private fun MeasurementHistoryDialog(history: List<Pair<LocalDate, Map<String, Float>>>, onEdit: (LocalDate) -> Unit = {}, onDelete: (LocalDate, String) -> Unit = { _, _ -> }, onDismiss: () -> Unit) {
     val available = remember(history) { MeasurementMath.latest(history).map { it.field } }
     var field by rememberSaveable { mutableStateOf(available.firstOrNull() ?: "Waist") }
     val series = remember(history, field) { MeasurementMath.series(history, field) }
@@ -141,11 +167,16 @@ private fun MeasurementHistoryDialog(history: List<Pair<LocalDate, Map<String, F
                 }
                 series.reversed().forEachIndexed { i, (date, value) ->
                     val previous = series.reversed().getOrNull(i + 1)?.second
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    var menu by remember { mutableStateOf(false) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; onEdit(date); onDismiss() })
+                        DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete(date, field) })
+                    }
+                    Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Options", onLongClick = { menu = true }) { menu = true }.padding(vertical = 4.dp)) {
                         Text(shortDate(date), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         if (previous != null) Text(changeText(value - previous, unit), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(12.dp))
-                        Text("${value.formatWeight()} $unit", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text("${MeasurementMath.show(field, value).formatWeight()} $unit", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                     }
                 }
             }

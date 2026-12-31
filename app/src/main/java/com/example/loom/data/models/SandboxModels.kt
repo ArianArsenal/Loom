@@ -11,7 +11,9 @@ enum class BlockType {
     IMAGE, AUDIO, FILE, CODE, SPACE, LINK,
     SKETCH, KANBAN, VIDEO, PROGRESS, MATH,
     TOC, CHART, TIMER, BOOKMARK, COUNTDOWN, GALLERY, CARD, TIMELINE,
-    TIMELINE_CARD, DATABASE
+    TIMELINE_CARD, DATABASE,
+    /** A private space sealed with the laptop's password: one block holding "LOOMENC1:…" */
+    ENCRYPTED
 }
 
 @Serializable
@@ -112,7 +114,11 @@ data class SandboxBlock(
     var children: List<SandboxBlock> = emptyList(),
     var galleryItems: List<GalleryItem> = emptyList(),
     var pinnedTab: String = "",
-    var isLocked: Boolean = false
+    var isLocked: Boolean = false,
+    /** How far the line is indented (0–6) */
+    var indent: Int = 0,
+    /** Date blocks: their own calendar, "JALALI" or "GREGORIAN" (null = follow Settings) */
+    var dateSystem: String? = null
 )
 
 @Keep

@@ -220,7 +220,7 @@ fun TimerBlockRenderer(
 
         Spacer(Modifier.height(16.dp))
 
-        IconButton(onClick = { setRunning(!isRunning) }, enabled = !isReadOnly, modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) {
+        IconButton(onClick = { setRunning(!isRunning) }, modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) {
             Icon(if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow, if (isRunning) "Pause" else "Start", tint = MaterialTheme.colorScheme.onPrimary)
         }
 

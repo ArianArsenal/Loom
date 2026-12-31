@@ -1,4 +1,7 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.loom.ui.health
+
+import androidx.compose.foundation.combinedClickable
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -117,11 +120,13 @@ private fun RoutineRow(
     val doneCount = products.count { stepId(routine.name, it.name) in completedSteps }
     // A routine without products is done once logged
     val allDone = if (products.isEmpty()) routineLogged else doneCount == products.size
+    var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
+                // Tap ticks it; hold for its menu (as right-click on the laptop)
                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                    .toggleable(value = allDone, role = Role.Checkbox, onValueChange = onToggle),
+                    .combinedClickable(role = Role.Checkbox, onLongClickLabel = "Options", onLongClick = { menu = true }) { onToggle(!allDone) },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox(checked = allDone, onCheckedChange = null, modifier = Modifier.padding(12.dp))
@@ -130,7 +135,6 @@ private fun RoutineRow(
                     if (products.isNotEmpty()) Text("$doneCount of ${products.size} steps", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            var menu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Options for ${routine.name}") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

@@ -20,7 +20,9 @@ enum class ReminderKind(val channelId: String, val channelName: String, val noti
     FASTING("reminder_fasting", "Fasting", 2005),
     RECAP("reminder_recap", "Daily recap", 2006),
     HABITS("reminder_habits", "Habit reminders", 2007),
-    BIRTHDAYS("reminder_birthdays", "Birthdays", 2008)
+    BIRTHDAYS("reminder_birthdays", "Birthdays", 2008),
+    /** A task's own reminder (its due time, set in the task) */
+    TASK_DUE("reminder_task_due", "Task reminders", 2009)
 }
 
 /**
@@ -68,6 +70,20 @@ object ReminderScheduler {
             (start + goalHours * 3_600_000L).takeIf { start > 0 && it > System.currentTimeMillis() }
         } else null
         schedule(context, ReminderKind.FASTING, fastingEnd)
+
+        // Tasks with their own reminder: armed for the next one not shown yet
+        schedule(context, ReminderKind.TASK_DUE, runCatching { nextTaskReminder(context) }.getOrNull())
+    }
+
+    private suspend fun nextTaskReminder(context: Context): Long? {
+        val reminders = com.example.loom.data.tasks.TaskExtras.reminders(context)
+        if (reminders.isEmpty()) return null
+        val dao = dagger.hilt.android.EntryPointAccessors.fromApplication(context.applicationContext, ReminderReceiver.ReminderEntryPoint::class.java).trackerDao()
+        val now = System.currentTimeMillis()
+        return dao.getAllTasks().first().filter { !it.isCompleted }.mapNotNull { t ->
+            val r = reminders[t.id.toString()] ?: return@mapNotNull null
+            com.example.loom.data.tasks.TaskExtras.remindAt(t, r)?.takeIf { it > now - 60_000 && !com.example.loom.data.tasks.TaskExtras.wasShown(context, com.example.loom.data.tasks.TaskExtras.shownKey(t, r)) }
+        }.minOrNull()?.coerceAtLeast(now + 1_000)
     }
 
     /** Next time today or tomorrow matching one of [times] (hour, minute), strictly after [now]. */

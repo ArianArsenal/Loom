@@ -1,4 +1,7 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.loom.ui.health
+
+import androidx.compose.foundation.combinedClickable
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
@@ -160,13 +163,20 @@ private fun FastingRing(isFasting: Boolean, startTime: Long, goalHours: Int, mod
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clearAndSetSemantics { }) {
             Text("%02d:%02d:%02d".format(h, m, s), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text(status, style = MaterialTheme.typography.labelSmall, color = if (reached) color else MaterialTheme.colorScheme.onSurfaceVariant)
+            // Rough stage of the fast (as on the laptop; it differs from person to person)
+            if (isFasting) Text(FAST_STAGES.last { elapsed >= it.first * 3_600_000L }.second, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
 
 @Composable
 private fun FastRow(s: FastingSession, onDelete: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    // Hold a past fast for its menu (as right-click on the laptop)
+    var menu by remember { mutableStateOf(false) }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() })
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Options", onLongClick = { menu = true }) { menu = true }) {
         Icon(
             if (s.reachedGoal) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
             contentDescription = if (s.reachedGoal) "Goal reached" else "Goal not reached",
@@ -229,3 +239,6 @@ private fun CustomGoalDialog(current: Int, onSave: (Int) -> Unit, onDismiss: () 
         confirmButton = { DialogActions(onCancel = onDismiss) { DialogButton(onClick = { hours?.let(onSave) }, enabled = hours != null) { Text("Save") } } }
     )
 }
+
+/** Rough stages of a fast, by hours (as on the laptop) */
+private val FAST_STAGES = listOf(0 to "Digesting", 4 to "Blood sugar settling", 12 to "Fat burning starts", 18 to "Ketosis", 24 to "Deep ketosis")

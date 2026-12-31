@@ -71,7 +71,7 @@ fun CodeBlockRenderer(
             BasicTextField(
                 value = textState,
                 onValueChange = handleTextChange,
-                visualTransformation = remember { CodeSyntaxTransformation() },
+                visualTransformation = remember(block?.secondaryContent) { CodeSyntaxTransformation(block?.secondaryContent.orEmpty()) },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color(0xFFD4D4D4), fontFamily = FontFamily.Monospace),
                 modifier = modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), // --- FIX: Applied renamed modifier ---
                 cursorBrush = SolidColor(Color.White),

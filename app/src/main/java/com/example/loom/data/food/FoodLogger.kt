@@ -5,6 +5,7 @@ import com.example.loom.data.local.entity.ConsumedFoodLog
 import com.example.loom.data.local.entity.FoodItem
 import com.example.loom.data.repository.TrackerRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import com.example.loom.data.repository.decodeList
 import com.example.loom.util.DateUtils
@@ -24,11 +25,15 @@ import kotlin.math.roundToInt
 class FoodLogger @Inject constructor(
     private val repository: TrackerRepository,
     private val dao: TrackerDao,
-    private val shortcuts: FoodShortcuts
+    private val shortcuts: FoodShortcuts,
+    private val prefs: com.example.loom.data.local.preferences.UserPreferences
 ) {
+    /** Which foods search shows: "all", "en" or "fa" (this phone's choice, as on the laptop) */
+    val lang: Flow<String> = prefs.stringFlow("food_lang", "all")
+    suspend fun setLang(value: String) = prefs.setString("food_lang", value)
     /** Results paired with the query they answer, so "No foods found" never shows for a query still loading. */
     fun search(query: String): Flow<Pair<String, List<FoodItem>>> =
-        (if (query.isBlank()) shortcuts.quickFoods() else repository.searchFoodItems(query)).map { query to it }
+        (if (query.isBlank()) shortcuts.quickFoods() else lang.flatMapLatest { l -> repository.searchFoodItems(query, l) }).map { query to it }
 
     suspend fun variants(name: String): List<FoodItem> = dao.getFoodVariantsSync(name)
 

@@ -115,11 +115,15 @@ class MainActivity : FragmentActivity() {
             val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
             val amoled by viewModel.amoled.collectAsStateWithLifecycle()
             val accent by viewModel.accentColor.collectAsStateWithLifecycle()
+            val festive by viewModel.festive.collectAsStateWithLifecycle()
+            val festiveKeepAccent by viewModel.festiveKeepAccent.collectAsStateWithLifecycle()
 
             LoomTheme(
                 darkTheme = darkTheme,
-                dynamicColor = dynamicColor,
+                dynamicColor = dynamicColor && !festive,
                 amoled = amoled,
+                festive = festive,
+                festiveKeepAccent = festiveKeepAccent,
                 accentColor = accent.takeIf { it != 0 }?.let { androidx.compose.ui.graphics.Color(it) }
             ) {
                 Surface(

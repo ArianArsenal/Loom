@@ -117,7 +117,7 @@ fun NutritionLogCard(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.size(80.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) { Text(log.emoji, fontSize = 40.sp) }
+                        Box(contentAlignment = Alignment.Center) { com.example.loom.ui.components.EmojiOrIcon(log.emoji, com.example.loom.ui.components.EmojiIcons.MEALS, 40.dp) }
                     }
                     Spacer(modifier = Modifier.height(16.dp))
 
@@ -255,7 +255,7 @@ fun NutritionLogCard(
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text(log.emoji, fontSize = 24.sp)
+                                        com.example.loom.ui.components.EmojiOrIcon(log.emoji, com.example.loom.ui.components.EmojiIcons.MEALS, 26.dp)
                                     }
                                 }
                                 Spacer(modifier = Modifier.width(16.dp))

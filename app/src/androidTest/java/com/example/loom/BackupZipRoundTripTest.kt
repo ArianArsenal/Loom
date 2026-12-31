@@ -93,6 +93,48 @@ class BackupZipRoundTripTest {
         assertEquals(listOf(com.example.loom.data.local.entity.HabitCheck(7, "2026-11-01")), db.habitDao.getAllChecksOnce())
     }
 
+    /** A laptop backup: fields the phone doesn't edit yet come back out unchanged. */
+    @Test
+    fun laptopFieldsSurviveRestoreAndExport() = runBlocking {
+        val json = """{
+          "notionSpaces": [
+            { "id": "lap", "title": "Laptop page", "icon": "mdi:star|#E5A50A", "bannerUrl": "", "updatedAt": 1, "tagsJson": "[]",
+              "blocks": [
+                { "id": "i1", "type": "BULLET", "content": "Indented", "indent": 2 },
+                { "id": "c1", "type": "COUNTDOWN", "content": "", "dateSystem": "JALALI" },
+                { "id": "k1", "type": "CALLOUT", "content": "Note", "icon": "mdi:lightbulb|#4CAF50" }
+              ] },
+            { "id": "sealed", "title": "Secret", "icon": "📄", "bannerUrl": "", "updatedAt": 1, "tagsJson": "[]", "isPrivate": true,
+              "blocks": [ { "id": "sealed", "type": "ENCRYPTED", "content": "LOOMENC1:aXY=:ZGF0YQ==" } ] }
+          ],
+          "exercises": [ { "id": 5, "dateId": "2026-12-30", "exerciseName": "Squat", "setLogJson": "[{\"reps\":5,\"weight\":40.0,\"done\":true,\"warm\":true}]" } ],
+          "diaryNotes": [ { "id": 9, "title": "", "content": "LOOMENC1:aXY=:ZGF0YQ==", "timestamp": 1, "tag": "Personal", "blocksJson": "[]", "isPrivate": true, "dateId": "2026-12-30" } ],
+          "preferences": [
+            { "key": "journal_tags", "type": "string", "value": "{\"9\":[\"Work\"]}" },
+            { "key": "private_tags", "type": "string", "value": "[\"Work\"]" },
+            { "key": "workout_seconds", "type": "string", "value": "{\"2026-12-30\":754}" }
+          ]
+        }"""
+        backupManager.restoreFrom(ByteArrayInputStream(json.toByteArray()))
+        val out = com.google.gson.Gson().toJsonTree(backupManager.createBackup()).asJsonObject
+        val spaces = out.getAsJsonArray("notionSpaces").map { it.asJsonObject }
+        val lap = spaces.single { it["id"].asString == "lap" }
+        assertEquals("mdi:star|#E5A50A", lap["icon"].asString)
+        val blocks = lap.getAsJsonArray("blocks").map { it.asJsonObject }.associateBy { it["id"].asString }
+        assertEquals(2, blocks.getValue("i1")["indent"].asInt)
+        assertEquals("JALALI", blocks.getValue("c1")["dateSystem"].asString)
+        assertEquals("mdi:lightbulb|#4CAF50", blocks.getValue("k1")["icon"].asString)
+        val sealed = spaces.single { it["id"].asString == "sealed" }.getAsJsonArray("blocks").single().asJsonObject
+        assertEquals("ENCRYPTED", sealed["type"].asString)
+        assertEquals("LOOMENC1:aXY=:ZGF0YQ==", sealed["content"].asString)
+        assertTrue(out.getAsJsonArray("exercises").single().asJsonObject["setLogJson"].asString.contains("\"warm\":true"))
+        assertEquals("LOOMENC1:aXY=:ZGF0YQ==", out.getAsJsonArray("diaryNotes").single().asJsonObject["content"].asString)
+        val prefs = out.getAsJsonArray("preferences").map { it.asJsonObject }.associate { it["key"].asString to it["value"].asString }
+        assertEquals("{\"9\":[\"Work\"]}", prefs["journal_tags"])
+        assertEquals("[\"Work\"]", prefs["private_tags"])
+        assertEquals("{\"2026-12-30\":754}", prefs["workout_seconds"])
+    }
+
     @Test
     fun plainJsonBackupStillImports() = runBlocking {
         val json = """{ "dailyRecords": [ { "dateId": "2026-10-10", "waterIntakeMl": 300 } ] }"""

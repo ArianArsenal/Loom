@@ -41,7 +41,7 @@ interface TrackerDao {
 
     // --- Tasks Engine ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertTask(task: Task)
+    suspend fun insertTask(task: Task): Long
 
     @Update
     suspend fun updateTask(task: Task)
@@ -84,6 +84,13 @@ interface TrackerDao {
         WHERE food_items_fts MATCH :ftsQuery GROUP BY food_items.name ORDER BY food_items.name ASC LIMIT 30
     """)
     fun searchFoodItemsFts(ftsQuery: String): Flow<List<FoodItem>>
+
+    /** Many full-text matches (one per name), ranked in code like the laptop */
+    @Query("""
+        SELECT food_items.* FROM food_items JOIN food_items_fts ON food_items.rowid = food_items_fts.rowid
+        WHERE food_items_fts MATCH :ftsQuery GROUP BY food_items.name LIMIT 600
+    """)
+    fun searchFoodItemsFtsMany(ftsQuery: String): Flow<List<FoodItem>>
 
     @Query("SELECT * FROM food_items WHERE name IN (:names) GROUP BY name")
     suspend fun getFoodsByNames(names: List<String>): List<FoodItem>
@@ -286,6 +293,10 @@ interface TrackerDao {
     suspend fun insertSkincareRoutines(routines: List<SkincareRoutine>)
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFoodItems(foodItems: List<FoodItem>)
+
+    /** The built-in English foods (ids from 1,000,000) */
+    @Query("SELECT count(*) FROM food_items WHERE id >= 1000000 AND isUserCreated = 0")
+    suspend fun countEnglishFoods(): Int
 
     // --- DANGER ZONE (WIPE ALL DATA) ---
     @Query("DELETE FROM daily_records") suspend fun wipeDailyRecords()

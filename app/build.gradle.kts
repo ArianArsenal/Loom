@@ -20,8 +20,8 @@ android {
         applicationId = "com.example.loom"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -56,6 +56,12 @@ android {
     buildFeatures {
         compose = true
     }
+    // BouncyCastle (laptop sync) ships OSGi manifests other jars have too; Android doesn't use them
+    packaging {
+        resources {
+            excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/versions/*/OSGI-INF/**")
+        }
+    }
 }
 
 ksp {
@@ -74,6 +80,8 @@ dependencies {
     implementation("org.jsoup:jsoup:1.17.2")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.google.code.gson:gson:2.11.0")
+    // Point maths for the laptop sync's pairing (SPAKE2 over P-256)
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
 
     // --- FIX: Removed the duplicate hardcoded coil-compose dependency ---
 

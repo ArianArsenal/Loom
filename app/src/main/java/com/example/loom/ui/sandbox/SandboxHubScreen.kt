@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.loom.ui.sandbox
 
 import androidx.compose.foundation.BorderStroke
@@ -5,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -85,7 +89,7 @@ private fun spaceDateLabel(millis: Long, jalali: Boolean, withTime: Boolean): St
     return if (withTime) "$persian • ${com.example.loom.ui.home.components.formatClock(millis)}" else persian
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Suppress("DiscouragedApi", "KotlinConstantConditions")
 @Composable
 fun SandboxHubScreen(
@@ -147,6 +151,29 @@ fun SandboxHubScreen(
     val hubPrefs = remember { context.getSharedPreferences("spaces_hub", android.content.Context.MODE_PRIVATE) }
     var sortMode by remember { mutableStateOf(hubPrefs.getString("sort", "EDITED") ?: "EDITED") }
     var gridView by remember { mutableStateOf(hubPrefs.getBoolean("grid", false)) }
+    // As on the laptop (kept on this phone): hidden spaces, the list grouped by tag, and folded tag groups
+    var hiddenIds by remember { mutableStateOf(hubPrefs.getStringSet("hidden", emptySet())!!.toSet()) }
+    var showHidden by rememberSaveable { mutableStateOf(false) }
+    var groupByTag by remember { mutableStateOf(hubPrefs.getBoolean("group_by_tag", false)) }
+    var foldedTags by remember { mutableStateOf(hubPrefs.getStringSet("folded_tags", emptySet())!!.toSet()) }
+    fun setHidden(id: String, hide: Boolean) { hiddenIds = if (hide) hiddenIds + id else hiddenIds - id; hubPrefs.edit().putStringSet("hidden", hiddenIds).apply() }
+    var movingSpace by remember { mutableStateOf<SandboxSpace?>(null) }
+    movingSpace?.let { moving ->
+        AlertDialog(
+            onDismissRequest = { movingSpace = null },
+            title = { Text("Put \"${moving.title.ifBlank { "Untitled" }}\" under…") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    item { TextButton(onClick = { viewModel.moveUnder(moving, null); movingSpace = null }) { Text("Top level (no space above it)") } }
+                    items(allSpaces.filter { it.id != moving.id && !it.isDeleted }, key = { it.id }) { target ->
+                        TextButton(onClick = { viewModel.moveUnder(moving, target.id); movingSpace = null }) { Text(target.title.ifBlank { "Untitled" }) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { movingSpace = null }) { Text("Cancel") } }
+        )
+    }
+    fun toggleFold(tag: String) { foldedTags = if (tag in foldedTags) foldedTags - tag else foldedTags + tag; hubPrefs.edit().putStringSet("folded_tags", foldedTags).apply() }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -178,6 +205,12 @@ fun SandboxHubScreen(
                                         onClick = { sortMode = mode; hubPrefs.edit().putString("sort", mode).apply(); showSort = false }
                                     )
                                 }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Group by tag") },
+                                    trailingIcon = { if (groupByTag) Icon(Icons.Default.Check, null) },
+                                    onClick = { groupByTag = !groupByTag; hubPrefs.edit().putBoolean("group_by_tag", groupByTag).apply(); showSort = false }
+                                )
                             }
                         }
                         IconButton(onClick = { gridView = !gridView; hubPrefs.edit().putBoolean("grid", gridView).apply() }) {
@@ -262,12 +295,14 @@ fun SandboxHubScreen(
                         }
                     }
                 }
-                val filteredSpaces = remember(allSpaces, searchIndex, searchQuery, selectedTag, sortMode) {
+                val filteredSpaces = remember(allSpaces, searchIndex, searchQuery, selectedTag, sortMode, hiddenIds, showHidden) {
                     val query = JournalMerge.normalize(searchQuery.trim())
                     allSpaces.filter { space ->
                         val matchesSearch = query.isEmpty() || (searchIndex[space.id] ?: JournalMerge.normalize(space.title)).contains(query)
                         val matchesTag = selectedTag == null || space.tags.contains(selectedTag)
-                        matchesSearch && matchesTag
+                        // Hidden spaces still show in search (and under "Hidden")
+                        val visible = showHidden || query.isNotEmpty() || space.id !in hiddenIds
+                        matchesSearch && matchesTag && visible
                     }.sortedWith(
                         compareByDescending<SandboxSpace> { it.isPinned }.then(
                             when (sortMode) {
@@ -308,7 +343,26 @@ fun SandboxHubScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item { Spacer(modifier = Modifier.height(4.dp)) }
-                        items(filteredSpaces, key = { it.id }) { space ->
+                        // Grouped by tag (as on the laptop): small dividers that fold, "No tag" last
+                        val groups: List<Pair<String?, List<SandboxSpace>>> = if (groupByTag) {
+                            val tagNames = filteredSpaces.flatMap { s -> s.tags.map { it.split("|")[0] } }.distinct().sortedBy { it.lowercase() }
+                            tagNames.map { t -> t as String? to filteredSpaces.filter { s -> s.tags.any { it.split("|")[0] == t } } } +
+                                listOf(null as String? to filteredSpaces.filter { it.tags.isEmpty() }).filter { it.second.isNotEmpty() }
+                        } else listOf(null as String? to filteredSpaces)
+                        groups.forEach { (groupTag, groupSpaces) ->
+                        val groupKey = groupTag ?: "\u0000none"
+                        if (groupByTag) item(key = "group-$groupKey") {
+                            Row(
+                                Modifier.fillMaxWidth().clickable(onClickLabel = if (groupKey in foldedTags) "Show" else "Fold") { toggleFold(groupKey) }.padding(top = 8.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(if (groupKey in foldedTags) Icons.AutoMirrored.Filled.KeyboardArrowRight else androidx.compose.material.icons.Icons.Default.KeyboardArrowDown, null, tint = Color.Gray, modifier = Modifier.size(18.dp))
+                                Text((groupTag ?: "No tag") + "  ·  " + groupSpaces.size, style = MaterialTheme.typography.labelLarge, color = Color.Gray)
+                                Spacer(Modifier.width(8.dp))
+                                HorizontalDivider(Modifier.weight(1f))
+                            }
+                        }
+                        if (!(groupByTag && groupKey in foldedTags)) items(groupSpaces, key = { "$groupKey/" + it.id }) { space ->
                             val dismissState = rememberSwipeToDismissBoxState(
                                 confirmValueChange = {
                                     if (it == SwipeToDismissBoxValue.EndToStart) {
@@ -330,8 +384,10 @@ fun SandboxHubScreen(
                                     }
                                 }
                             ) {
+                                var showSpaceMenu by remember { mutableStateOf(false) }
                                 ElevatedCard(
-                                    modifier = Modifier.fillMaxWidth().clickable {
+                                    // Hold a space for its menu (as right-click on the laptop)
+                                    modifier = Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Options", onLongClick = { showSpaceMenu = true }) {
                                         onNavigateToSpace(space.id)
                                     },
                                     shape = RoundedCornerShape(20.dp),
@@ -347,7 +403,9 @@ fun SandboxHubScreen(
                                             val iconParts = space.icon.split("|")
                                             val isCustomIcon = iconParts.size == 2
                                             Box(contentAlignment = Alignment.Center) {
-                                                if (isCustomIcon) {
+                                                if (space.icon.startsWith("mdi:")) {
+                                                    com.example.loom.ui.components.LoomIcon(space.icon, 28.dp, fallback = "📄")
+                                                } else if (isCustomIcon) {
                                                     val iconName = iconParts[0]
                                                     val iconColorHex = iconParts[1]
                                                     val iconTint = try { Color(iconColorHex.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.onSurface }
@@ -401,25 +459,42 @@ fun SandboxHubScreen(
                                             }
                                         }
 
-                                        var showSpaceMenu by remember { mutableStateOf(false) }
                                         Box {
                                             IconButton(onClick = { showSpaceMenu = true }, modifier = Modifier.size(32.dp)) {
                                                 Icon(Icons.Default.MoreVert, "Options", tint = Color.Gray)
                                             }
                                             DropdownMenu(expanded = showSpaceMenu, onDismissRequest = { showSpaceMenu = false }) {
+                                                DropdownMenuItem(text = { Text("Open") }, onClick = { showSpaceMenu = false; onNavigateToSpace(space.id) })
                                                 DropdownMenuItem(
-                                                    text = { Text(if (space.isPinned) "Unpin Space" else "Pin Space") },
+                                                    text = { Text(if (space.isPinned) "Unpin" else "Pin") },
                                                     onClick = {
                                                         viewModel.setPinned(space.id, !space.isPinned)
                                                         showSpaceMenu = false
                                                     }
                                                 )
                                                 DropdownMenuItem(
-                                                    text = { Text("Edit Tags") },
+                                                    text = { Text("Edit tags") },
                                                     onClick = {
                                                         editingTagsForSpace = space
                                                         showSpaceMenu = false
                                                     }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (space.id in hiddenIds) "Show in the list" else "Hide from the list") },
+                                                    onClick = { showSpaceMenu = false; setHidden(space.id, space.id !in hiddenIds) }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (space.isPrivate) "Not private" else "Private") },
+                                                    // Making it not private asks to unlock first
+                                                    onClick = { showSpaceMenu = false; if (space.isPrivate) onUnlock(space) { viewModel.setPrivate(space.id, false) } else viewModel.setPrivate(space.id, true) }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Move under…") },
+                                                    onClick = { showSpaceMenu = false; movingSpace = space }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Duplicate") },
+                                                    onClick = { showSpaceMenu = false; onUnlock(space) { viewModel.duplicate(space) } }
                                                 )
                                                 HorizontalDivider()
                                                 DropdownMenuItem(
@@ -435,6 +510,12 @@ fun SandboxHubScreen(
                                     }
                                 }
                             }
+                        }
+                        }
+                        // Hidden spaces: one row to show them again (as next to Trash on the laptop)
+                        val hiddenCount = allSpaces.count { it.id in hiddenIds }
+                        if (hiddenCount > 0 && searchQuery.isBlank()) item(key = "hidden-row") {
+                            TextButton(onClick = { showHidden = !showHidden }) { Text(if (showHidden) "Hide hidden spaces" else "Hidden ($hiddenCount)") }
                         }
                         item { Spacer(modifier = Modifier.height(80.dp)) }
                     }
@@ -478,8 +559,9 @@ fun SandboxHubScreen(
                                     }
                                 }
                             ) {
+                                var showTrashMenu by remember { mutableStateOf(false) }
                                 ElevatedCard(
-                                    modifier = Modifier.fillMaxWidth().clickable { },
+                                    modifier = Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Options", onLongClick = { showTrashMenu = true }) { showTrashMenu = true },
                                     shape = RoundedCornerShape(20.dp),
                                     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 0.dp),
                                     colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
@@ -515,7 +597,6 @@ fun SandboxHubScreen(
                                             Text("Deleted: $dateStr", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
                                         }
 
-                                        var showTrashMenu by remember { mutableStateOf(false) }
                                         Box {
                                             IconButton(onClick = { showTrashMenu = true }, modifier = Modifier.size(32.dp)) {
                                                 Icon(Icons.Default.MoreVert, "Options", tint = Color.Gray)
@@ -891,7 +972,7 @@ fun SandboxHubScreen(
                                 modifier = Modifier.clickable {
                                     val type = TypeToken.getParameterized(List::class.java, SandboxBlock::class.java).type
                                     val initialBlocks: List<SandboxBlock> = try {
-                                        globalGson.fromJson(template.blocksJson, type) ?: listOf(SandboxBlock(content = "\u200B"))
+                                        globalGson.fromJson<List<SandboxBlock>>(com.example.loom.util.TemplateManager.dated(template.blocksJson), type)?.let { reIdBlocks(it) } ?: listOf(SandboxBlock(content = "\u200B"))
                                     } catch(_: Exception) { listOf(SandboxBlock(content = "\u200B")) }
 
                                     val newSpace = SandboxSpace(
@@ -942,7 +1023,7 @@ fun SandboxHubScreen(
                                 modifier = Modifier.clickable {
                                     val type = TypeToken.getParameterized(List::class.java, SandboxBlock::class.java).type
                                     val initialBlocks: List<SandboxBlock> = try {
-                                        globalGson.fromJson(template.blocksJson, type) ?: listOf(SandboxBlock(content = "\u200B"))
+                                        globalGson.fromJson<List<SandboxBlock>>(com.example.loom.util.TemplateManager.dated(template.blocksJson), type)?.let { reIdBlocks(it) } ?: listOf(SandboxBlock(content = "\u200B"))
                                     } catch(_: Exception) { listOf(SandboxBlock(content = "\u200B")) }
 
                                     val newSpace = SandboxSpace(

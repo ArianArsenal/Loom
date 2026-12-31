@@ -1,5 +1,7 @@
 package com.example.loom.ui.health
 
+import androidx.compose.foundation.combinedClickable
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -115,8 +117,15 @@ fun HealthNutrition(viewModel: HealthViewModel) {
         if (consumed.isEmpty()) {
             Text("No meals logged yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            val sorted = remember(consumed) { consumed.sortedByDescending { it.timestamp } }
-            sorted.forEach { log ->
+            // Meal slots, as on the laptop: by the time a meal was logged, or moved by hand (hold a meal)
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var slotsVersion by remember { mutableIntStateOf(0) }
+            val moved = remember(slotsVersion) { MealSlots.moved(context) }
+            val sorted = remember(consumed) { consumed.sortedBy { it.timestamp } }
+            MealSlots.SLOTS.forEach { slot ->
+            val inSlot = sorted.filter { MealSlots.slotOf(it, moved) == slot }
+            if (inSlot.isNotEmpty()) Text(slot, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
+            inSlot.forEach { log ->
                 key(log.id) {
                     val currentLog by rememberUpdatedState(log)
                     val dismissState = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
@@ -130,9 +139,10 @@ fun HealthNutrition(viewModel: HealthViewModel) {
                             }
                         }
                     ) {
-                        MealRow(log) { editingMealId = log.id }
+                        MealRow(log, onMove = { to -> MealSlots.move(context, log.id, to); slotsVersion++ }) { editingMealId = log.id }
                     }
                 }
+            }
             }
         }
     }
@@ -212,14 +222,19 @@ private fun CaloriesBar(calories: Int, target: Int) {
 }
 
 @Composable
-private fun MealRow(log: ConsumedFoodLog, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun MealRow(log: ConsumedFoodLog, onMove: (String) -> Unit = {}, onClick: () -> Unit) {
+    var moveMenu by remember { mutableStateOf(false) }
+    DropdownMenu(expanded = moveMenu, onDismissRequest = { moveMenu = false }) {
+        MealSlots.SLOTS.forEach { s -> DropdownMenuItem(text = { Text("Move to $s") }, onClick = { moveMenu = false; onMove(s) }) }
+    }
     Row(
         Modifier.fillMaxWidth().background(homeCardColor()).clip(RoundedCornerShape(12.dp))
-            .clickable(onClickLabel = "Edit ${log.foodName}", onClick = onClick).padding(vertical = 8.dp, horizontal = 4.dp),
+            .combinedClickable(onClickLabel = "Edit ${log.foodName}", onLongClickLabel = "Move to another meal", onLongClick = { moveMenu = true }, onClick = onClick).padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), modifier = Modifier.size(44.dp).clearAndSetSemantics { }) {
-            Box(contentAlignment = Alignment.Center) { Text(log.emoji, fontSize = 22.sp) }
+            Box(contentAlignment = Alignment.Center) { com.example.loom.ui.components.EmojiOrIcon(log.emoji, com.example.loom.ui.components.EmojiIcons.MEALS, 24.dp) }
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -343,5 +358,18 @@ private fun MealShortcutsMenu(viewModel: HealthViewModel) {
                 }
             }
         )
+    }
+}
+
+/** Meal slots (this phone's own, as on the laptop): by the time a meal was logged, or moved by hand */
+object MealSlots {
+    val SLOTS = listOf("Breakfast", "Lunch", "Dinner", "Snacks")
+    private fun store(c: android.content.Context) = c.getSharedPreferences("meal_slots", android.content.Context.MODE_PRIVATE)
+    fun moved(c: android.content.Context): Map<String, String> = store(c).all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+    fun move(c: android.content.Context, id: String, slot: String) = store(c).edit().putString(id, slot).apply()
+    fun slotOf(m: ConsumedFoodLog, moved: Map<String, String>): String {
+        moved[m.id]?.let { return it }
+        val h = java.time.Instant.ofEpochMilli(m.timestamp).atZone(java.time.ZoneId.systemDefault()).hour
+        return when (h) { in 4..10 -> "Breakfast"; in 11..15 -> "Lunch"; in 18..22 -> "Dinner"; else -> "Snacks" }
     }
 }

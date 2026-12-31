@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 
 /** One set of a logged exercise: what was actually done, ticked off as it happens. */
 @Serializable
-data class SetLog(val reps: Int = 0, val weight: Float = 0f, val seconds: Int = 0, val done: Boolean = false)
+data class SetLog(val reps: Int = 0, val weight: Float = 0f, val seconds: Int = 0, val done: Boolean = false, val warm: Boolean = false)
 
 object WorkoutSets {
     private val json = Json { ignoreUnknownKeys = true }
@@ -57,7 +57,7 @@ object WorkoutSets {
     }
 
     /** Sets that count for records: only the ones actually done. */
-    fun doneSets(e: Exercise): List<SetLog> = of(e).filter { it.done }
+    fun doneSets(e: Exercise): List<SetLog> = of(e).filter { it.done && !it.warm }
 
     /** Epley estimate of the one-rep max. */
     fun estimatedOneRepMax(weight: Float, reps: Int): Float = if (reps <= 0 || weight <= 0f) 0f else weight * (1f + reps / 30f)

@@ -159,7 +159,7 @@ class BackupManager @Inject constructor(
      * Media urls are absolute paths into the exporting app's private folder
      * (file:///data/user/0/<package>/files/media_x). Point them at this install's folder.
      */
-    private fun relinkMedia(json: String): String {
+    internal fun relinkMedia(json: String): String {
         val local = "file://" + context.filesDir.absolutePath + "/"
         return MEDIA_URL_PATTERN.replace(json) { local + it.groupValues[1] }
     }
@@ -260,6 +260,8 @@ class BackupManager @Inject constructor(
             }
         }
 
+        // The laptop must match everything again rather than see this as edits
+        newSyncGeneration()
         // Settings are restored only after the database commit succeeded
         val prefs = backup.preferences?.filterNotNull()
         if (!prefs.isNullOrEmpty()) {
@@ -281,6 +283,7 @@ class BackupManager @Inject constructor(
 
     /** Empties every table, all or nothing (Settings ▸ Erase). */
     suspend fun wipeDatabase() = db.withTransaction {
+        newSyncGeneration()
         trackerDao.wipeDailyRecords()
         trackerDao.wipeTasks()
         trackerDao.wipeTaskSections()
@@ -332,7 +335,134 @@ class BackupManager @Inject constructor(
         editor.apply()
     }
 
+    // ------------------------------------------------------------ sync with the laptop
+
+    /** Changes when this phone's data is replaced or erased, so the laptop matches items again. */
+    fun syncGeneration(): String {
+        val prefs = context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+        return prefs.getString("generation", null) ?: newSyncGeneration()
+    }
+
+    private fun newSyncGeneration(): String {
+        val gen = java.util.UUID.randomUUID().toString()
+        context.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE).edit().putString("generation", gen).apply()
+        return gen
+    }
+
+    /** Everything the laptop syncs with, in the backup's format (private entries readable: the
+     *  connection is encrypted and the laptop keeps them behind its own password). */
+    suspend fun syncSnapshot(): com.google.gson.JsonObject = Gson().toJsonTree(createBackup(openPrivate = true)).asJsonObject
+
+    /** The next free id per numbered list (the laptop gives new items ids from here). */
+    fun syncNextIds(): Map<String, Long> {
+        val raw = db.openHelper.readableDatabase
+        return SYNC_TABLES.filterValues { it.second }.mapValues { (_, t) ->
+            val table = t.first
+            raw.query("SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = '$table'), 0), COALESCE((SELECT MAX(id) FROM `$table`), 0)) + 1").use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 1L
+            }
+        }
+    }
+
+    /**
+     * Writes the laptop's result of a sync: `upsert` lists in the backup's format, `delete` lists of
+     * keys. All or nothing; a safety copy is written first.
+     */
+    suspend fun applySync(ops: com.google.gson.JsonObject) {
+        val upsert = ops.getAsJsonObject("upsert") ?: com.google.gson.JsonObject()
+        val delete = ops.getAsJsonObject("delete") ?: com.google.gson.JsonObject()
+        if (upsert.size() == 0 && delete.size() == 0) return
+        val parsed = Gson().fromJson(relinkMedia(upsert.toString()), LoomBackup::class.java) ?: LoomBackup()
+        val notes = parsed.diaryNotes.orEmpty().filterNotNull().map(com.example.loom.util.NoteCrypto::seal)
+        val spaces = parsed.notionSpaces.orEmpty().filterNotNull().map { it.toDomainModel() }
+            .map { it.copy(blocks = com.example.loom.ui.sandbox.cleanBlocksForDB(it.blocks)) }
+        writeSafetyCopy("pre-sync")
+        db.withTransaction {
+            val raw = db.openHelper.writableDatabase
+            for ((list, keys) in delete.entrySet()) {
+                val items = if (keys.isJsonArray) keys.asJsonArray.toList() else continue
+                when (list) {
+                    "notionSpaces" -> items.forEach {
+                        raw.execSQL("DELETE FROM notion_blocks WHERE spaceId = ?", arrayOf(it.asString))
+                        raw.execSQL("DELETE FROM notion_spaces WHERE id = ?", arrayOf(it.asString))
+                    }
+                    "habitChecks" -> items.forEach {
+                        val o = it.asJsonObject
+                        raw.execSQL("DELETE FROM habit_checks WHERE habitId = ? AND dateId = ?", arrayOf(o["habitId"].asLong, o["dateId"].asString))
+                    }
+                    "preferences", "templatePrefs" -> Unit // after the transaction
+                    else -> {
+                        val (table) = SYNC_TABLES[list] ?: continue
+                        val key = when (list) { "dailyRecords" -> "dateId"; "noteTags" -> "name"; else -> "id" }
+                        items.forEach { k ->
+                            if (list == "habits") raw.execSQL("DELETE FROM habit_checks WHERE habitId = ?", arrayOf(k.asLong))
+                            raw.execSQL("DELETE FROM `$table` WHERE `$key` = ?", arrayOf<Any>(if (key == "id") k.asLong else k.asString))
+                        }
+                    }
+                }
+            }
+            trackerDao.insertTaskSections(parsed.taskSections.orEmpty().filterNotNull())
+            habitDao.insertHabits(parsed.habits.orEmpty().filterNotNull())
+            trackerDao.insertDailyRecords(parsed.dailyRecords.orEmpty().filterNotNull())
+            trackerDao.insertTasks(parsed.tasks.orEmpty().filterNotNull())
+            trackerDao.insertExercises(parsed.exercises.orEmpty().filterNotNull())
+            trackerDao.insertPresets(parsed.workoutPresets.orEmpty().filterNotNull())
+            trackerDao.insertTemplates(parsed.exerciseTemplates.orEmpty().filterNotNull())
+            trackerDao.insertDiaryNotes(notes)
+            trackerDao.insertNoteTags(parsed.noteTags.orEmpty().filterNotNull())
+            trackerDao.insertSkincareProducts(parsed.skincareProducts.orEmpty().filterNotNull())
+            trackerDao.insertSkincareRoutines(parsed.skincareRoutines.orEmpty().filterNotNull())
+            trackerDao.insertFoodItems(parsed.foodItems.orEmpty().filterNotNull().map { it.copy(isUserCreated = true) })
+            habitDao.insertChecks(parsed.habitChecks.orEmpty().filterNotNull())
+            trackerDao.insertFastingSessions(parsed.fastingSessions.orEmpty().filterNotNull())
+            birthdayDao.insertAll(parsed.birthdays.orEmpty().filterNotNull())
+            spaces.forEach { space ->
+                sandboxDao.saveSpaceWithBlocks(NotionSpaceEntity.fromDomainModel(space), com.example.loom.ui.sandbox.flattenTree(space.blocks, space.id))
+            }
+        }
+        // Synced settings (the supplement list) and space templates
+        parsed.preferences.orEmpty().filterNotNull().forEach { userPreferences.putSynced(it.key, it.type, it.value) }
+        delete.getAsJsonArray("preferences")?.forEach { userPreferences.putSynced(it.asString, "string", null) }
+        val templates = parsed.templatePrefs.orEmpty().filterNotNull()
+        val gone = delete.getAsJsonArray("templatePrefs")?.map { it.asString }.orEmpty()
+        if (templates.isNotEmpty() || gone.isNotEmpty()) {
+            val editor = context.getSharedPreferences(TEMPLATE_PREFS, Context.MODE_PRIVATE).edit()
+            gone.forEach { editor.remove(it) }
+            templates.forEach { e ->
+                when (e.type) {
+                    "stringSet" -> editor.putStringSet(e.key, e.decodeSet())
+                    "int" -> e.value.toIntOrNull()?.let { editor.putInt(e.key, it) }
+                    "long" -> e.value.toLongOrNull()?.let { editor.putLong(e.key, it) }
+                    "float" -> e.value.toFloatOrNull()?.let { editor.putFloat(e.key, it) }
+                    "bool" -> editor.putBoolean(e.key, e.value.toBoolean())
+                    else -> editor.putString(e.key, e.value)
+                }
+            }
+            editor.apply()
+        }
+        // Birthdays and reminders may have changed
+        com.example.loom.reminders.ReminderScheduler.rescheduleAll(context, userPreferences)
+    }
+
     companion object {
+        const val SYNC_PREFS = "loom_sync"
+        /** backup list -> (table, numbered on each device) */
+        val SYNC_TABLES = mapOf(
+            "dailyRecords" to ("daily_records" to false),
+            "tasks" to ("tasks" to true),
+            "taskSections" to ("task_sections" to true),
+            "exercises" to ("exercises" to true),
+            "workoutPresets" to ("workout_presets" to true),
+            "exerciseTemplates" to ("exercise_templates" to true),
+            "diaryNotes" to ("diary_notes" to true),
+            "noteTags" to ("note_tags" to false),
+            "skincareProducts" to ("skincare_products" to true),
+            "skincareRoutines" to ("skincare_routines" to true),
+            "foodItems" to ("food_items" to true),
+            "habits" to ("habits" to true),
+            "fastingSessions" to ("fasting_sessions" to true),
+            "birthdays" to ("birthdays" to true),
+        )
         const val CURRENT_BACKUP_VERSION = 2
         const val ZIP_JSON_ENTRY = "backup.json"
         const val ZIP_MEDIA_DIR = "media/"

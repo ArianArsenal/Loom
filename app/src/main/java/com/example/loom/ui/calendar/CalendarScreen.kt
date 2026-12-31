@@ -8,6 +8,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -307,6 +308,10 @@ fun CalendarScreen(
 
     val upcomingBirthdays by viewModel.upcomingBirthdays.collectAsStateWithLifecycle()
     val birthdaysInMonth by viewModel.birthdaysInMonth.collectAsStateWithLifecycle()
+    val allBirthdays by viewModel.birthdays.collectAsStateWithLifecycle()
+    val myBirthdayId by viewModel.myBirthdayId.collectAsStateWithLifecycle()
+    val myBirthday = remember(allBirthdays, myBirthdayId) { com.example.loom.data.birthdays.BirthdayMath.mine(allBirthdays, myBirthdayId) }
+    val todayDate = com.example.loom.util.DateUtils.getLogicalToday()
     var showBirthdays by rememberSaveable { mutableStateOf(false) }
     if (showBirthdays) BirthdaysSheet(viewModel, onDismiss = { showBirthdays = false })
 
@@ -335,7 +340,7 @@ fun CalendarScreen(
             text = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "${String.format(Locale.US, "%.1f", sliderWeight)} kg",
+                        text = com.example.loom.util.Units.weight(sliderWeight),
                         style = MaterialTheme.typography.displayMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -708,7 +713,7 @@ fun CalendarScreen(
             title = { Text("Meal Details") },
             text = {
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(80.dp)) { Box(contentAlignment = Alignment.Center) { Text(log.emoji, fontSize = 40.sp) } }
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(80.dp)) { Box(contentAlignment = Alignment.Center) { com.example.loom.ui.components.EmojiOrIcon(log.emoji, com.example.loom.ui.components.EmojiIcons.MEALS, 40.dp) } }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(log.foodName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
 
@@ -814,7 +819,7 @@ fun CalendarScreen(
                                 modifier = Modifier.fillMaxWidth().combinedClickable(onClickLabel = "Log", onLongClickLabel = "Delete from pantry", onClick = { foodToLog = food; showFoodDialog = true; showFoodPantryDialog = false }, onLongClick = { foodToDelete = food })
                             ) {
                                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("🍽️", fontSize = 24.sp); Spacer(modifier = Modifier.width(12.dp))
+                                    com.example.loom.ui.components.UiIcon("silverware-fork-knife", 24.dp); Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(food.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                                         Text(text = "P: ${food.protein}g • C: ${food.carbs}g • F: ${food.fats}g", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -1192,6 +1197,7 @@ fun CalendarScreen(
                                         else -> MaterialTheme.colorScheme.surface
                                     }
                                 )
+                                .then(if (date == todayDate && !isSelected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
                                 .clickable(onClickLabel = "Open day") { pick(date) }
                                 .semantics { contentDescription = dayDescription(date, jalali, hasData) + (birthdaysInMonth[date]?.let { b -> ", birthday: " + b.joinToString { it.name } } ?: ""); selected = isSelected },
                             contentAlignment = Alignment.Center
@@ -1202,9 +1208,11 @@ fun CalendarScreen(
                                 fontWeight = if (isSelected || hasData) FontWeight.Bold else FontWeight.Normal
                             )
                             if (birthdaysInMonth[date] != null) {
+                                // Your own birthday stands out
+                                val yours = birthdaysInMonth[date]?.any { it.id == myBirthday?.id } == true
                                 Icon(
                                     Icons.Outlined.Cake, contentDescription = null,
-                                    tint = (if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
+                                    tint = if (yours && !isSelected) MaterialTheme.colorScheme.primary else (if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
                                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(12.dp)
                                 )
                             }
@@ -1236,6 +1244,7 @@ fun CalendarScreen(
                                         else -> MaterialTheme.colorScheme.surface
                                     }
                                 )
+                                .then(if (date == todayDate && !isSelected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
                                 .clickable(onClickLabel = "Open day") { pick(date) }
                                 .semantics { contentDescription = dayDescription(date, jalali, hasData) + (birthdaysInMonth[date]?.let { b -> ", birthday: " + b.joinToString { it.name } } ?: ""); selected = isSelected },
                             contentAlignment = Alignment.Center
@@ -1246,9 +1255,11 @@ fun CalendarScreen(
                                 fontWeight = if (isSelected || hasData) FontWeight.Bold else FontWeight.Normal
                             )
                             if (birthdaysInMonth[date] != null) {
+                                // Your own birthday stands out
+                                val yours = birthdaysInMonth[date]?.any { it.id == myBirthday?.id } == true
                                 Icon(
                                     Icons.Outlined.Cake, contentDescription = null,
-                                    tint = (if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
+                                    tint = if (yours && !isSelected) MaterialTheme.colorScheme.primary else (if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
                                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(12.dp)
                                 )
                             }
@@ -1306,8 +1317,13 @@ fun CalendarScreen(
                         }
 
                         birthdaysInMonth[selectedDate]?.let { people ->
-                            Text(
-                                people.joinToString(" · ") { b -> "🎂 ${b.name}" + (com.example.loom.data.birthdays.BirthdayMath.turns(b, selectedDate)?.let { " turns $it" } ?: "") },
+                            if (people.any { it.id == myBirthday?.id }) Text(
+                                "🎉 Your birthday" + (myBirthday?.let { com.example.loom.data.birthdays.BirthdayMath.turns(it, selectedDate) }?.let { ": you turn $it" } ?: ""),
+                                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)
+                            )
+                            val others = people.filter { it.id != myBirthday?.id }
+                            if (others.isNotEmpty()) Text(
+                                others.joinToString(" · ") { b -> "🎂 ${b.name}" + (com.example.loom.data.birthdays.BirthdayMath.turns(b, selectedDate)?.let { " turns $it" } ?: "") },
                                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)
                             )
                         }
@@ -1378,7 +1394,7 @@ fun CalendarScreen(
                                             modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).combinedClickable(onClickLabel = "Details", onClick = { logDetailsId = log.id }, onLongClick = { logDetailsId = log.id }).padding(vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(log.emoji, fontSize = 14.sp)
+                                            com.example.loom.ui.components.EmojiOrIcon(log.emoji, com.example.loom.ui.components.EmojiIcons.MEALS, 16.dp)
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                                                 Text(log.foodName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -1522,7 +1538,7 @@ fun CalendarScreen(
                         Row(modifier = Modifier.fillMaxWidth().combinedClickable(onClickLabel = if (loggedWeight > 0f) "Edit weight" else "Log weight", onClick = { showWeightLogDialog = true }, onLongClick = { showWeightLogDialog = true }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Scale, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (loggedWeight > 0f) "Weight · ${loggedWeight.formatWeight()} kg" else "Log Weight...", style = MaterialTheme.typography.bodySmall, color = if (loggedWeight > 0f) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
+                            Text(if (loggedWeight > 0f) "Weight · ${com.example.loom.util.Units.weight(loggedWeight)}" else "Log Weight...", style = MaterialTheme.typography.bodySmall, color = if (loggedWeight > 0f) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
                         }
 
                         val dayMeasurements = remember(record?.measurementsJson) {
@@ -1570,7 +1586,7 @@ fun CalendarScreen(
                             modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (entry == null) "Write about this day" else "Open entry") { onOpenJournal(selectedDate) }.padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(entry?.let { com.example.loom.ui.notes.Moods.face(it.mood) } ?: "📔", fontSize = 14.sp)
+                            com.example.loom.ui.components.UiIcon(entry?.let { com.example.loom.ui.components.EmojiIcons.mood(it.mood) } ?: "book-open-variant", 16.dp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 when {

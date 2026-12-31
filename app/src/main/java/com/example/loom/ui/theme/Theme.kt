@@ -48,7 +48,8 @@ private fun lightScheme(primary: Color): ColorScheme {
         surfaceContainer = Color(0xFFF1F0EA),
         surfaceContainerHigh = Color(0xFFECEAE3),
         surfaceContainerHighest = Color(0xFFE6E4DC),
-        outline = Color(0xFFB4B9B0),
+        // Field borders dark enough to see (as on the laptop)
+        outline = Color(0xFF8E948B),
         outlineVariant = Color(0xFFDCDDD5),
         errorContainer = Color(0xFFFBE3E1),
         onErrorContainer = Color(0xFF7A1C17)
@@ -97,6 +98,8 @@ fun LoomTheme(
     dynamicColor: Boolean = false,
     amoled: Boolean = false,
     accentColor: Color? = null,
+    festive: Boolean = false,
+    festiveKeepAccent: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val primary = accentColor ?: SagePrimary
@@ -108,7 +111,7 @@ fun LoomTheme(
         }
         darkTheme -> darkScheme(primary, amoled)
         else -> lightScheme(primary)
-    }
+    }.let { if (festive) festiveScheme(it, darkTheme, festiveKeepAccent) else it }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -122,5 +125,26 @@ fun LoomTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         content = content
+    )
+}
+
+/** The festive (Christmas) look, as on the laptop: red, pine and gold over warm cream or deep green */
+private fun festiveScheme(base: ColorScheme, dark: Boolean, keepAccent: Boolean): ColorScheme {
+    val red = if (keepAccent) base.primary else if (dark) Color(0xFFE0605A) else Color(0xFFB3261E)
+    val pine = if (dark) Color(0xFF5FA37A) else Color(0xFF2E6B47)
+    val gold = Color(0xFFD9A441)
+    val onRed = if (red.luminance() > 0.5f) Color(0xFF1B1B1B) else Color.White
+    val c = base.copy(
+        primary = red, onPrimary = onRed,
+        primaryContainer = if (dark) Color(0xFF4A1714) else Color(0xFFF9DEDA), onPrimaryContainer = if (dark) Color(0xFFFFDAD5) else Color(0xFF5C110D),
+        secondary = pine, secondaryContainer = if (dark) Color(0xFF1F3A2A) else Color(0xFFDCEFE2), onSecondaryContainer = if (dark) Color(0xFFCDEBD7) else Color(0xFF123222),
+        tertiary = gold, tertiaryContainer = if (dark) Color(0xFF4A3812) else Color(0xFFFBEBC8)
+    )
+    return if (dark) c.copy(
+        background = Color(0xFF15201A), surface = Color(0xFF1C2721), surfaceVariant = Color(0xFF223029),
+        surfaceContainerLow = Color(0xFF19241E), surfaceContainer = Color(0xFF202C25), surfaceContainerHigh = Color(0xFF26332B), surfaceContainerHighest = Color(0xFF2D3B32)
+    ) else c.copy(
+        background = Color(0xFFFBF5EC), surface = Color(0xFFFFFDF9), surfaceVariant = Color(0xFFF1E8DA),
+        surfaceContainerLow = Color(0xFFFAF3E8), surfaceContainer = Color(0xFFF5ECDF), surfaceContainerHigh = Color(0xFFF0E6D7), surfaceContainerHighest = Color(0xFFEADFCD)
     )
 }

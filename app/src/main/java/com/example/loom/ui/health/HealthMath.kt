@@ -54,7 +54,10 @@ data class MeasurementLatest(val field: String, val value: Float, val date: Loca
 object MeasurementMath {
     val FIELDS = listOf("Waist", "Chest", "Arms", "Thighs", "Hips", "Neck", "Body fat")
 
-    fun unit(field: String) = if (field == "Body fat") "%" else "cm"
+    fun unit(field: String) = if (field == "Body fat") "%" else com.example.loom.util.Units.lengthUnit
+    /** A stored value (cm) in the chosen unit, and back (body fat stays a percentage) */
+    fun show(field: String, v: Float) = if (field == "Body fat") v else com.example.loom.util.Units.toLength(v)
+    fun store(field: String, v: Float) = if (field == "Body fat") v else com.example.loom.util.Units.fromLength(v)
 
     /** [history]: each day's measurements, any order. Returns the latest per field in [FIELDS] order. */
     fun latest(history: List<Pair<LocalDate, Map<String, Float>>>): List<MeasurementLatest> {

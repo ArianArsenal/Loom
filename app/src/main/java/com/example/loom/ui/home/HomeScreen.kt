@@ -131,6 +131,8 @@ fun HomeScreen(
 ) {
 
     val userName by viewModel.userName.collectAsStateWithLifecycle()
+    val profilePhoto by viewModel.profilePhoto.collectAsStateWithLifecycle()
+    val birthdaysToday by viewModel.todayBirthdays.collectAsStateWithLifecycle()
     // null while loading, so the dialog only appears once we know no name was saved
     val loadedUserName by viewModel.loadedUserName.collectAsStateWithLifecycle()
     var welcomeDismissed by rememberSaveable { mutableStateOf(false) }
@@ -275,11 +277,11 @@ fun HomeScreen(
     if (showTaskDialog && (taskToEditId == null || taskToEdit != null)) {
         CreateTaskDialog(
             sections = sections, tags = tags, initialTask = taskToEdit,
+            initialReminder = taskToEdit?.let { viewModel.taskReminder(it.id) }, initialRule = taskToEdit?.let { viewModel.taskRule(it.id) },
             onDismiss = { showTaskDialog = false; taskToEditId = null },
-            onSave = { newTask ->
-                if (taskToEdit != null) viewModel.saveEditedTask(taskToEdit!!, newTask) else viewModel.addTask(
-                    newTask
-                ); showTaskDialog = false; taskToEditId = null
+            onSave = { newTask, reminder, rule ->
+                if (taskToEdit != null) viewModel.saveEditedTask(taskToEdit!!, newTask, reminder, rule) else viewModel.addTask(newTask, reminder, rule)
+                showTaskDialog = false; taskToEditId = null
             },
             onDelete = { taskToDelete ->
                 viewModel.deleteTask(taskToDelete); showTaskDialog = false; taskToEditId = null
@@ -291,6 +293,9 @@ fun HomeScreen(
         )
     }
 
+    val festiveOn by viewModel.festive.collectAsStateWithLifecycle()
+    val festiveSnowOn by viewModel.festiveSnow.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { LoomSnackbarHost(snackbarHostState) },
@@ -305,9 +310,19 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodyMedium.copy(textDirection = if (calendarSystem == "Jalali") TextDirection.Rtl else TextDirection.Content),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
+                        // Today's birthdays (as on the laptop's Today card): yours first
+                        if (birthdaysToday.mine) Text(
+                            "🎉 Happy birthday!" + (birthdaysToday.myAge?.let { " You turn $it today." } ?: ""),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        if (birthdaysToday.others.isNotEmpty()) Text(
+                            birthdaysToday.others.joinToString(" · ") { (name, age) -> "🎂 $name" + (age?.let { " turns $it" } ?: "") },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
                 },
                 actions = {
+                    if (profilePhoto.isNotBlank()) com.example.loom.ui.components.ProfileAvatar(profilePhoto, 40.dp, Modifier.padding(start = 8.dp).clip(CircleShape).clickable(onClickLabel = "Settings", onClick = onNavigateToSettings))
                     listOf(Triple(Icons.Default.Tune, "Customize Home") { showDashboardConfig = true }, Triple(Icons.Default.Settings, "Settings", onNavigateToSettings)).forEach { (icon, label, onClick) ->
                         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.padding(start = 8.dp).size(40.dp)) {
                             IconButton(onClick = onClick) { Icon(icon, label, modifier = Modifier.size(20.dp)) }
@@ -448,13 +463,18 @@ fun HomeScreen(
             }
         }
     }
+    // Snow over Home in the festive look
+    if (festiveOn && festiveSnowOn) com.example.loom.ui.components.FestiveSnow()
+    if (festiveOn) com.example.loom.ui.components.FestiveLights(Modifier.align(Alignment.TopCenter).statusBarsPadding())
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CreateTaskDialog(
     sections: List<TaskSection>, tags: List<NoteTag>, initialTask: Task?,
-    onDismiss: () -> Unit, onSave: (Task) -> Unit, onDelete: (Task) -> Unit,
+    initialReminder: com.example.loom.data.tasks.TaskExtras.Reminder? = null, initialRule: com.example.loom.data.tasks.TaskExtras.Rule? = null,
+    onDismiss: () -> Unit, onSave: (Task, com.example.loom.data.tasks.TaskExtras.Reminder?, com.example.loom.data.tasks.TaskExtras.Rule?) -> Unit, onDelete: (Task) -> Unit,
     onAddSection: (String) -> Unit, onDeleteSection: (TaskSection) -> Unit,
     onAddTag: (String, String) -> Unit, onDeleteTag: (NoteTag) -> Unit
 ) {
@@ -488,6 +508,34 @@ fun CreateTaskDialog(
     // Weekdays for weekly tasks (1 = Monday … 7 = Sunday), stored after the interval: "1 WEEKS 1,3,5"
     var selectedDays by rememberSaveable(saver = listSaver(save = { it.value.toList() }, restore = { mutableStateOf(it.toSet()) })) { mutableStateOf(com.example.loom.util.Recurrence.weekdays(initialTask?.recurringInterval ?: "")) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // A due time and a reminder, and extra repeat rules (kept on this phone, as on the laptop)
+    var dueTime by rememberSaveable { mutableStateOf(initialReminder?.time ?: "") }
+    var remindBefore by rememberSaveable { mutableIntStateOf(initialReminder?.before ?: -1) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var useNth by rememberSaveable { mutableStateOf(initialRule?.nth != null) }
+    var nthN by rememberSaveable { mutableIntStateOf(initialRule?.nth?.getOrNull(0) ?: 1) }
+    var nthDay by rememberSaveable { mutableIntStateOf(initialRule?.nth?.getOrNull(1) ?: 1) }
+    var ruleAfter by rememberSaveable { mutableStateOf(initialRule?.after ?: false) }
+    var ruleUntil by rememberSaveable { mutableStateOf(initialRule?.until ?: "") }
+    var pickUntil by remember { mutableStateOf(false) }
+    if (showTimePicker) {
+        val (h0, m0) = (dueTime.ifBlank { "09:00" }).split(":").map { it.toIntOrNull() ?: 0 }.let { (it.getOrNull(0) ?: 9) to (it.getOrNull(1) ?: 0) }
+        val state = rememberTimePickerState(initialHour = h0, initialMinute = m0, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            text = { TimePicker(state = state) },
+            confirmButton = { TextButton(onClick = { dueTime = "%02d:%02d".format(state.hour, state.minute); if (remindBefore < 0) remindBefore = 0; showTimePicker = false }) { Text("OK") } },
+            dismissButton = { TextButton(onClick = { dueTime = ""; showTimePicker = false }) { Text("No time") } }
+        )
+    }
+    if (pickUntil) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = runCatching { java.time.LocalDate.parse(ruleUntil).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull())
+        DatePickerDialog(
+            onDismissRequest = { pickUntil = false },
+            confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { ruleUntil = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString() }; pickUntil = false }) { Text("OK") } },
+            dismissButton = { TextButton(onClick = { ruleUntil = ""; pickUntil = false }) { Text("No end") } }
+        ) { DatePicker(state = state) }
+    }
 
     if (confirmDelete && initialTask != null) {
         AlertDialog(
@@ -768,6 +816,33 @@ fun CreateTaskDialog(
                                 }
                             }
                         }
+                        if (recurringType == "MONTHS") {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                                Checkbox(checked = useNth, onCheckedChange = { useNth = it })
+                                Text("On the ", style = MaterialTheme.typography.bodyMedium)
+                                var nMenu by remember { mutableStateOf(false) }
+                                var dMenu by remember { mutableStateOf(false) }
+                                val ords = listOf(1 to "1st", 2 to "2nd", 3 to "3rd", 4 to "4th", 5 to "last")
+                                val days = listOf(1 to "Monday", 2 to "Tuesday", 3 to "Wednesday", 4 to "Thursday", 5 to "Friday", 6 to "Saturday", 7 to "Sunday")
+                                Box {
+                                    TextButton(enabled = useNth, onClick = { nMenu = true }) { Text(ords.first { it.first == nthN }.second) }
+                                    DropdownMenu(expanded = nMenu, onDismissRequest = { nMenu = false }) { ords.forEach { (n, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { nthN = n; nMenu = false }) } }
+                                }
+                                Box {
+                                    TextButton(enabled = useNth, onClick = { dMenu = true }) { Text(days.first { it.first == nthDay }.second) }
+                                    DropdownMenu(expanded = dMenu, onDismissRequest = { dMenu = false }) { days.forEach { (n, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { nthDay = n; dMenu = false }) } }
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = ruleAfter, onCheckedChange = { ruleAfter = it })
+                            Text("Count from when it's finished", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = ruleUntil.isNotBlank(), onCheckedChange = { on -> if (on) pickUntil = true else ruleUntil = "" })
+                            Text(if (ruleUntil.isBlank()) "Stop repeating after a date" else "Stop repeating after ${com.example.loom.ui.home.components.shortDateLabel(ruleUntil)}", style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.clickable { pickUntil = true })
+                        }
                         if (recurringType == "WEEKS") {
                             Text("On (none = same weekday)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                             val daysOfWeek = listOf("M", "T", "W", "T", "F", "S", "S")
@@ -787,6 +862,26 @@ fun CreateTaskDialog(
                             }
                         }
                     }
+                }
+
+                item {
+                    // A due time and a reminder need a deadline day
+                    Text("Due time & reminder", style = MaterialTheme.typography.labelMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistChip(enabled = deadlineStr.isNotBlank(), onClick = { showTimePicker = true }, label = { Text(if (dueTime.isBlank()) "Set time" else "Due at $dueTime") })
+                        var rMenu by remember { mutableStateOf(false) }
+                        Box {
+                            AssistChip(enabled = deadlineStr.isNotBlank(), onClick = { rMenu = true }, label = {
+                                Text(if (remindBefore < 0) "No reminder" else com.example.loom.data.tasks.TaskExtras.REMIND_CHOICES.firstOrNull { it.first == remindBefore }?.second ?: "Reminder")
+                            })
+                            DropdownMenu(expanded = rMenu, onDismissRequest = { rMenu = false }) {
+                                DropdownMenuItem(text = { Text("No reminder") }, onClick = { remindBefore = -1; rMenu = false })
+                                com.example.loom.data.tasks.TaskExtras.REMIND_CHOICES.forEach { (m, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { remindBefore = m; rMenu = false }) }
+                            }
+                        }
+                    }
+                    if (deadlineStr.isBlank()) Text("Pick a deadline first", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else if (remindBefore >= 0 && dueTime.isBlank()) Text("Reminds at 09:00 unless you set a time", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 item {
@@ -843,7 +938,11 @@ fun CreateTaskDialog(
                             isRecurring = isRecurring, recurringInterval = finalIntervalString,
                             completionDateMillis = completionTime
                         )
-                        onSave(task.copy(title = title.trim()))
+                        val reminder = if (remindBefore >= 0 && deadlineStr.isNotBlank()) com.example.loom.data.tasks.TaskExtras.Reminder(dueTime, remindBefore) else null
+                        val rule = if (isRecurring) com.example.loom.data.tasks.TaskExtras.Rule(
+                            nth = if (recurringType == "MONTHS" && useNth) listOf(nthN, nthDay) else null, after = ruleAfter, until = ruleUntil.ifBlank { null }
+                        ).takeIf { !it.isEmpty } else null
+                        onSave(task.copy(title = title.trim()), reminder, rule)
                     }
                 }) { Text("Save") }
             }

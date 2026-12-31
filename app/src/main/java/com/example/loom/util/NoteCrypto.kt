@@ -21,6 +21,9 @@ object NoteCrypto {
 
     fun isEncrypted(text: String): Boolean = text.startsWith(PREFIX)
 
+    /** Sealed on the laptop with its password ("LOOMENC1:…" in content): kept exactly as it is here. */
+    fun isLaptopSealed(note: DiaryNote): Boolean = note.content.startsWith("LOOMENC1:")
+
     private fun keystoreKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }

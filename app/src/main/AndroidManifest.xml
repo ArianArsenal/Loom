@@ -6,6 +6,8 @@
     <!-- Only asked when importing birthdays from contacts -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Opening the installer for an update downloaded from the app's GitHub releases -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Reminders: exact timing when the user allows it, and re-arming after reboot -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />

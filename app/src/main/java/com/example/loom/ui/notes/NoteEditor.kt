@@ -116,7 +116,17 @@ fun NoteEditor(
     var currentId by rememberSaveable(draftKey) { mutableIntStateOf(initialNote?.id ?: 0) }
     var dateId by rememberSaveable(draftKey) { mutableStateOf(initialNote?.dateId?.takeIf { it.isNotBlank() } ?: startDate) }
     var title by rememberSaveable(draftKey) { mutableStateOf(initialNote?.title ?: "") }
-    var selectedTag by rememberSaveable(draftKey) { mutableStateOf(initialNote?.tag ?: "Personal") }
+    // Every tag of the entry, the first gives its colour (the others are kept in "journal_tags", as on the laptop)
+    val extrasNow by viewModel.extraTags.collectAsStateWithLifecycle()
+    val privateTags by viewModel.privateTags.collectAsStateWithLifecycle()
+    var tagList by rememberSaveable(draftKey) { mutableStateOf(initialNote?.let { listOf(it.tag) + extrasNow[it.id].orEmpty() }?.filter { it.isNotBlank() }?.distinct() ?: listOf("Personal")) }
+    fun firstTag() = tagList.firstOrNull() ?: ""
+    // The extra tags load from settings: if they arrive after the entry opened, they join (unless you changed the tags)
+    var tagsTouched by rememberSaveable(draftKey) { mutableStateOf(false) }
+    LaunchedEffect(extrasNow) {
+        val n = initialNote ?: return@LaunchedEffect
+        if (!tagsTouched) tagList = (listOf(n.tag) + extrasNow[n.id].orEmpty()).filter { it.isNotBlank() }.distinct()
+    }
     var isFavorite by rememberSaveable(draftKey) { mutableStateOf(initialNote?.isFavorite ?: false) }
     var isPrivate by rememberSaveable(draftKey) { mutableStateOf(initialNote?.isPrivate ?: false) }
     var isPinned by rememberSaveable(draftKey) { mutableStateOf(initialNote?.isPinned ?: false) }
@@ -193,7 +203,15 @@ fun NoteEditor(
     fun cleanBlocksJson(): String = editorJson.encodeToString(blocks.map {
         if (it.type == "text" || it.type == "check") it.copy(content = it.content.replace(ZWSP, "")) else it
     })
-    fun draft() = EntryDraft(currentId, dateId, title, selectedTag, cleanBlocksJson(), mood, feelingsJson, isFavorite, isPrivate, isPinned)
+    fun draft() = EntryDraft(currentId, dateId, title, firstTag(), cleanBlocksJson(), mood, feelingsJson, isFavorite, isPrivate, isPinned, tagList.drop(1))
+    /** A tag on or off; a private tag makes the entry private, and taking the last one off makes it public again */
+    fun toggleTag(name: String) {
+        tagsTouched = true
+        val before = tagList.any { it in privateTags }
+        tagList = if (name in tagList) tagList - name else tagList + name
+        val after = tagList.any { it in privateTags }
+        if (before != after) isPrivate = after
+    }
     fun hasContent() = title.isNotBlank() || mood > 0 || feelings.isNotEmpty() ||
         blocks.any { it.content.replace(ZWSP, "").isNotBlank() || it.type == "image" }
 
@@ -223,7 +241,7 @@ fun NoteEditor(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer); saveNow() }
     }
 
-    LaunchedEffect(title, selectedTag, isFavorite, isPrivate, isPinned, mood, feelingsJson, dateId, blocks.toList()) {
+    LaunchedEffect(title, tagList, isFavorite, isPrivate, isPinned, mood, feelingsJson, dateId, blocks.toList()) {
         delay(500.milliseconds)
         performSave()
     }
@@ -248,7 +266,7 @@ fun NoteEditor(
                     if (picked != null && picked != dateId) scope.launch {
                         // One entry per day: if that day already has one, offer to open it instead
                         val other = viewModel.findEntry(picked)
-                        if (other != null && other.id != currentId) otherEntryDate = picked else dateId = picked
+                        if (other != null && other.id != currentId) otherEntryDate = picked else { viewModel.moveVoice(dateId, picked); dateId = picked }
                     }
                 }) { Text("OK") }
             },
@@ -314,7 +332,7 @@ fun NoteEditor(
             confirmButton = {
                 Button(onClick = {
                     val name = newTagName.trim()
-                    viewModel.addTag(name, hexString); selectedTag = name; showTagDialog = false
+                    viewModel.addTag(name, hexString); if (name.trim() !in tagList) tagList = tagList + name.trim(); showTagDialog = false
                 }, enabled = newTagName.isNotBlank()) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showTagDialog = false }) { Text("Cancel") } }
@@ -325,16 +343,31 @@ fun NoteEditor(
         val tag = allTags.firstOrNull { it.name == name }
         if (tag == null) tagToDeleteName = null else AlertDialog(
             onDismissRequest = { tagToDeleteName = null },
-            title = { Text("Delete tag \"${tag.name}\"?") },
-            text = { Text("Entries with this tag keep their text and move to \"Personal\".") },
+            title = { Text("Tag \"${tag.name}\"") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val priv = tag.name in privateTags
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Private tag")
+                            Text("Every entry with it is private", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = priv, onCheckedChange = { on ->
+                            viewModel.setTagPrivate(tag.name, on)
+                            if (tag.name in tagList) isPrivate = on || tagList.any { it != tag.name && it in privateTags }
+                        })
+                    }
+                    Text("Deleting it: entries with this tag keep their text and move to \"Personal\".", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
             confirmButton = {
                 Button(onClick = {
                     tagToDeleteName = null
-                    val wasSelected = selectedTag == tag.name
-                    if (wasSelected) selectedTag = "Personal"
+                    val wasSelected = tag.name in tagList
+                    if (wasSelected) tagList = (tagList - tag.name).ifEmpty { listOf("Personal") }
                     scope.launch {
                         val affected = viewModel.deleteTag(tag)
-                        message("Tag deleted") { viewModel.restoreTag(tag, affected); if (wasSelected) selectedTag = tag.name }
+                        message("Tag deleted") { viewModel.restoreTag(tag, affected); if (wasSelected) tagList = listOf(tag.name) + tagList.filter { it != "Personal" } }
                     }
                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
             },
@@ -455,7 +488,7 @@ fun NoteEditor(
                                 .clickable(role = Role.RadioButton, onClickLabel = Moods.LABELS[i]) { mood = if (on) 0 else value }
                                 .semantics { contentDescription = "Mood ${Moods.LABELS[i]}"; selected = on },
                             contentAlignment = Alignment.Center
-                        ) { Text(face, fontSize = if (on) 30.sp else 24.sp, modifier = Modifier.then(if (on || mood == 0) Modifier else Modifier.padding(0.dp))) }
+                        ) { com.example.loom.ui.components.UiIcon(com.example.loom.ui.components.EmojiIcons.MOODS[i], if (on) 34.dp else 28.dp, tone = if (on || mood == 0) null else "muted") }
                     }
                 }
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -469,18 +502,24 @@ fun NoteEditor(
                 }
                 if (!summary.isEmpty) {
                     val parts = buildList {
-                        if (summary.sleepHours > 0f) add("😴 ${if (summary.sleepHours % 1f == 0f) summary.sleepHours.toInt() else summary.sleepHours} h")
-                        if (summary.exercisesDone > 0) add("🏋️ ${summary.exercisesDone} exercise${if (summary.exercisesDone == 1) "" else "s"}")
-                        if (summary.calories > 0) add("🍽️ ${summary.calories} kcal")
-                        if (summary.waterMl > 0) add("💧 ${String.format(java.util.Locale.US, "%.1f", summary.waterMl / 1000f)} L")
-                        if (summary.habitsTotal > 0) add("✅ ${summary.habitsDone}/${summary.habitsTotal} habits")
+                        if (summary.sleepHours > 0f) add("ui:bed-outline|${if (summary.sleepHours % 1f == 0f) summary.sleepHours.toInt() else summary.sleepHours} h")
+                        if (summary.exercisesDone > 0) add("ui:dumbbell|${summary.exercisesDone} exercise${if (summary.exercisesDone == 1) "" else "s"}")
+                        if (summary.calories > 0) add("ui:silverware-fork-knife|${summary.calories} kcal")
+                        if (summary.waterMl > 0) add("ui:cup-water|${String.format(java.util.Locale.US, "%.1f", summary.waterMl / 1000f)} L")
+                        if (summary.habitsTotal > 0) add("ui:check-circle-outline|${summary.habitsDone}/${summary.habitsTotal} habits")
                     }
                     Surface(
                         shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
                         FlowRow(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            parts.forEach { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            parts.forEach { part ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    com.example.loom.ui.components.UiIcon(part.substringBefore("|").removePrefix("ui:"), 16.dp)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(part.substringAfter("|"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                 }
@@ -493,15 +532,15 @@ fun NoteEditor(
                     item { AssistChip(onClick = { showTagDialog = true }, label = { Text("+ New Tag") }) }
                     items(allTags, key = { it.name }) { tag ->
                         val tagColor = try { Color(tag.colorHex.toColorInt()) } catch (_: Exception) { MaterialTheme.colorScheme.primary }
-                        val on = selectedTag == tag.name
+                        val on = tag.name in tagList
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (on) tagColor.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
-                                .combinedClickable(onClickLabel = "Use tag", onLongClickLabel = "Delete tag", onClick = { selectedTag = tag.name }, onLongClick = { tagToDeleteName = tag.name })
+                                .combinedClickable(onClickLabel = if (on) "Remove tag" else "Add tag", onLongClickLabel = "Tag options", onClick = { toggleTag(tag.name) }, onLongClick = { tagToDeleteName = tag.name })
                                 .semantics { selected = on }
                         ) {
-                            Text(tag.name, style = MaterialTheme.typography.labelMedium, color = if (on) tagColor else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                            Text((if (tag.name in privateTags) "🔒 " else "") + tag.name, style = MaterialTheme.typography.labelMedium, color = if (on) tagColor else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                         }
                     }
                 }
@@ -515,6 +554,11 @@ fun NoteEditor(
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent)
                 )
 
+                // Voice notes of this day (they belong to the entry)
+                val voice by viewModel.voiceNotes.collectAsStateWithLifecycle()
+                Box(Modifier.padding(horizontal = 20.dp)) {
+                    VoiceNotes(voice[dateId].orEmpty(), onChange = { viewModel.setVoice(dateId, it) })
+                }
                 if (initialNote != null) {
                     val edited = remember(initialNote.timestamp) {
                         java.text.SimpleDateFormat("MMMM d, yyyy • h:mm a", java.util.Locale.getDefault()).format(java.util.Date(initialNote.timestamp))
@@ -673,6 +717,20 @@ private fun ImageBlock(
                     Box(modifier = Modifier.size(16.dp).background(Color.White, CircleShape).border(3.dp, highlightColor, CircleShape))
                 }
             }
+        }
+        // A caption under the photo (kept by photo on this phone, as on the laptop): shown when set or selected
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val captions = remember { context.getSharedPreferences("photo_captions", android.content.Context.MODE_PRIVATE) }
+        var caption by remember(block.id) { mutableStateOf(captions.getString(block.id, "") ?: "") }
+        if (caption.isNotBlank() || isSelected) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = caption,
+                onValueChange = { caption = it; captions.edit().apply { if (it.isBlank()) remove(block.id) else putString(block.id, it) }.apply() },
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant, textDirection = TextDirection.Content),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.width(currentWidth.dp).padding(top = 4.dp),
+                decorationBox = { inner -> Box { if (caption.isEmpty()) Text("Add a caption", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline); inner() } }
+            )
         }
     }
 }

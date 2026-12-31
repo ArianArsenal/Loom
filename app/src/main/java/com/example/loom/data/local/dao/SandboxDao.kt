@@ -108,6 +108,9 @@ interface SandboxDao {
     @Query("UPDATE notion_spaces SET tagsJson = :tagsJson WHERE id = :spaceId")
     suspend fun setTags(spaceId: String, tagsJson: String)
 
+    @Query("UPDATE notion_spaces SET isPrivate = :private WHERE id = :spaceId")
+    suspend fun setPrivate(spaceId: String, private: Boolean)
+
     /** Trashed spaces deleted before [before]; their blocks go with them (cascade). */
     @Query("SELECT id FROM notion_spaces WHERE isDeleted = 1 AND deletedAt > 0 AND deletedAt < :before")
     suspend fun expiredTrash(before: Long): List<String>

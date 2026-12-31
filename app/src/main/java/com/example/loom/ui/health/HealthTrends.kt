@@ -60,7 +60,7 @@ fun TrendsCard(viewModel: HealthViewModel) {
         }
 
         Spacer(Modifier.height(16.dp))
-        TrendChart("Weight", trends.weight, "kg", MaterialTheme.colorScheme.primary, showChange = true)
+        TrendChart("Weight", if (com.example.loom.util.Units.imperial) trends.weight.let { s -> s.copy(points = s.points.map { p -> p.copy(value = p.value?.let { com.example.loom.util.Units.toWeight(it) }) }) } else trends.weight, com.example.loom.util.Units.weightUnit, MaterialTheme.colorScheme.primary, showChange = true)
         TrendChart("Sleep", trends.sleep, "h", MaterialTheme.colorScheme.tertiary)
         TrendChart("Calories", trends.calories, "kcal", com.example.loom.ui.home.components.MacroColors.carbs)
         TrendChart("Protein", trends.protein, "g", com.example.loom.ui.home.components.MacroColors.fats)

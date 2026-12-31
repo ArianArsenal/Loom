@@ -1,5 +1,7 @@
 package com.example.loom.ui.sandbox
 
+import com.example.loom.data.models.SandboxBlock
+import com.example.loom.data.models.BlockType
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.loom.data.local.dao.SandboxDao
@@ -110,6 +112,11 @@ class SandboxViewModel @Inject constructor(
         SpaceWrites.enqueue { sandboxDao.setPinned(spaceId, pinned) }
     }
 
+    fun setPrivate(spaceId: String, private: Boolean) {
+        pendingSaves.computeIfPresent(spaceId) { _, p -> p.copy(isPrivate = private) }
+        SpaceWrites.enqueue { sandboxDao.setPrivate(spaceId, private) }
+    }
+
     fun setTags(spaceId: String, tags: List<String>) {
         pendingSaves.computeIfPresent(spaceId) { _, p -> p.copy(tags = tags) }
         val json = Json.encodeToString(tags)
@@ -146,6 +153,33 @@ class SandboxViewModel @Inject constructor(
         saveJobs.remove(space.id)?.cancel()
         pendingSaves.remove(space.id)
         SpaceWrites.enqueue { sandboxDao.permanentlyDeleteSpace(NotionSpaceEntity.fromDomainModel(space)) }
+    }
+
+    /**
+     * Puts a space under another (as dragging it onto another on the laptop): its links in other spaces go, and
+     * one link is added at the end of [toId] (null = back to the top level).
+     */
+    fun moveUnder(space: SandboxSpace, toId: String?) {
+        SpaceWrites.enqueue {
+            fun drop(list: List<SandboxBlock>): List<SandboxBlock> = list.filter { !(it.type == BlockType.SPACE && it.url == space.id) }.map { it.copy(children = drop(it.children)) }
+            fun links(list: List<SandboxBlock>): Boolean = list.any { (it.type == BlockType.SPACE && it.url == space.id) || links(it.children) }
+            sandboxDao.getAllSpacesOnce().map { it.toDomainModel() }.forEach { s ->
+                val blocks = pendingSaves[s.id]?.blocks ?: s.blocks
+                val hasLink = links(blocks)
+                if (!hasLink && s.id != toId) return@forEach
+                var next = drop(blocks)
+                if (s.id == toId) next = next + SandboxBlock(type = BlockType.SPACE, url = space.id, content = space.title)
+                writeSpace(sandboxDao, s.copy(blocks = next))
+            }
+        }
+    }
+
+    /** Adds blocks to the end of another space (the "Move to…" of a page's blocks) */
+    fun appendBlocks(toId: String, moved: List<SandboxBlock>) {
+        SpaceWrites.enqueue {
+            val target = pendingSaves[toId] ?: sandboxDao.getAllSpacesOnce().firstOrNull { it.space.id == toId }?.toDomainModel() ?: return@enqueue
+            writeSpace(sandboxDao, target.copy(blocks = target.blocks + reIdBlocks(moved), updatedAt = System.currentTimeMillis()))
+        }
     }
 
     /** A copy of [space] with new block ids, saved right away; returns it. */

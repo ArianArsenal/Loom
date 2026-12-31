@@ -209,6 +209,29 @@ class UserPreferences @Inject constructor(private val context: Context) {
 
     suspend fun saveAppTheme(theme: String) { context.dataStore.edit { it[APP_THEME] = theme } }
 
+    /** With a birth date saved ("YYYY-MM-DD", as on the laptop), the profile's age follows it, and so do the targets */
+    suspend fun syncAgeFromBirthDate(today: java.time.LocalDate = java.time.LocalDate.now()) = context.dataStore.edit { p ->
+        val birth = p[stringPreferencesKey("birth_date")]?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: return@edit
+        val age = java.time.Period.between(birth, today).years.takeIf { it in 0..129 } ?: return@edit
+        if (p[WEIGHT] == null || p[AGE] == age) return@edit
+        p[AGE] = age
+        p.recalculateTargets()
+    }
+
+    private val TARGETS_MANUAL = booleanPreferencesKey("targets_manual")
+    /** Whether the daily targets were typed by hand (as on the laptop) */
+    val targetsByHandFlow: Flow<Boolean> = context.dataStore.data.map { it[TARGETS_MANUAL] == true }
+    /** Typed targets (calories, protein, carbs, fats), or null to go back to the automatic ones */
+    suspend fun setTargetsByHand(t: List<Int>?) = context.dataStore.edit { p ->
+        if (t != null) {
+            p[TARGETS_MANUAL] = true
+            p[TARGET_CALORIES] = t[0]; p[TARGET_PROTEIN] = t[1]; p[TARGET_CARBS] = t[2]; p[TARGET_FATS] = t[3]
+        } else {
+            p[TARGETS_MANUAL] = false
+            p.recalculateTargets()
+        }
+    }
+
     /** Calorie and macro targets from the stored profile; run after any profile or weight change. */
     private fun androidx.datastore.preferences.core.MutablePreferences.recalculateTargets() {
             val weight = this[WEIGHT] ?: 70f
@@ -263,10 +286,13 @@ class UserPreferences @Inject constructor(private val context: Context) {
                 }
             }
 
-            this[TARGET_CALORIES] = cals
-            this[TARGET_PROTEIN] = protein
-            this[TARGET_FATS] = fats
-            this[TARGET_CARBS] = carbs
+            // Targets typed by hand stay exactly as typed (weigh-ins and profile changes leave them alone)
+            if (this[TARGETS_MANUAL] != true) {
+                this[TARGET_CALORIES] = cals
+                this[TARGET_PROTEIN] = protein
+                this[TARGET_FATS] = fats
+                this[TARGET_CARBS] = carbs
+            }
 
             if (this[AUTO_WATER_GOAL] ?: true) this[WATER_DAILY_GOAL] = (((weight * 35f) / 50f).roundToInt() * 50)
     }
@@ -401,11 +427,40 @@ class UserPreferences @Inject constructor(private val context: Context) {
         context.dataStore.edit { it[MEAL_TEMPLATES] = json }
     }
 
+    // --- Settings by name, as the laptop keeps them (JSON values; they travel in backups and sync) ---
+    fun stringFlow(key: String, fallback: String = ""): Flow<String> = context.dataStore.data.map { it[stringPreferencesKey(key)] ?: fallback }
+    suspend fun getString(key: String, fallback: String = ""): String = context.dataStore.data.first()[stringPreferencesKey(key)] ?: fallback
+    /** Writes a string setting, or removes it with null */
+    suspend fun setString(key: String, value: String?) = context.dataStore.edit { if (value == null) it.remove(stringPreferencesKey(key)) else it[stringPreferencesKey(key)] = value }
+    fun intFlow(key: String, fallback: Int = 0): Flow<Int> = context.dataStore.data.map { it[intPreferencesKey(key)] ?: fallback }
+    suspend fun getInt(key: String, fallback: Int = 0): Int = context.dataStore.data.first()[intPreferencesKey(key)] ?: fallback
+    suspend fun setInt(key: String, value: Int?) = context.dataStore.edit { if (value == null) it.remove(intPreferencesKey(key)) else it[intPreferencesKey(key)] = value }
+    fun boolFlow(key: String, fallback: Boolean = false): Flow<Boolean> = context.dataStore.data.map { it[booleanPreferencesKey(key)] ?: fallback }
+    suspend fun setBool(key: String, value: Boolean) = context.dataStore.edit { it[booleanPreferencesKey(key)] = value }
+
     // --- Backup support: every stored setting as (key, type, value) so restores are lossless ---
     suspend fun snapshot(): List<com.example.loom.data.backup.PrefBackup> =
         context.dataStore.data.first().asMap().mapNotNull { (key, value) ->
             com.example.loom.data.backup.PrefBackup.of(key.name, value)
         }
+
+    /** One setting written or removed by a sync with the laptop (only the synced keys come this way). */
+    suspend fun putSynced(key: String, type: String, value: String?) {
+        context.dataStore.edit { prefs ->
+            if (value == null) {
+                prefs.asMap().keys.filter { it.name == key }.forEach { prefs.remove(it) }
+                return@edit
+            }
+            when (type) {
+                "int" -> value.toIntOrNull()?.let { prefs[intPreferencesKey(key)] = it }
+                "long" -> value.toLongOrNull()?.let { prefs[longPreferencesKey(key)] = it }
+                "float" -> value.toFloatOrNull()?.let { prefs[floatPreferencesKey(key)] = it }
+                "double" -> value.toDoubleOrNull()?.let { prefs[doublePreferencesKey(key)] = it }
+                "bool" -> prefs[booleanPreferencesKey(key)] = value.toBoolean()
+                else -> prefs[stringPreferencesKey(key)] = value
+            }
+        }
+    }
 
     suspend fun restoreSnapshot(entries: List<com.example.loom.data.backup.PrefBackup>) {
         context.dataStore.edit { prefs ->

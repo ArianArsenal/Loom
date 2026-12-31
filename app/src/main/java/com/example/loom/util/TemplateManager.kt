@@ -25,124 +25,54 @@ object TemplateManager {
     private const val KEY_TRASHED_CUSTOM_TEMPLATES = "trashed_custom_templates"
     private val gson = Gson()
 
-    @Suppress("SpellCheckingInspection")
-    val appTemplates = listOf(
-        SpaceTemplate(
-            id = "empty",
-            name = "Empty Space",
-            icon = "📄",
-            blocksJson = "[]",
-            isAppDefault = true
-        ),
-        // --- NEW: Project Roadmap Template ---
-        SpaceTemplate(
-            id = "project_roadmap",
-            name = "Project Roadmap",
-            icon = "🗺️",
-            blocksJson = gson.toJson(listOf(
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING, content = "\u200BProject Overview"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TEXT, content = "\u200BDefine the main objectives and scope here."),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_4, content = "\u200BTask Board"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.KANBAN, content = "\u200B"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.DIVIDER, content = "\u200B"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BMeeting Notes"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.BULLET, content = "\u200BKickoff discussion points...")
-            )),
-            isAppDefault = true
-        ),
-        // --- NEW: Cornell Notes Template ---
-        SpaceTemplate(
-            id = "cornell_notes",
-            name = "Cornell Notes System",
-            icon = "📝",
-            blocksJson = gson.toJson(listOf(
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING, content = "\u200BTopic / Objective"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BCues & Questions"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.BULLET, content = "\u200B"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BMain Notes"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.BULLET, content = "\u200B"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.DIVIDER, content = "\u200B"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BSummary"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TEXT, content = "\u200B")
-            )),
-            isAppDefault = true
-        ),
-        // --- NEW: Budget Dashboard Template ---
-        SpaceTemplate(
-            id = "finance_budget",
-            name = "Budget & Finance Dashboard",
-            icon = "💰",
-            blocksJson = gson.toJson(listOf(
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING, content = "\u200BMonthly Budget"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TABLE, content = "\u200B", tableData = listOf(
-                    listOf("Expense", "Amount", "Status"),
-                    listOf("Rent / Mortgage", "", ""),
-                    listOf("Groceries", "", "")
-                )),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BFinancial Goals"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BSave 20% of income"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BPay off remaining debt")
-            )),
-            isAppDefault = true
-        ),
-        SpaceTemplate(
-            id = "workout",
-            name = "Home Workout Protocol",
-            icon = "💪",
-            blocksJson = gson.toJson(listOf(
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BToday's Split"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TIMER, content = "\u200B"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_3, content = "\u200BExercises"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BPull-ups (3x8)"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BAdjustable Dumbbell Press (4x10)"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BBodyweight Dips (3x12)")
-            )),
-            isAppDefault = true
-        ),
-        SpaceTemplate(
-            id = "study_dash",
-            name = "Study Dashboard",
-            icon = "🎓",
-            blocksJson = gson.toJson(listOf(
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BCoursework & Quera Assignments"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BComplete algorithmic problem set"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TIMER, content = "\u200B"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_3, content = "\u200BThesis Draft Notes"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.BULLET, content = "\u200BLiterature review on automated LLM testing tools"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.BULLET, content = "\u200BRefactoring proposal outline")
-            )),
-            isAppDefault = true
-        ),
-        SpaceTemplate(
-            id = "skincare",
-            name = "AM/PM Skincare Cycle",
-            icon = "✨",
-            blocksJson = gson.toJson(listOf(
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BMorning Routine"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BHyaluronic Acid"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BVitamin C Serum"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BSunscreen"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.DIVIDER, content = "\u200B"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.HEADING_2, content = "\u200BEvening Routine"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BNiacinamide"),
-                SandboxBlock(id = UUID.randomUUID().toString(), type = BlockType.TODO, content = "\u200BMoisturizer")
-            )),
-            isAppDefault = true
-        )
-    )
+    /**
+     * The built-in layouts: the laptop's ten (assets/layouts.json, made from its layouts.ts) plus the empty one.
+     * Their dates were made for 2000-01-01; [dated] moves them to today when a layout is used.
+     */
+    @Volatile private var layouts: List<SpaceTemplate>? = null
+    private var layoutsBase = 946_728_000_000L
+    fun appTemplates(context: Context): List<SpaceTemplate> = layouts ?: synchronized(this) {
+        layouts ?: runCatching {
+            val root = com.google.gson.JsonParser.parseString(context.assets.open("layouts.json").bufferedReader().readText()).asJsonObject
+            layoutsBase = root["base"].asLong
+            root.getAsJsonArray("layouts").map { it.asJsonObject }.map { o ->
+                SpaceTemplate(o["id"].asString, o["name"].asString, o["icon"].asString, o["blocksJson"].asString, true)
+            }
+        }.getOrElse { listOf(SpaceTemplate("empty", "Empty Space", "📄", "[]", true)) }.also { layouts = it }
+    }
+
+    /** A layout's blocks with its example dates moved from 2000-01-01 to today (days, timestamps, date cells) */
+    fun dated(blocksJson: String, today: java.time.LocalDate = java.time.LocalDate.now()): String {
+        val baseDay = java.time.LocalDate.of(2000, 1, 1)
+        val shift = java.time.temporal.ChronoUnit.DAYS.between(baseDay, today)
+        if (shift == 0L) return blocksJson
+        var s = Regex("\\b(1999|2000|2001)-(\\d{2})-(\\d{2})\\b").replace(blocksJson) { m ->
+            runCatching { java.time.LocalDate.parse(m.value).plusDays(shift).toString() }.getOrDefault(m.value)
+        }
+        val cell = java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US)
+        s = Regex("\\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{1,2}), (1999|2000|2001)\\b").replace(s) { m ->
+            runCatching { java.time.LocalDate.parse(m.value, cell).plusDays(shift).format(cell) }.getOrDefault(m.value)
+        }
+        val window = 400L * 86_400_000L
+        s = Regex("\\b\\d{12}\\b").replace(s) { m ->
+            val v = m.value.toLong()
+            if (kotlin.math.abs(v - layoutsBase) <= window) (v + shift * 86_400_000L).toString() else m.value
+        }
+        return s
+    }
 
     fun getActiveAppTemplates(context: Context): List<SpaceTemplate> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val deletedIds = prefs.getStringSet("deleted_app_templates", emptySet()) ?: emptySet()
         val permDeletedIds = prefs.getStringSet("perm_deleted_app_templates", emptySet()) ?: emptySet()
-        return appTemplates.filter { it.id == "empty" || (it.id !in deletedIds && it.id !in permDeletedIds) }
+        return appTemplates(context).filter { it.id == "empty" || (it.id !in deletedIds && it.id !in permDeletedIds) }
     }
 
     fun getTrashedAppTemplates(context: Context): List<SpaceTemplate> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val deletedIds = prefs.getStringSet("deleted_app_templates", emptySet()) ?: emptySet()
         val permDeletedIds = prefs.getStringSet("perm_deleted_app_templates", emptySet()) ?: emptySet()
-        return appTemplates.filter { it.id in deletedIds && it.id !in permDeletedIds }
+        return appTemplates(context).filter { it.id in deletedIds && it.id !in permDeletedIds }
     }
 
     fun deleteAppTemplate(context: Context, templateId: String) {

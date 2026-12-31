@@ -1,4 +1,7 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.loom.ui.sandbox.blocks
+
+import androidx.compose.foundation.combinedClickable
 
 import kotlinx.coroutines.launch
 import android.net.Uri
@@ -69,6 +72,7 @@ fun GalleryBlockRenderer(
     onDeleteBlock: (String, Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    var itemMenu by remember { mutableStateOf<String?>(null) }
     var showLightbox by remember { mutableStateOf(false) }
     var lightboxInitialPage by remember { mutableIntStateOf(0) }
     var showDatePickerFor by remember { mutableStateOf<GalleryItem?>(null) }
@@ -203,11 +207,19 @@ fun GalleryBlockRenderer(
                                     .aspectRatio(1f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
-                                    .clickable {
+                                    // Tap opens it; hold for its menu (as right-click on the laptop)
+                                    .combinedClickable(onLongClickLabel = "Options", onLongClick = { if (!block.isLocked) itemMenu = item.id }) {
                                         lightboxInitialPage = itemIndex
                                         showLightbox = true
                                     }
                             ) {
+                                DropdownMenu(expanded = itemMenu == item.id, onDismissRequest = { itemMenu = null }) {
+                                    DropdownMenuItem(text = { Text("Open") }, onClick = { itemMenu = null; lightboxInitialPage = itemIndex; showLightbox = true })
+                                    DropdownMenuItem(text = { Text("Change date") }, onClick = { itemMenu = null; showDatePickerFor = item })
+                                    DropdownMenuItem(text = { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = {
+                                        itemMenu = null; onUpdate(block.copy(galleryItems = block.galleryItems.toMutableList().apply { remove(item) }))
+                                    })
+                                }
                                 if (isSolidColor) {
                                     val solidCol = try { Color(item.url.toColorInt()) } catch (_: Exception) { Color.Gray }
                                     Box(modifier = Modifier.fillMaxSize().background(solidCol))
@@ -221,7 +233,7 @@ fun GalleryBlockRenderer(
                                 }
 
                                 if (settings.showDate) {
-                                    val dateStr = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(item.timestamp))
+                                    val dateStr = com.example.loom.ui.sandbox.spacesDateLabel(java.time.Instant.ofEpochMilli(item.timestamp).atZone(java.time.ZoneId.systemDefault()).toLocalDate(), com.example.loom.ui.sandbox.LocalSpacesDates.current.jalali)
                                     Box(
                                         modifier = Modifier
                                             .padding(6.dp)

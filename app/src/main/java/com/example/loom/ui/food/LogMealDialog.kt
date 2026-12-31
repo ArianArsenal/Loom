@@ -47,6 +47,9 @@ interface MealLogging {
     fun addFoodItemToPantry(food: FoodItem)
     fun deleteFoodFromPantry(food: FoodItem)
     fun toggleFavoriteFood(name: String)
+    /** All · English · فارسی (as on the laptop) */
+    val foodLang: StateFlow<String>
+    fun setFoodLang(lang: String)
 }
 
 private fun Float.trimmed(): String = String.format(Locale.US, "%.2f", this).trimEnd('0').trimEnd('.')
@@ -133,6 +136,12 @@ fun LogMealDialog(logging: MealLogging, onDismiss: () -> Unit) {
                     }
                 } else {
                     val results = search.second
+                    val lang by logging.foodLang.collectAsStateWithLifecycle()
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                        listOf("all" to "All", "en" to "English", "fa" to "فارسی").forEach { (k, label) ->
+                            FilterChip(selected = lang == k, onClick = { logging.setFoodLang(k); dropdown = searchText.isNotBlank() }, label = { Text(label) })
+                        }
+                    }
                     ExposedDropdownMenuBox(expanded = dropdown, onExpandedChange = { dropdown = it }) {
                         OutlinedTextField(
                             shape = LoomFieldShape, value = searchText,
@@ -140,7 +149,7 @@ fun LogMealDialog(logging: MealLogging, onDismiss: () -> Unit) {
                                 searchText = it; logging.updateFoodSearchQuery(it); dropdown = true
                                 selectedName = null; selectedVariantId = null; logging.clearFoodVariants()
                             },
-                            placeholder = { Text("Search Persian & global foods…") },
+                            placeholder = { Text(when (lang) { "en" -> "Search English foods…"; "fa" -> "Search Persian foods…"; else -> "Search Persian & English foods…" }) },
                             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable, true).fillMaxWidth(),
                             singleLine = true,
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdown) }

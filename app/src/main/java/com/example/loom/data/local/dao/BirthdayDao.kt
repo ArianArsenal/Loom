@@ -18,7 +18,7 @@ interface BirthdayDao {
     suspend fun getAllOnce(): List<Birthday>
 
     @Upsert
-    suspend fun upsert(birthday: Birthday)
+    suspend fun upsert(birthday: Birthday): Long
 
     @Delete
     suspend fun delete(birthday: Birthday)

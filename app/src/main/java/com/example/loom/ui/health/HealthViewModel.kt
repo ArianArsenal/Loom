@@ -61,7 +61,7 @@ class HealthViewModel @Inject constructor(
     private val repository: TrackerRepository,
     private val foodShortcuts: com.example.loom.data.food.FoodShortcuts,
     private val foodLogger: com.example.loom.data.food.FoodLogger,
-    private val userPreferences: UserPreferences,
+    val userPreferences: UserPreferences,
     private val sandboxDao: SandboxDao
 ) : ViewModel(), com.example.loom.ui.food.MealLogging {
 
@@ -307,6 +307,8 @@ class HealthViewModel @Inject constructor(
     fun saveCustomWaterContainers(containers: List<WaterContainer>) = viewModelScope.launch { userPreferences.saveCustomWaterContainers(Json.encodeToString(containers)) }
     fun logDetailedWater(container: WaterContainer) = viewModelScope.launch { val newLog = WaterLog(id = UUID.randomUUID().toString(), containerName = container.name, emoji = container.iconEmoji, amountMl = container.volumeMl, hydrationFactor = container.hydrationFactor, timestamp = System.currentTimeMillis()); repository.editWaterLogs { it + newLog } }
     fun removeDetailedWaterLog(logId: String) = viewModelScope.launch { repository.editWaterLogs { logs -> logs.filter { it.id != logId } } }
+    /** A drink edited from its hold menu: its time and amount */
+    fun editWaterLog(logId: String, timestamp: Long, amountMl: Int) = viewModelScope.launch { repository.editWaterLogs { logs -> logs.map { if (it.id == logId) it.copy(timestamp = timestamp, amountMl = amountMl) else it } } }
 
     val consumedFoods: StateFlow<List<ConsumedFoodLog>> = todayRecord.map { try { jsonParser.decodeFromString<List<ConsumedFoodLog>>(it?.consumedFoodsJson ?: "[]") } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val completedSkincareRoutines: StateFlow<List<String>> = todayRecord.map { try { jsonParser.decodeFromString<List<String>>(it?.completedSkincareRoutinesJson ?: "[]") } catch (_: Exception) { emptyList() } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -320,6 +322,8 @@ class HealthViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "" to emptyList())
     private val _selectedFoodVariants = MutableStateFlow<List<FoodItem>>(emptyList())
     override val selectedFoodVariants: StateFlow<List<FoodItem>> = _selectedFoodVariants.asStateFlow()
+    override val foodLang: StateFlow<String> = foodLogger.lang.stateIn(viewModelScope, SharingStarted.Eagerly, "all")
+    override fun setFoodLang(lang: String) { viewModelScope.launch { foodLogger.setLang(lang) } }
     override fun updateFoodSearchQuery(query: String) { _foodSearchQuery.value = query }
     override fun fetchFoodVariants(foodName: String) { viewModelScope.launch { _selectedFoodVariants.value = foodLogger.variants(foodName) } }
     override fun clearFoodVariants() { _selectedFoodVariants.value = emptyList() }

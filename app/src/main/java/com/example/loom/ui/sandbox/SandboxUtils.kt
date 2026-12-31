@@ -1,6 +1,12 @@
 package com.example.loom.ui.sandbox
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
@@ -283,7 +289,8 @@ fun flattenTree(blocks: List<SandboxBlock>, spaceId: String, parentId: String? =
                 kanbanColumnsJson = Json.encodeToString(block.kanbanColumns),
                 sketchStrokesJson = Json.encodeToString(block.sketchStrokes),
                 galleryItemsJson = Json.encodeToString(block.galleryItems),
-                pinnedTab = block.pinnedTab, isLocked = block.isLocked
+                pinnedTab = block.pinnedTab, isLocked = block.isLocked,
+                indent = block.indent.coerceIn(0, 6), dateSystem = block.dateSystem
             )
         )
         // Recursively flatten children
@@ -339,3 +346,86 @@ fun mediaDisplayName(segment: String?, fallback: String): String = when {
  * defaults, instead of the whole board, table or schema being reset (and then saved over).
  */
 val SpacesJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
+/** Numbered lists count per indent level (a deeper line doesn't restart the outer count), as on the laptop */
+fun numberedIndices(blocks: List<SandboxBlock>): List<Int> {
+    val counters = mutableListOf<Int>()
+    return blocks.map { b ->
+        val level = b.indent.coerceIn(0, 6)
+        while (counters.size > level + 1) counters.removeAt(counters.lastIndex)
+        if (b.type == BlockType.NUMBER) {
+            while (counters.size < level + 1) counters.add(0)
+            counters[level] = counters[level] + 1
+            counters[level]
+        } else {
+            while (counters.size > level) counters.removeAt(counters.lastIndex)
+            1
+        }
+    }
+}
+
+/** Blocks that show dates: each keeps its own Jalali or Gregorian choice (as on the laptop) */
+val DATE_BLOCKS = setOf(BlockType.CALENDAR, BlockType.COUNTDOWN, BlockType.TIMELINE, BlockType.GALLERY, BlockType.DATABASE)
+
+/** A day in the block's calendar: "d MonthName yyyy" in Persian, or "MMM d, yyyy" */
+fun spacesDateLabel(date: java.time.LocalDate, jalali: Boolean): String =
+    if (jalali) com.example.loom.util.Jalali.fromGregorian(date).let { j -> "\u2067" + com.example.loom.util.Jalali.persianDigits("${j.day} ${com.example.loom.util.Jalali.monthNames[j.month - 1]} ${j.year}") + "\u2069" }
+    else date.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.getDefault()))
+
+/** A date cell's text ("MMM d, yyyy", as stored) shown in the block's calendar */
+fun spacesDateCell(stored: String, jalali: Boolean): String {
+    if (!jalali || stored.isBlank()) return stored
+    val d = runCatching { java.time.LocalDate.parse(stored, java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.getDefault())) }.getOrNull()
+        ?: runCatching { java.time.LocalDate.parse(stored, java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.ENGLISH)) }.getOrNull()
+        ?: return stored
+    return spacesDateLabel(d, true)
+}
+
+/**
+ * A locked card stays usable, as on the laptop: to-dos tick, toggles open, timers run, kanban cards move between
+ * columns, table and database cell values change. Its text, rows, columns and properties stay as they are.
+ */
+fun lockedChangeAllowed(old: SandboxBlock, new: SandboxBlock): Boolean {
+    if (old.id != new.id || old.type != new.type) return false
+    val base = new.copy(isChecked = old.isChecked, isExpanded = old.isExpanded)
+    return when (old.type) {
+        BlockType.TIMER -> base.copy(secondaryContent = old.secondaryContent) == old
+        BlockType.KANBAN -> {
+            val before = old.kanbanColumns.flatMap { c -> c.cards.map { it.id to it.text } }.sortedBy { it.first }
+            val after = new.kanbanColumns.flatMap { c -> c.cards.map { it.id to it.text } }.sortedBy { it.first }
+            before == after && old.kanbanColumns.map { it.id to it.title } == new.kanbanColumns.map { it.id to it.title } &&
+                base.copy(kanbanColumns = old.kanbanColumns) == old
+        }
+        BlockType.TABLE, BlockType.DATABASE ->
+            old.tableData.size == new.tableData.size && old.tableData.indices.all { old.tableData[it].size == new.tableData[it].size } &&
+                base.copy(tableData = old.tableData) == old
+        BlockType.CARD, BlockType.TOGGLE ->
+            old.children.size == new.children.size && old.children.indices.all { i -> old.children[i] == new.children[i] || lockedChangeAllowed(old.children[i], new.children[i]) } &&
+                base.copy(children = old.children) == old
+        else -> base == old
+    }
+}
+
+/** A short "… deleted · Undo" bar inside a block (as the laptop's Undo bars), gone after a few seconds */
+class BlockUndo {
+    var message by androidx.compose.runtime.mutableStateOf<String?>(null)
+    var undo: (() -> Unit)? = null
+    fun show(text: String, action: () -> Unit) { message = text; undo = action }
+}
+
+@androidx.compose.runtime.Composable
+fun BlockUndoBar(state: BlockUndo) {
+    val msg = state.message ?: return
+    androidx.compose.runtime.LaunchedEffect(msg, state.undo) { kotlinx.coroutines.delay(6000); state.message = null }
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp), color = androidx.compose.material3.MaterialTheme.colorScheme.inverseSurface,
+        modifier = Modifier.fillMaxWidth().padding(4.dp)
+    ) {
+        androidx.compose.foundation.layout.Row(Modifier.padding(start = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            androidx.compose.material3.Text(msg, color = androidx.compose.material3.MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.weight(1f))
+            androidx.compose.material3.TextButton(onClick = { state.undo?.invoke(); state.message = null }) {
+                androidx.compose.material3.Text("Undo", color = androidx.compose.material3.MaterialTheme.colorScheme.inversePrimary)
+            }
+        }
+    }
+}
